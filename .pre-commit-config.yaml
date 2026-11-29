@@ -1,0 +1,29 @@
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Install once per clone with `make hooks/install`. Every hook is a make
+# target, so `make check` and CI enforce the same without any hook installed.
+fail_fast: true
+
+repos:
+  - repo: local
+    hooks:
+      - id: fmt
+        name: formatting
+        entry: make --no-print-directory check/fmt
+        language: system
+        types: [rust]
+        pass_filenames: false
+      - id: arch
+        name: architecture (layers, restricted APIs, file size, duplicates)
+        entry: make --no-print-directory check/arch
+        language: system
+        files: '(\.rs|(^|/)Cargo\.(toml|lock)|^architecture\.toml)$'
+        pass_filenames: false
+      - id: privacy
+        name: no data of this machine
+        entry: make --no-print-directory check/privacy
+        language: system
+        pass_filenames: false
+        always_run: true

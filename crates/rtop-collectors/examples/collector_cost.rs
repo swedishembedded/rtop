@@ -14,16 +14,7 @@ use std::time::Duration;
 
 use rtop_collectors::{Env, SampleContext, Subscriptions};
 use rtop_core::Timestamp;
-
-fn thread_cpu() -> Duration {
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: valid out-pointer.
-    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
-    Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
-}
+use rtop_linux::sys::thread_cpu_time;
 
 fn main() {
     let n: u64 = std::env::args()
@@ -43,12 +34,12 @@ fn main() {
         let d = c.descriptor();
         let mut spent = Duration::ZERO;
         for i in 1..=n {
-            let t = thread_cpu();
+            let t = thread_cpu_time();
             let _ = c.sample(&SampleContext {
                 now: Timestamp::from_millis(i * 1000),
                 sequence: i,
             });
-            spent += thread_cpu() - t;
+            spent += thread_cpu_time() - t;
         }
         let per = spent / n as u32;
         let pct = 100.0 * per.as_secs_f64() / d.interval.as_secs_f64();

@@ -1,0 +1,120 @@
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# The architecture of rtop, enforced by `make check/arch` (part of
+# `make check`, the pre-commit hooks and CI).
+#
+# - A crate may depend (outside tests) only on crates of a lower tier, or on a
+#   crate of its own tier listed in [[same_layer]]. Every internal dependency
+#   must be used.
+# - [[forbidden]]: `to` (a workspace or external crate) must not be reachable
+#   from `from` through normal dependencies, at any depth.
+# - [[restricted]]: only the listed crates may write `pattern` in production
+#   code. Everything else goes through the shared implementation they own.
+# - [limits]: production files longer than `file_lines` and copies of
+#   `duplicate_lines` or more significant lines fail. [[allow.*]] entries are
+#   ratchets: they may only shrink, and a stale one fails.
+
+[tiers]
+order = ["foundation", "access", "engine", "surface", "binary", "tooling"]
+
+[crates]
+# The graph model and the kernel: no internal dependencies.
+rtop-core = "foundation"
+rtop-linux = "foundation"
+# Reading telemetry into the graph, and acting on processes.
+rtop-collectors = "access"
+rtop-actions = "access"
+# Scheduling, the pure application state and the document contract.
+rtop-runtime = "engine"
+rtop-app = "engine"
+rtop-export = "engine"
+rtop-tui = "surface"
+rtop = "binary"
+xtask = "tooling"
+
+[limits]
+file_lines = 800
+duplicate_lines = 12
+
+[[forbidden]]
+from = "rtop-core"
+to = "libc"
+why = "The graph model is portable data; kernel access lives in rtop-linux."
+
+[[forbidden]]
+from = "rtop-app"
+to = "ratatui"
+why = "The reducer is pure and knows nothing about how it is drawn."
+
+[[forbidden]]
+from = "rtop-app"
+to = "crossterm"
+why = "The reducer takes its own input events, not a terminal library's."
+
+[[forbidden]]
+from = "rtop-collectors"
+to = "ratatui"
+why = "Collectors never touch presentation."
+
+[[forbidden]]
+from = "rtop-export"
+to = "rtop-collectors"
+why = "The document is a projection of the graph alone."
+
+[[forbidden]]
+from = "rtop-export"
+to = "rtop-linux"
+why = "The document is a projection of the graph alone."
+
+[[restricted]]
+pattern = "libc::"
+only = ["rtop-linux", "rtop-actions", "rtop"]
+why = "Syscalls are wrapped once, in rtop-linux."
+
+[[restricted]]
+pattern = "std::fs"
+only = ["rtop-linux", "rtop", "xtask"]
+why = "Kernel data is read through KernelFs, so every reader runs against a simulated machine."
+
+[[restricted]]
+pattern = "Command::new"
+only = ["rtop-linux", "rtop-collectors", "xtask"]
+why = "rtop observes: it starts only the Slurm commands of the cluster collector."
+
+[[restricted]]
+pattern = "env::var"
+only = ["rtop-collectors", "rtop", "xtask"]
+why = "Configuration is a value passed down from the binary."
+
+[[restricted]]
+pattern = "Instant::now"
+only = ["rtop-core", "rtop-linux", "rtop-collectors", "rtop-runtime", "rtop-tui", "rtop"]
+why = "The reducer reads no clock: time arrives in events, so sessions replay."
+
+[[restricted]]
+pattern = "SystemTime::now"
+only = ["rtop-core", "rtop-linux", "rtop-collectors", "rtop-runtime", "rtop-tui", "rtop"]
+why = "The reducer reads no clock: time arrives in events, so sessions replay."
+[[allow.large_file]]
+path = "crates/rtop-collectors/src/demo.rs"
+lines = 2108
+[[allow.large_file]]
+path = "crates/rtop-app/src/reducer.rs"
+lines = 1486
+[[allow.large_file]]
+path = "crates/rtop-linux/src/nvml.rs"
+lines = 1419
+[[allow.large_file]]
+path = "crates/rtop-tui/src/views/mod.rs"
+lines = 1307
+[[allow.large_file]]
+path = "crates/rtop-tui/src/views/columns.rs"
+lines = 1250
+[[allow.large_file]]
+path = "crates/rtop-core/src/graph.rs"
+lines = 889
+[[allow.large_file]]
+path = "crates/rtop-collectors/src/cluster.rs"
+lines = 848

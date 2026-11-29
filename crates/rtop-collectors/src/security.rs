@@ -11,7 +11,6 @@
 //! log source is reported unavailable and the remaining sources continue.
 
 use std::collections::VecDeque;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::time::Duration;
 
 use rtop_core::counter::{CounterWidth, RateTracker};
@@ -20,6 +19,7 @@ use rtop_core::{
     Severity, TelemetryEvent, Timestamp, Unavailable,
 };
 use rtop_linux::fs::KernelFsExt;
+use rtop_linux::kmsg::Kmsg;
 use rtop_linux::parse::{kmsg, pid, system};
 
 use crate::{Collector, CollectorError, Descriptor, Env, Isolation, SMALL, Sample, SampleContext};
@@ -30,7 +30,7 @@ const WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Debug)]
 enum Source {
-    Live(Option<OwnedFd>),
+    Live(Option<Kmsg>),
     /// Simulated systems: records in a file, consumed once.
     Snapshot {
         consumed: bool,
@@ -80,43 +80,15 @@ impl SecurityCollector {
                     }
                 }
             }
-            Source::Live(fd) => {
-                if fd.is_none() && self.kmsg_error.is_none() {
-                    // SAFETY: open with a constant path.
-                    let raw = unsafe {
-                        libc::open(
-                            c"/dev/kmsg".as_ptr(),
-                            libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC,
-                        )
-                    };
-                    if raw < 0 {
-                        let e = rtop_linux::KernelError::from_io(&std::io::Error::last_os_error());
-                        self.kmsg_error = Some(crate::unavailable_from(&e));
-                    } else {
-                        // SAFETY: fresh descriptor we own.
-                        *fd = Some(unsafe { OwnedFd::from_raw_fd(raw) });
+            Source::Live(log) => {
+                if log.is_none() && self.kmsg_error.is_none() {
+                    match Kmsg::open() {
+                        Ok(k) => *log = Some(k),
+                        Err(e) => self.kmsg_error = Some(crate::unavailable_from(&e)),
                     }
                 }
-                if let Some(fd) = fd {
-                    let mut buf = vec![0u8; 8192];
-                    while out.len() < MAX_RECORDS_PER_SAMPLE {
-                        // SAFETY: valid fd and buffer.
-                        let n = unsafe {
-                            libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len())
-                        };
-                        if n > 0 {
-                            out.push(String::from_utf8_lossy(&buf[..n as usize]).into_owned());
-                            continue;
-                        }
-                        // EPIPE: records were overwritten before we read them;
-                        // the next read continues with the oldest available.
-                        if n < 0
-                            && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPIPE)
-                        {
-                            continue;
-                        }
-                        break; // EAGAIN (caught up) or error
-                    }
+                if let Some(log) = log {
+                    log.read_pending(&mut out, MAX_RECORDS_PER_SAMPLE);
                 }
             }
         }

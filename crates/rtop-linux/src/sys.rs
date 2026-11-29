@@ -37,6 +37,33 @@ pub fn statvfs(path: &Path) -> Result<FsUsage, KernelError> {
     })
 }
 
+/// `errno` of a failed read or write, for simulated kernel failures.
+pub const EIO: i32 = libc::EIO;
+
+/// Has the kernel send `SIGTERM` to the process `command` starts when its
+/// parent dies, so it never outlives an rtop that could not clean up.
+pub fn terminate_with_parent(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: prctl is async-signal-safe and touches no parent memory.
+    unsafe {
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+}
+
+/// CPU time the calling thread has used, excluding time spent waiting.
+pub fn thread_cpu_time() -> Duration {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: a valid out-pointer and a clock every Linux supports.
+    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+    Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+}
+
 /// Clock ticks per second (`USER_HZ`) used by `/proc/PID/stat` times.
 pub fn clock_ticks() -> u64 {
     // SAFETY: sysconf has no memory-safety preconditions.

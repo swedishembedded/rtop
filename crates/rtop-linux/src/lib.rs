@@ -21,6 +21,7 @@
 
 pub mod disk_health;
 pub mod fs;
+pub mod kmsg;
 pub mod memfs;
 pub mod netlink;
 pub mod nftables;

@@ -1539,7 +1539,7 @@ impl DemoMachine {
                 free_inodes: 238_000_000,
             }),
         );
-        fs.set_usage("/srv/backup", Err(KernelError::Os(libc::EIO)));
+        fs.set_usage("/srv/backup", Err(KernelError::Os(rtop_linux::sys::EIO)));
         // Network.
         for (name, physical, speed, wireless) in [
             ("lo", false, -1, false),

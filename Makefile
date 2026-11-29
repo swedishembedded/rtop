@@ -33,7 +33,7 @@ RELEASE_TESTS ?= check test test/leak
 
 .DEFAULT_GOAL := build
 .PHONY: all build build/debug build/release install uninstall run run/stats \
-	test test/unit test/e2e test/leak test/performance test/soak test/fuzz check check/fmt check/clippy check/doc check/privacy check/audit \
+	test test/unit test/e2e test/leak test/performance test/soak test/fuzz check check/arch check/arch/bless hooks hooks/install check/fmt check/clippy check/doc check/privacy check/audit \
 	fmt shots package/dist release release/patch release/minor release/major \
 	_release clean help
 
@@ -108,12 +108,20 @@ test/fuzz:
 
 ##@ Check
 
-## check - every static gate: fmt, clippy, rustdoc, privacy
-check: check/fmt check/clippy check/doc check/privacy
+## check - every static gate: fmt, architecture, clippy, rustdoc, privacy
+check: check/fmt check/arch check/clippy check/doc check/privacy
 
 ## check/fmt - verify formatting
 check/fmt:
 	$(CARGO) fmt --all --check
+
+## check/arch - layers, restricted APIs, file sizes and duplicate code (architecture.toml)
+check/arch:
+	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- arch
+
+## check/arch/bless - record the current sizes of the files over the limit (they may only shrink)
+check/arch/bless:
+	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- arch --bless
 
 ## check/clippy - clippy with warnings as errors
 check/clippy:
@@ -134,6 +142,14 @@ check/audit:
 ## fmt - format all code
 fmt:
 	$(CARGO) fmt --all
+
+## hooks - lists the hook targets; does nothing
+hooks:
+	@grep -E '^## hooks/' $(MAKEFILE_LIST) | sed 's/^## /  /'
+
+## hooks/install - install the pre-commit hooks (once per clone; needs pre-commit)
+hooks/install:
+	pre-commit install
 
 ##@ Screenshots
 

@@ -33,6 +33,8 @@ locations, not status.
 | `crates/rtop-export` | YAML/JSON document contract |
 | `crates/rtop` | Binary: CLI, interactive event loop, PTY end-to-end tests |
 | `docs/architecture.md` | Design decisions and invariants |
+| `architecture.toml` | Crate tiers, forbidden dependencies, restricted APIs, size and duplicate ratchets |
+| `xtask/` | The checker of `architecture.toml` (`make check/arch`) |
 | `scripts/` | `shots.sh` (WebP screenshots), `check-privacy.sh` |
 
 ## Rules
@@ -44,9 +46,17 @@ locations, not status.
 - A key binding is added only to `BINDINGS` in `keymap.rs`; help is generated from it and mouse input maps to the same `Cmd`s.
 - UI changes are checked visually: `make shots`, then look at `target/shots/*.webp`.
 
+## Architecture is enforced
+
+`make check/arch` (also a pre-commit hook and CI) fails on an upward or unused
+dependency, a restricted API outside its owning crate, a production file over
+the size limit, and copied code. Fix the code: share the implementation, move
+it to the layer that owns it, split the file. An `[[allow.*]]` entry is a
+reviewed ratchet, never the way around a new violation.
+
 ## Workflow
 
-`make help` lists every target. Before committing: `make check` and `make test`.
+`make help` lists every target; `make hooks/install` once per clone. Before committing: `make check` and `make test`.
 Releases: `make release/patch|minor|major` bumps with bump2version, dates `CHANGELOG.md`, commits
 and tags; pushing the tag runs `.github/workflows/release.yml`, which publishes
 only when every check passes.

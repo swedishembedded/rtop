@@ -11,7 +11,6 @@ rust-version.workspace = true
 rtop-core.workspace = true
 rtop-app.workspace = true
 rtop-collectors.workspace = true
-rtop-actions.workspace = true
 rtop-linux.workspace = true
 ratatui.workspace = true
 crossterm.workspace = true

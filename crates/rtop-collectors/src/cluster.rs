@@ -430,7 +430,8 @@ pub struct SlurmCli {
 
 impl ClusterSource for SlurmCli {
     fn job(&self) -> Result<String, String> {
-        let cg = std::fs::read_to_string("/proc/self/cgroup")
+        let cg = rtop_linux::RealKernelFs::live()
+            .read_string("/proc/self/cgroup", crate::SMALL)
             .map_err(|e| format!("/proc/self/cgroup: {e}"))?;
         job_of_cgroup(&cg)
             .map(|(job, _)| job)
@@ -475,15 +476,8 @@ impl ClusterSource for SlurmCli {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // SAFETY: prctl is async-signal-safe; it asks the kernel to stop
-        // srun (and so the step) if rtop dies without cleaning up.
-        unsafe {
-            use std::os::unix::process::CommandExt;
-            cmd.pre_exec(|| {
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-                Ok(())
-            });
-        }
+        // Stops srun (and so the step) if rtop dies without cleaning up.
+        rtop_linux::sys::terminate_with_parent(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| format!("srun: {e}"))?;
         let stdout = child.stdout.take().ok_or("srun: no stdout")?;
         let errors = child
