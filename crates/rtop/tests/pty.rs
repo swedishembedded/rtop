@@ -238,6 +238,9 @@ fn ux_search_filter_inspect_and_back() {
     t.expect("Memory");
     t.send("1Fuser:dbuser\r");
     t.expect("filter: user:dbuser");
+    // The processes may arrive after the first screen: moving the cursor in
+    // an empty list selects nothing.
+    t.expect("postgres: walwriter");
     assert!(!t.text().contains("rustc"), "filtered out");
     t.send("j\r");
     t.expect("Relationships");
