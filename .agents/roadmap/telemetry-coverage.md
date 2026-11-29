@@ -26,10 +26,9 @@ Discovery and identity:
 - NUMA node and IOMMU group as relationships; PCI class helps classify only.
 
 Capability inspection:
-- `rtop --capabilities [--json]`: per resource, each capability as available,
-  not_collected, permission_denied, dependency_missing, driver_unsupported,
-  disabled_by_kernel, unimplemented, unsupported, not_applicable or
-  unknown_attribute.
+- `--capabilities` reports metric availability; it does not yet tell
+  dependency_missing, driver_unsupported, disabled_by_kernel, not_applicable
+  or unknown_attribute apart, nor name the source of a value.
 - A provider interface (discover, capabilities, sample) under the collector,
   registered provider-specific metric descriptors with unit, semantics,
   source and cost.

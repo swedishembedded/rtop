@@ -29,6 +29,8 @@ fn pci_function(fs: &MemoryKernelFs, dir: &str, pci: &str, ids: [&str; 3], drive
 }
 
 pub(super) fn write_static(fs: &MemoryKernelFs) {
+    // A fabric adapter no collector reads yet.
+    fs.dir("/sys/class/infiniband/demo_ib0");
     for (dir, pci, ids, driver, name) in [
         (
             format!("{CARD0}/device"),

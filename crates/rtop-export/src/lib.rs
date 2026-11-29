@@ -24,6 +24,10 @@
 //! Both formats are emitted by hand from one intermediate [`Doc`] tree to
 //! guarantee identical content and avoid an unmaintained YAML dependency.
 
+mod capabilities;
+
+pub use capabilities::capabilities;
+
 use std::io::{self, Write};
 
 use rtop_core::graph::MetricEntry;
@@ -185,6 +189,23 @@ pub fn document(g: &SystemGraph, opts: ExportOptions) -> Doc {
             Doc::Map(m)
         })
         .collect();
+    Doc::Map(vec![
+        ("schema_version".into(), Doc::UInt(SCHEMA_VERSION)),
+        (
+            "generator".into(),
+            Doc::Str(format!("rtop {}", env!("CARGO_PKG_VERSION"))),
+        ),
+        ("sample_window_ms".into(), Doc::UInt(opts.sample_window_ms)),
+        ("complete".into(), Doc::Bool(complete)),
+        ("nodes".into(), Doc::List(nodes)),
+        ("edges".into(), Doc::List(edges)),
+        ("events".into(), Doc::List(events)),
+        ("collectors".into(), collectors_doc(g)),
+    ])
+}
+
+/// How every collector fared, by name.
+fn collectors_doc(g: &SystemGraph) -> Doc {
     let collectors = g
         .collectors()
         .map(|(id, s)| {
@@ -208,19 +229,7 @@ pub fn document(g: &SystemGraph, opts: ExportOptions) -> Doc {
             (id.as_str().to_owned(), Doc::Map(m))
         })
         .collect();
-    Doc::Map(vec![
-        ("schema_version".into(), Doc::UInt(SCHEMA_VERSION)),
-        (
-            "generator".into(),
-            Doc::Str(format!("rtop {}", env!("CARGO_PKG_VERSION"))),
-        ),
-        ("sample_window_ms".into(), Doc::UInt(opts.sample_window_ms)),
-        ("complete".into(), Doc::Bool(complete)),
-        ("nodes".into(), Doc::List(nodes)),
-        ("edges".into(), Doc::List(edges)),
-        ("events".into(), Doc::List(events)),
-        ("collectors".into(), Doc::Map(collectors)),
-    ])
+    Doc::Map(collectors)
 }
 
 // ----- JSON ---------------------------------------------------------------

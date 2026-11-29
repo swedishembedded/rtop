@@ -26,10 +26,14 @@ use rtop_core::{CollectorState, MonotonicClock, units};
 #[command(name = "rtop", version, about = "Real-time Linux telemetry graph and process manager", long_about = None)]
 struct Cli {
     /// Print the complete accessible telemetry graph as YAML and exit.
-    #[arg(long)]
+    #[arg(long, group = "document")]
     stats: bool,
-    /// With --stats: emit JSON instead of YAML.
-    #[arg(long, requires = "stats")]
+    /// Print what every resource can measure and why anything is missing,
+    /// plus interfaces nothing collects yet, as YAML and exit.
+    #[arg(long, group = "document")]
+    capabilities: bool,
+    /// With --stats or --capabilities: emit JSON instead of YAML.
+    #[arg(long, requires = "document")]
     json: bool,
     /// Rate measurement window for --stats (e.g. 500ms, 2s).
     #[arg(long, default_value = "1s", value_parser = parse_duration)]
@@ -62,7 +66,7 @@ struct Cli {
     /// Stream this node's host and GPU telemetry as one JSON line per
     /// --interval on stdout until stdin closes (started by rtop itself on
     /// the other nodes of a Slurm job).
-    #[arg(long, hide = true, conflicts_with_all = ["stats", "demo", "sysroot"])]
+    #[arg(long, hide = true, conflicts_with_all = ["stats", "capabilities", "demo", "sysroot"])]
     agent: bool,
 }
 
@@ -185,6 +189,8 @@ fn parse_duration(s: &str) -> Result<Duration, String> {
 struct Target {
     collectors: Vec<Box<dyn Collector>>,
     demo: Option<DemoMachine>,
+    /// The observed system, for what is read outside the collectors.
+    fs: Arc<dyn rtop_linux::KernelFs>,
 }
 
 fn target(cli: &Cli, subscriptions: Arc<Subscriptions>) -> Target {
@@ -194,6 +200,7 @@ fn target(cli: &Cli, subscriptions: Arc<Subscriptions>) -> Target {
         return Target {
             collectors: m.collectors(&env),
             demo: Some(m),
+            fs: env.fs,
         };
     }
     let env = match &cli.sysroot {
@@ -224,6 +231,7 @@ fn target(cli: &Cli, subscriptions: Arc<Subscriptions>) -> Target {
     Target {
         collectors: rtop_collectors::all(&env),
         demo: None,
+        fs: env.fs,
     }
 }
 
@@ -242,12 +250,20 @@ fn stats(cli: &Cli) -> ExitCode {
             }
         },
     );
-    let doc = rtop_export::document(
-        &graph,
-        rtop_export::ExportOptions {
-            sample_window_ms: cli.interval.as_millis() as u64,
-        },
-    );
+    let doc = if cli.capabilities {
+        rtop_export::capabilities(
+            &graph,
+            &|key| rtop_collectors::metrics::describe(key).map(|m| m.description),
+            &rtop_collectors::inventory::uncollected(t.fs.as_ref()),
+        )
+    } else {
+        rtop_export::document(
+            &graph,
+            rtop_export::ExportOptions {
+                sample_window_ms: cli.interval.as_millis() as u64,
+            },
+        )
+    };
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
     let written = if cli.json {
@@ -333,7 +349,7 @@ fn main() -> ExitCode {
     if cli.agent {
         return agent(&cli);
     }
-    if cli.stats {
+    if cli.stats || cli.capabilities {
         return stats(&cli);
     }
     interactive(&cli)

@@ -402,6 +402,23 @@ which device nodes it may not open otherwise. Fabric traffic comes from HPE
 Slingshot (CXI) NIC counters (`/sys/class/net/hsn*/device/telemetry`), which
 include the kernel-bypass RDMA traffic the IP counters miss.
 
+## `rtop --capabilities`
+
+`--capabilities` samples like `--stats` and prints, per resource (every entity
+except processes and sockets), each measurement with its status (`available`,
+`estimated`, or why there is no value, such as `permission_denied`,
+`unsupported` or `not_collected`) and meaning. `unimplemented` lists kernel
+interfaces present on the machine that rtop does not collect yet (InfiniBand,
+FPGA, CXL, devfreq, video, DMA, EDAC and others), and `collectors` says how
+each source fared. Use `--json` for JSON.
+
+```sh
+# Everything rtop was refused, by resource
+rtop --capabilities --json | jq -r '.resources[] | .id as $id
+  | .capabilities | to_entries[] | select(.value.status == "permission_denied")
+  | "\($id) \(.key)"'
+```
+
 ## `rtop --stats`
 
 `--stats` takes two samples of every collector, separated by `--interval`, so

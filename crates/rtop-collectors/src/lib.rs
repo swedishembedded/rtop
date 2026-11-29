@@ -39,6 +39,7 @@ pub mod gpu;
 pub mod health;
 pub mod host;
 pub mod inspect;
+pub mod inventory;
 pub mod memory;
 pub mod metrics;
 pub mod monitor;

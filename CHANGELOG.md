@@ -10,6 +10,9 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- `rtop --capabilities`: per resource, every measurement with its status and
+  meaning, the kernel interfaces present that nothing collects yet, and each
+  collector's state, as YAML or `--json`.
 - PCIe error (AER) counts and the IOMMU group of every accelerator.
 - The accelerator detail scrolls (`J`/`K` or the wheel over it), so every
   metric of a device can be reached, with sections for engines, each GT,

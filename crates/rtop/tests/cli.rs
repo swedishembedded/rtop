@@ -132,3 +132,47 @@ fn strict_fails_an_incomplete_snapshot_but_still_prints_it() {
     assert!(doc["nodes"].as_array().is_some_and(|n| !n.is_empty()));
     assert!(String::from_utf8_lossy(&strict.stderr).contains("monitor"));
 }
+
+#[test]
+fn capabilities_say_what_each_resource_measures_and_why_not() {
+    let out = rtop()
+        .args(["--capabilities", "--json", "--demo", "--interval", "200ms"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let gpu = doc["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "Demo Integrated Graphics")
+        .expect("the demo integrated GPU");
+    assert_eq!(gpu["driver"], "i915");
+    let capability = |key: &str| &gpu["capabilities"][key];
+    assert_eq!(capability("gpu_usage_percent")["status"], "estimated");
+    assert_eq!(capability("power_w")["status"], "permission_denied");
+    assert_eq!(capability("frequency_mhz")["status"], "available");
+    assert!(
+        capability("frequency_mhz")["description"]
+            .as_str()
+            .is_some_and(|d| !d.is_empty())
+    );
+    // Process and socket entities are traffic, not capabilities.
+    assert!(
+        !doc["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["kind"] == "process" || r["kind"] == "socket")
+    );
+    assert_eq!(
+        doc["unimplemented"][0]["interface"],
+        "/sys/class/infiniband"
+    );
+    assert_eq!(doc["unimplemented"][0]["entries"][0], "demo_ib0");
+    assert!(doc["collectors"]["gpu"]["status"].is_string());
+}
