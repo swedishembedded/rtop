@@ -21,6 +21,12 @@ repos:
         language: system
         files: '(\.rs|(^|/)Cargo\.(toml|lock)|^architecture\.toml)$'
         pass_filenames: false
+      - id: roadmap
+        name: roadmap index
+        entry: make --no-print-directory check/roadmap
+        language: system
+        files: '^\.agents/roadmap/'
+        pass_filenames: false
       - id: privacy
         name: no data of this machine
         entry: make --no-print-directory check/privacy

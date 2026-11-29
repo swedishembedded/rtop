@@ -11,8 +11,10 @@
 //!
 //! `cargo run -p xtask -- arch` checks the workspace against
 //! `architecture.toml`; `--bless` rewrites its file-size high-water marks.
+//! `roadmap` writes the index of the roadmap ledgers.
 
 mod arch;
+mod roadmap;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -38,8 +40,10 @@ fn main() -> ExitCode {
             violations.is_empty()
         }),
         ["arch", "--bless"] => arch::bless(root).map(|()| true),
+        ["roadmap"] => roadmap::index(root, false),
+        ["roadmap", "--check"] => roadmap::index(root, true),
         _ => {
-            eprintln!("usage: cargo run -p xtask -- arch [--bless]");
+            eprintln!("usage: cargo run -p xtask -- arch [--bless] | roadmap [--check]");
             return ExitCode::from(2);
         }
     };

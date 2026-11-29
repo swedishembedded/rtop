@@ -32,7 +32,7 @@ RELEASE_TESTS ?= check test test/leak
 # every target from the `## ` doc lines below.
 
 .DEFAULT_GOAL := build
-.PHONY: all build build/debug build/release install uninstall run run/stats \
+.PHONY: generate generate/roadmap check/roadmap all build build/debug build/release install uninstall run run/stats \
 	test test/unit test/e2e test/leak test/performance test/soak test/fuzz check check/arch check/arch/bless hooks hooks/install check/fmt check/clippy check/doc check/privacy check/audit \
 	fmt shots package/dist release release/patch release/minor release/major \
 	_release clean help
@@ -108,8 +108,8 @@ test/fuzz:
 
 ##@ Check
 
-## check - every static gate: fmt, architecture, clippy, rustdoc, privacy
-check: check/fmt check/arch check/clippy check/doc check/privacy
+## check - every static gate: fmt, architecture, roadmap, clippy, rustdoc, privacy
+check: check/fmt check/arch check/roadmap check/clippy check/doc check/privacy
 
 ## check/fmt - verify formatting
 check/fmt:
@@ -122,6 +122,10 @@ check/arch:
 ## check/arch/bless - record the current sizes of the files over the limit (they may only shrink)
 check/arch/bless:
 	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- arch --bless
+
+## check/roadmap - the roadmap index matches its ledgers
+check/roadmap:
+	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- roadmap --check
 
 ## check/clippy - clippy with warnings as errors
 check/clippy:
@@ -150,6 +154,14 @@ hooks:
 ## hooks/install - install the pre-commit hooks (once per clone; needs pre-commit)
 hooks/install:
 	pre-commit install
+
+## generate - lists the generators; does nothing
+generate:
+	@grep -E '^## generate/' $(MAKEFILE_LIST) | sed 's/^## /  /'
+
+## generate/roadmap - rewrite .agents/roadmap/index.md from the ledgers
+generate/roadmap:
+	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- roadmap
 
 ##@ Screenshots
 

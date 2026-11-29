@@ -33,6 +33,7 @@ locations, not status.
 | `crates/rtop-export` | YAML/JSON document contract |
 | `crates/rtop` | Binary: CLI, interactive event loop, PTY end-to-end tests |
 | `docs/architecture.md` | Design decisions and invariants |
+| `.agents/roadmap/` | Open work, one ledger per workstream; start at `.agents/roadmap/index.md` |
 | `architecture.toml` | Crate tiers, forbidden dependencies, restricted APIs, size and duplicate ratchets |
 | `xtask/` | The checker of `architecture.toml` (`make check/arch`) |
 | `scripts/` | `shots.sh` (WebP screenshots), `check-privacy.sh` |
@@ -55,6 +56,10 @@ it to the layer that owns it, split the file. An `[[allow.*]]` entry is a
 reviewed ratchet, never the way around a new violation.
 
 ## Workflow
+
+Open work lives only in the ledgers; update the ledger in the commit that
+changes its status (`make generate/roadmap` regenerates the index).
+
 
 `make help` lists every target; `make hooks/install` once per clone. Before committing: `make check` and `make test`.
 Releases: `make release/patch|minor|major` bumps with bump2version, dates `CHANGELOG.md`, commits
