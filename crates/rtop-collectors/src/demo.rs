@@ -1385,8 +1385,8 @@ impl DemoMachine {
             s.rapl_uj += 18.5e6 * dt * (1.0 + 0.2 * (t * 0.6).sin());
             s.gpu_ns += 0.34e9 * dt;
             for (i, rate) in [[9.4e9, 8.1e9], [3.2e9, 2.9e9]].iter().enumerate() {
-                for d in 0..2 {
-                    s.fabric[i][d] += rate[d] * dt * (1.0 + 0.3 * (t * 0.6 + (i + d) as f64).sin());
+                for (d, (total, rate)) in s.fabric[i].iter_mut().zip(rate).enumerate() {
+                    *total += rate * dt * (1.0 + 0.3 * (t * 0.6 + (i + d) as f64).sin());
                 }
             }
             for (i, rate) in FW_RATES.iter().enumerate() {
