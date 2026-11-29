@@ -450,6 +450,8 @@ specs! {
     "ccs3_busy_percent" => "Engine ccs3: executing (PMU)",
     "ccs3_semaphore_percent" => "Engine ccs3: waiting on a semaphore (PMU)",
     "ccs3_wait_percent" => "Engine ccs3: waiting on an event (PMU)",
+    "fragment_usage_percent" => "Fragment (tiler) units busy time",
+    "vertex_tiler_usage_percent" => "Vertex and tiler units busy time",
     "rtop_cpu_percent" => "rtop's own CPU usage",
     "rtop_rss_bytes" => "rtop's own resident memory",
     "rtop_threads" => "rtop's threads",

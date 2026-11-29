@@ -30,12 +30,15 @@ const MEMORY: [(&str, &str); 5] = [
 
 /// Metric of an engine class as drivers name them.
 fn engine_metric(class: &str) -> Option<&'static str> {
+    // `i915` names classes, `xe` their engine prefix, tilers their units.
     Some(match class {
-        "render" => "render_usage_percent",
-        "copy" => "copy_usage_percent",
-        "video" => "video_usage_percent",
-        "video-enhance" => "video_enhance_usage_percent",
-        "compute" => "compute_usage_percent",
+        "render" | "rcs" => "render_usage_percent",
+        "copy" | "bcs" => "copy_usage_percent",
+        "video" | "vcs" => "video_usage_percent",
+        "video-enhance" | "vecs" => "video_enhance_usage_percent",
+        "compute" | "ccs" => "compute_usage_percent",
+        "fragment" => "fragment_usage_percent",
+        "vertex-tiler" => "vertex_tiler_usage_percent",
         "gfx" => "gfx_usage_percent",
         "dma" => "dma_usage_percent",
         "dec" => "dec_usage_percent",
@@ -53,6 +56,12 @@ pub struct DrmClient {
     pub driver: String,
     /// Busy time per engine class in nanoseconds.
     pub engines: BTreeMap<String, u64>,
+    /// Cycles each engine class was busy.
+    pub cycles: BTreeMap<String, u64>,
+    /// The clock those cycles are measured against: cycles elapsed.
+    pub total_cycles: BTreeMap<String, u64>,
+    /// Highest engine clock in hertz, the other way to read busy cycles.
+    pub max_hz: BTreeMap<String, u64>,
     /// Engines of a class, where more than one.
     pub capacity: BTreeMap<String, u64>,
     /// Bytes per `(category, region)`, e.g. `("resident", "system0")`.
@@ -86,12 +95,27 @@ fn bytes(v: &str) -> Option<u64> {
     let mut it = v.split_whitespace();
     let n: u64 = it.next()?.parse().ok()?;
     let multiplier = match it.next() {
+        None => 1,
         Some("KiB") => 1024,
         Some("MiB") => 1 << 20,
         Some("GiB") => 1 << 30,
-        _ => 1,
+        // A unit this build does not know: no number rather than a wrong one.
+        Some(_) => return None,
     };
     Some(n.saturating_mul(multiplier))
+}
+
+/// A frequency in hertz: `N [Hz|KHz|MHz]`.
+fn hertz(v: &str) -> Option<u64> {
+    let mut it = v.split_whitespace();
+    let n: u64 = it.next()?.parse().ok()?;
+    let multiplier = match it.next() {
+        None | Some("Hz") => 1,
+        Some("KHz") => 1_000,
+        Some("MHz") => 1_000_000,
+        Some(_) => return None,
+    };
+    n.checked_mul(multiplier)
 }
 
 /// Parses `/proc/PID/fdinfo/N` for a DRM or accel file.
@@ -118,13 +142,25 @@ pub fn drm_fdinfo(text: &str) -> Option<DrmClient> {
             if let Some(ns) = v.strip_suffix(" ns").and_then(|n| n.trim().parse().ok()) {
                 c.engines.insert(engine.to_owned(), ns);
             }
+        } else if let Some(class) = k.strip_prefix("drm-cycles-") {
+            if let Ok(n) = v.parse() {
+                c.cycles.insert(class.to_owned(), n);
+            }
+        } else if let Some(class) = k.strip_prefix("drm-total-cycles-") {
+            if let Ok(n) = v.parse() {
+                c.total_cycles.insert(class.to_owned(), n);
+            }
+        } else if let Some(class) = k.strip_prefix("drm-maxfreq-") {
+            if let Some(hz) = hertz(v) {
+                c.max_hz.insert(class.to_owned(), hz);
+            }
         } else if let Some((category, region)) = memory_key(k)
             && let Some(n) = bytes(v)
         {
             c.memory.insert((category, region.to_owned()), n);
         }
     }
-    (have_id && !c.pdev.is_empty()).then_some(c)
+    have_id.then_some(c)
 }
 
 /// Busy share of each engine class: `None` until a first interval passed.
@@ -167,6 +203,52 @@ pub struct Scan {
     partial: bool,
 }
 
+/// `(sysfs class, node)` of a DRM or accel device file.
+fn device_node(link: &str) -> Option<(&'static str, String)> {
+    let (class, node) = if let Some(node) = link.strip_prefix("/dev/dri/") {
+        ("drm", node)
+    } else {
+        ("accel", link.strip_prefix("/dev/accel/")?)
+    };
+    Some((class, node.to_owned()))
+}
+
+/// The load of each engine class of `c` since it was last seen, from busy
+/// time, else busy cycles against elapsed cycles, else against the cycles the
+/// engine's top clock allows.
+fn busy_since(c: &DrmClient, rates: &mut RateTracker<(String, String)>, now: Timestamp) -> Busy {
+    let mut rate = |kind: &str, class: &str, value: u64| {
+        let key = (
+            format!("{}:{}", c.pdev, c.client_id),
+            format!("{kind}:{class}"),
+        );
+        rates.observe(key, value, now, CounterWidth::Bits64).ok()
+    };
+    let mut busy = Busy::new();
+    let capacity = |class: &str| c.capacity.get(class).copied().unwrap_or(1).max(1) as f64;
+    for (class, ns) in &c.engines {
+        // Nanoseconds per second over the class's engines.
+        let percent = rate("ns", class, *ns).map(|r| r / 1e7 / capacity(class));
+        add(&mut busy, class, percent);
+    }
+    for (class, cycles) in &c.cycles {
+        if c.engines.contains_key(class) {
+            continue;
+        }
+        let spent = rate("cycles", class, *cycles);
+        let available = match (c.total_cycles.get(class), c.max_hz.get(class)) {
+            (Some(total), _) => rate("total", class, *total),
+            (None, Some(hz)) => Some(*hz as f64),
+            (None, None) => continue,
+        };
+        let percent = spent
+            .zip(available.filter(|a| *a > 0.0))
+            .map(|(s, a)| 100.0 * s / a / capacity(class));
+        add(&mut busy, class, percent);
+    }
+    busy
+}
+
 /// Walks the descriptors of every process, counting each client once.
 /// Devices in `skip` account for their processes themselves.
 pub fn scan(
@@ -177,10 +259,15 @@ pub fn scan(
 ) -> Scan {
     let mut out = Scan::default();
     let mut seen = HashSet::new();
-    for name in fs.read_dir("/proc").unwrap_or_default() {
-        let Ok(pid) = name.parse::<u32>() else {
-            continue;
-        };
+    let mut pids: Vec<u32> = fs
+        .read_dir("/proc")
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    // A client several processes share belongs to the lowest PID, every time.
+    pids.sort_unstable();
+    for pid in pids {
         let fds = match fs.read_dir(&format!("/proc/{pid}/fd")) {
             Ok(fds) => fds,
             Err(e) => {
@@ -190,19 +277,28 @@ pub fn scan(
         };
         let mut identity = None;
         for fd in fds {
-            let device = fs
+            let Some((class, node)) = fs
                 .read_link(&format!("/proc/{pid}/fd/{fd}"))
-                .is_ok_and(|l| l.starts_with("/dev/dri/") || l.starts_with("/dev/accel/"));
-            if !device {
+                .ok()
+                .and_then(|l| device_node(&l))
+            else {
                 continue;
-            }
-            let Some(c) = fs
+            };
+            let Some(mut c) = fs
                 .read_string(&format!("/proc/{pid}/fdinfo/{fd}"), SMALL)
                 .ok()
                 .and_then(|t| drm_fdinfo(&t))
             else {
                 continue;
             };
+            // Devices off the PCI bus state no address: ask sysfs what the
+            // opened node belongs to.
+            if c.pdev.is_empty() {
+                let Ok(link) = fs.read_link(&format!("/sys/class/{class}/{node}/device")) else {
+                    continue;
+                };
+                c.pdev = link.rsplit('/').next().unwrap_or_default().to_owned();
+            }
             if skip.contains(&c.pdev) {
                 continue;
             }
@@ -216,17 +312,7 @@ pub fn scan(
             if !seen.insert((c.pdev.clone(), c.client_id)) {
                 continue;
             }
-            let mut busy = Busy::new();
-            for (class, ns) in &c.engines {
-                let key = (format!("{}:{}", c.pdev, c.client_id), class.clone());
-                let capacity = c.capacity.get(class).copied().unwrap_or(1).max(1);
-                // Nanoseconds per second over the class's engines.
-                let percent = rates
-                    .observe(key, *ns, now, CounterWidth::Bits64)
-                    .ok()
-                    .map(|r| (r / 1e7 / capacity as f64).min(100.0));
-                add(&mut busy, class, percent);
-            }
+            let busy = busy_since(&c, rates, now);
             process.add(&c, &busy);
             device.0.add(&c, &busy);
         }

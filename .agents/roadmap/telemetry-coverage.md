@@ -13,11 +13,8 @@ hardware before they are implemented.
 
 ## P0: accelerators
 
-Correctness of DRM/accel accounting:
-- `drm-cycles-*` with `drm-total-cycles-*` (Xe) and `drm-maxfreq-*` / `drm-curfreq-*`.
-- Clients of devices without `drm-pdev` (platform GPUs and NPUs).
-- An unknown memory unit is taken as bytes.
-- A client shared by several processes is attributed to whichever is scanned first.
+DRM/accel accounting:
+- `drm-curfreq-*` is not published.
 - NVML devices get nothing from DRM fdinfo or sysfs, even what NVML lacks.
 
 Discovery and identity:

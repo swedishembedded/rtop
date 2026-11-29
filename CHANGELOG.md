@@ -19,6 +19,13 @@ interfaces covered by semantic versioning are the command-line options, the
   dimmed); the process table shows which engines each process keeps busy.
 - The overview's GPU card lists every accelerator with its load and memory.
 
+### Fixed
+
+- Engine load is read from busy cycles where a driver reports no busy time
+  (`xe`, ARM tilers), and clients of devices off the PCI bus are counted.
+- A memory value in an unknown unit is ignored instead of read as bytes; a
+  client shared by several processes is always attributed to the lowest PID.
+
 ### Changed
 
 - The "GPU processes" panel is now "Accelerator processes".

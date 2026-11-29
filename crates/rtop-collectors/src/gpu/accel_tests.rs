@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use rtop_core::{Node, SystemGraph, Timestamp};
+use rtop_linux::fs::KernelFsExt;
 use rtop_linux::perf::{PmuCounter, PmuSource};
 use rtop_linux::{KernelError, MemoryKernelFs};
 
@@ -443,4 +444,80 @@ fn every_published_metric_is_registered() {
             );
         }
     }
+}
+
+/// A device without a PCI address (a platform GPU), driven by cycle
+/// counters, and one client shared by two processes.
+fn platform_machine(second: bool) -> Arc<MemoryKernelFs> {
+    let fs = machine();
+    let step = u64::from(second);
+    fs.link("/sys/class/drm/renderD130/device", "../../../fb000000.gpu");
+    fs.link("/sys/class/drm/card2/device", "../../../fb000000.gpu");
+    for pid in [11, 12] {
+        fs.file(
+            &format!("/proc/{pid}/stat"),
+            format!("{pid} (app) S 1 7 7 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 500 0 0\n"),
+        );
+        fs.link(&format!("/proc/{pid}/fd/3"), "/dev/dri/renderD130");
+        fs.file(
+            &format!("/proc/{pid}/fdinfo/3"),
+            format!(
+                "drm-driver:\txe\ndrm-client-id:\t90\ndrm-cycles-rcs:\t{}\ndrm-total-cycles-rcs:\t{}\n\
+                 drm-cycles-fragment:\t{}\ndrm-maxfreq-fragment:\t800 MHz\n\
+                 drm-resident-memory:\t8 KiB\ndrm-total-memory:\t3 parsecs\n",
+                1_000 + 300 * step,
+                5_000 + 1_000 * step,
+                200_000_000 * step,
+            ),
+        );
+    }
+    fs
+}
+
+#[test]
+fn cycle_counters_platform_devices_and_shared_clients_are_accounted() {
+    let subs = Arc::new(crate::Subscriptions::default());
+    subs.gpu_clients.store(true, Ordering::Relaxed);
+    let fs = platform_machine(false);
+    let mut c = GpuCollector::new(Env::simulated(fs.clone(), subs));
+    let mut g = SystemGraph::default();
+    for i in 1..=2 {
+        // The same tree, with the counters advanced for the second sample.
+        for pid in [11, 12] {
+            let path = format!("/proc/{pid}/fdinfo/3");
+            let next = platform_machine(i == 2);
+            fs.file(&path, next.read_string(&path, 4096).unwrap());
+        }
+        let s = c
+            .sample(&SampleContext {
+                now: Timestamp::from_millis(i * 1000),
+                sequence: i,
+            })
+            .unwrap();
+        g.apply(s.patch);
+    }
+    let n = node(&g, "fb000000.gpu");
+    // Share of the GPU's own cycles, and of the cycles at its top frequency.
+    assert_eq!(value(n, "render_usage_percent"), 30.0);
+    assert_eq!(value(n, "fragment_usage_percent"), 25.0);
+    assert_eq!(value(n, "client_memory_resident_bytes"), 8192.0);
+    // An unknown unit is not bytes.
+    assert!(n.metric("client_memory_total_bytes").is_none());
+    assert_eq!(value(n, "client_processes"), 2.0);
+    let edge = |pid: u32| {
+        g.edges_of(EdgeKind::UsesGpu)
+            .find(|e| e.key.source.key().starts_with(&format!("{pid}:")))
+            .unwrap()
+    };
+    // The lowest PID holding a shared client owns its figures.
+    assert_eq!(
+        edge(11)
+            .metric("gpu_usage_percent")
+            .and_then(Metric::as_f64),
+        Some(30.0)
+    );
+    assert_eq!(
+        edge(12).metric("gpu_usage_percent"),
+        Some(&Metric::Unavailable(Unavailable::NotMeasurable))
+    );
 }
