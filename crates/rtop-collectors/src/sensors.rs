@@ -251,14 +251,14 @@ impl Collector for SensorCollector {
 
         // RAPL: energy counters -> average power over the sample interval.
         let mut package_power = None;
-        for domain in rapl::domains(fs).iter().filter(|d| d.is_top_level()) {
+        for domain in &rapl::domains(fs) {
             let id = EntityId::new(EntityKind::Sensor, format_args!("rapl/{}", domain.zone));
             let m = rapl::power(fs, domain, &mut self.rates, domain.zone.clone(), ctx.now);
-            if domain.name.starts_with("package") {
+            if domain.is_primary_package() {
                 package_power = m.as_f64().map(|p| package_power.unwrap_or(0.0) + p);
             }
             let mut n = NodeUpdate::new(EntityKind::Sensor, id)
-                .text("name", &format!("RAPL {}", domain.name))
+                .text("name", &format!("RAPL {} ({})", domain.name, domain.zone))
                 .text("chip", "rapl")
                 .text("label", &domain.name)
                 .attr("sensor_kind", "power")

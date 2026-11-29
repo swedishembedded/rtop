@@ -10,6 +10,7 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- PCIe error (AER) counts and the IOMMU group of every accelerator.
 - The accelerator detail scrolls (`J`/`K` or the wheel over it), so every
   metric of a device can be reached, with sections for engines, each GT,
   engine counters, power management and shared memory, and history of
@@ -25,6 +26,9 @@ interfaces covered by semantic versioning are the command-line options, the
   (`xe`, ARM tilers), and clients of devices off the PCI bus are counted.
 - A memory value in an unknown unit is ignored instead of read as bytes; a
   client shared by several processes is always attributed to the lowest PID.
+
+- Power sensors cover every powercap provider and sub-domain (core, uncore,
+  DRAM, platform), and keep their reading when an energy counter wraps.
 
 ### Changed
 

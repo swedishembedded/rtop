@@ -28,7 +28,10 @@ pub fn sample(
         n.push_metric("shared_memory_total_bytes", Metric::u64(total));
     }
     temperature(fs, n);
-    if let Some(d) = domains.iter().find(|d| d.name == "package-0") {
+    if let Some(d) = domains
+        .iter()
+        .find(|d| d.is_primary_package() && d.name == "package-0")
+    {
         let key = (pci.to_owned(), "package_energy".into());
         n.push_metric("package_power_w", rapl::power(fs, d, rates, key, now));
     }

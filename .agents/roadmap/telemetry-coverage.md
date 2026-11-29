@@ -49,7 +49,7 @@ Vendors:
   DCGM (SM, tensor, FP, DRAM activity).
 
 PCIe topology and health (every PCI device, not only accelerators):
-- AER correctable, non-fatal and fatal counts; bridge hierarchy; SR-IOV
+- AER counts of devices that are not accelerators; bridge hierarchy; SR-IOV
   mapping; link below its maximum as an insight (a limitation, not a verdict).
 
 ## P1
@@ -78,9 +78,7 @@ Networking and fabrics:
   statistics; nl80211 radio telemetry; optional eBPF (off by default).
 
 Power, thermal, reliability:
-- Every powercap provider and sub-domain (DRAM, core, uncore, platform),
-  limits, time windows and energy totals; use `max_energy_range_uj` across a
-  wrap instead of dropping the sample.
+- Powercap limits, time windows and energy totals.
 - hwmon average power, energy, PWM, emergency and fault attributes; thermal
   trips and cooling devices; IIO, IPMI, Redfish, PMBus, UPS, USB-C.
 - RAS view: machine checks, EDAC, AER, GPU resets, watchdog, PSU and fan

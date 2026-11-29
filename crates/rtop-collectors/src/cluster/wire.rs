@@ -62,6 +62,7 @@ pub const CARRIED_ATTRS: &[&str] = &[
     "power_state",
     "runtime_status",
     "runtime_control",
+    "iommu_group",
     "pcie_link_speed",
     "pcie_link_speed_max",
     "cpu_model",

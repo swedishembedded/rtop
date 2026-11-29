@@ -6,29 +6,33 @@
 
 use std::hash::Hash;
 
-use rtop_core::counter::{CounterWidth, RateError, RateTracker};
-use rtop_core::{Metric, Timestamp, Unavailable};
+use rtop_core::counter::{CounterWidth, RateTracker};
+use rtop_core::{Metric, Timestamp};
 use rtop_linux::fs::{KernelFs, KernelFsExt};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Domain {
     /// Directory name, e.g. `intel-rapl:0:1`.
     pub zone: String,
-    /// What it meters, e.g. `package-0`, `core`, `uncore`.
+    /// What it meters, e.g. `package-0`, `core`, `uncore`, `dram`.
     pub name: String,
 }
 
 impl Domain {
-    /// Packages and the platform are top level; their parts nest below.
-    pub fn is_top_level(&self) -> bool {
-        self.zone.matches(':').count() == 1
+    /// A package as the model-specific registers report it. Other providers
+    /// (`intel-rapl-mmio`) meter the same silicon again, so only these add up
+    /// to the processor's power.
+    pub fn is_primary_package(&self) -> bool {
+        self.zone.starts_with("intel-rapl:") && self.name.starts_with("package")
     }
 }
 
-/// Every domain, packages before their parts.
+/// Every metering zone of every powercap provider, packages before their
+/// parts.
 pub fn domains(fs: &dyn KernelFs) -> Vec<Domain> {
     let mut zones = fs.read_dir("/sys/class/powercap").unwrap_or_default();
-    zones.retain(|z| z.starts_with("intel-rapl:"));
+    // `provider:zone[:subzone]`; entries without a colon are the providers.
+    zones.retain(|z| z.contains(':'));
     zones.sort_by_key(|z| (z.len(), z.clone()));
     zones
         .into_iter()
@@ -55,13 +59,8 @@ pub fn power<K: Hash + Eq + Clone>(
         Ok(uj) => uj,
         Err(e) => return Metric::unavailable(crate::unavailable_from(&e)),
     };
-    match rates.observe(key, uj, now, CounterWidth::Bits64) {
-        Ok(r) => Metric::f64(r * 1e-6),
-        // energy_uj wraps at max_energy_range_uj, not at a power of two: the
-        // sample that wraps has no rate.
-        Err(RateError::Reset) if fs.read_u64(&format!("{base}/max_energy_range_uj")).is_ok() => {
-            Metric::unavailable(Unavailable::Pending)
-        }
-        Err(e) => Metric::unavailable(e.into()),
-    }
+    let width = fs
+        .read_u64(&format!("{base}/max_energy_range_uj"))
+        .map_or(CounterWidth::Bits64, CounterWidth::WrapsAt);
+    rates.scaled(key, uj, now, width, 1e-6)
 }

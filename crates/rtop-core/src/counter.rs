@@ -22,6 +22,9 @@ use crate::time::Timestamp;
 pub enum CounterWidth {
     Bits32,
     Bits64,
+    /// Counts up to the given largest value, then starts over, as the kernel
+    /// states for energy counters.
+    WrapsAt(u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +70,12 @@ pub fn counter_delta(prev: u64, cur: u64, width: CounterWidth) -> Result<u64, Ra
     }
     match width {
         CounterWidth::Bits64 => Err(RateError::Reset),
+        // As for 32 bits: a wrap only when it implies less than half a range.
+        CounterWidth::WrapsAt(max) => max
+            .checked_sub(prev)
+            .map(|rest| rest.saturating_add(cur))
+            .filter(|delta| prev >= max / 2 && *delta < max / 2)
+            .ok_or(RateError::Reset),
         CounterWidth::Bits32 => {
             const RANGE: u64 = 1 << 32;
             if prev >= RANGE || cur >= RANGE || prev < RANGE / 2 {
@@ -215,6 +224,14 @@ mod tests {
             derive_rate(s(0, 6), s(9, 5), CounterWidth::Bits64),
             Err(RateError::NonPositiveElapsed)
         );
+    }
+
+    #[test]
+    fn a_counter_with_a_stated_range_wraps_there() {
+        let w = CounterWidth::WrapsAt(1_000);
+        assert_eq!(counter_delta(990, 5, w), Ok(15));
+        assert_eq!(counter_delta(100, 5, w), Err(RateError::Reset));
+        assert_eq!(counter_delta(2_000, 5, w), Err(RateError::Reset));
     }
 
     #[test]

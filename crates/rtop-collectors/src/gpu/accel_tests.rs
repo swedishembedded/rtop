@@ -521,3 +521,30 @@ fn cycle_counters_platform_devices_and_shared_clients_are_accounted() {
         Some(&Metric::Unavailable(Unavailable::NotMeasurable))
     );
 }
+
+#[test]
+fn pcie_errors_and_iommu_group_are_reported() {
+    let fs = machine();
+    let dev = format!("{CARD}/device");
+    for (file, total) in [("correctable", 7), ("nonfatal", 2), ("fatal", 0)] {
+        let kind = if file == "correctable" {
+            "COR".to_owned()
+        } else {
+            file.to_uppercase()
+        };
+        fs.file(
+            &format!("{dev}/aer_dev_{file}"),
+            format!("RxErr 1\nTOTAL_ERR_{kind} {total}\n"),
+        );
+    }
+    fs.link(
+        &format!("{dev}/iommu_group"),
+        "../../../kernel/iommu_groups/3",
+    );
+    let g = run(fs, false, |_| {});
+    let n = node(&g, IGPU);
+    assert_eq!(value(n, "pcie_correctable_errors_total"), 7.0);
+    assert_eq!(value(n, "pcie_nonfatal_errors_total"), 2.0);
+    assert_eq!(value(n, "pcie_fatal_errors_total"), 0.0);
+    assert_eq!(n.text("iommu_group"), Some("3"));
+}

@@ -210,6 +210,27 @@ pub fn node(
     if let Some((_, total)) = seconds("runtime_suspended_time") {
         n.push_metric("runtime_suspended_seconds", total);
     }
+    if let Ok(group) = fs.read_link(&format!("{}/iommu_group", d.dir)) {
+        n = n.text("iommu_group", group.rsplit('/').next().unwrap_or_default());
+    }
+    // Advanced Error Reporting counts, kept by the kernel since boot.
+    for (key, file) in [
+        ("pcie_correctable_errors_total", "aer_dev_correctable"),
+        ("pcie_nonfatal_errors_total", "aer_dev_nonfatal"),
+        ("pcie_fatal_errors_total", "aer_dev_fatal"),
+    ] {
+        let total = attr(file).and_then(|text| {
+            text.lines()
+                .find(|l| l.starts_with("TOTAL_"))?
+                .split_whitespace()
+                .nth(1)?
+                .parse()
+                .ok()
+        });
+        if let Some(v) = total {
+            n.push_metric(key, Metric::u64(v));
+        }
+    }
     // Reading link state accesses configuration space, which resumes a
     // suspended device.
     if attr("power/runtime_status").as_deref() != Some("suspended") {

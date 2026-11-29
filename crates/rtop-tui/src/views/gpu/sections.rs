@@ -368,6 +368,10 @@ pub(super) fn sections(g: &SystemGraph, n: &Node) -> Vec<Section> {
     d.text("link speed", "pcie_link_speed");
     d.text("link max", "pcie_link_speed_max");
     d.metric("PCIe replays", "pcie_replays_total");
+    d.metric("AER corrected", "pcie_correctable_errors_total");
+    d.metric("AER non-fatal", "pcie_nonfatal_errors_total");
+    d.metric("AER fatal", "pcie_fatal_errors_total");
+    d.text("IOMMU group", "iommu_group");
     d.of("NVLinks up", "nvlink_links_active", "nvlink_links", false);
     d.metric("NVLink tx", "nvlink_tx_bytes_per_second");
     d.metric("NVLink rx", "nvlink_rx_bytes_per_second");
