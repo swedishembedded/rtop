@@ -8,6 +8,8 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-11-29
+
 ### Added
 
 - Every accelerator is listed: DRM cards, compute accelerators
