@@ -148,7 +148,14 @@ On HPE Slingshot nodes the interfaces table adds the NICs' hardware fabric
 counters (`FABRIC ↓/↑`), which include the RDMA traffic the IP counters never
 see, and the summary shows the host's fabric total.
 
-**GPUs.** Every NVIDIA, AMD and Intel GPU with utilisation, memory, power
+**Accelerators.** Every GPU, NPU and PCI accelerator, whether or not a
+driver measures it. Intel integrated GPUs report load and clocks per GT,
+engine load, throttle reasons and their share of the processor package;
+Intel NPUs report load, clock and memory. Some Intel counters (exact engine
+counters, GPU and package power) need privilege and are shown as
+`permission_denied` without it.
+
+**GPUs.** NVIDIA, AMD and Intel GPUs with utilisation, memory, power
 against its limit, temperature, clock and P-state. The panel below details
 the GPU under the cursor: load, memory, power, thermal limits, clocks and what
 is limiting them, PCIe, NVLink and chip-to-chip links with NVLink traffic, ECC
@@ -535,7 +542,7 @@ rtop --stats --strict > snapshot.yaml || echo "incomplete snapshot"
 | Containers, services | cgroup v2 | CPU, throttling, memory, working-set estimate, PIDs, I/O |
 | Docker | Engine API over its Unix socket | Names, images, health, restarts, mounts, volumes |
 | Sensors and power | hwmon, thermal zones, RAPL, power supplies | Temperatures, fans, package power, battery energy and health |
-| GPU | DRM sysfs, DRM fdinfo, NVML, `/proc/driver/nvidia` | Utilisation, memory, thermals, power and limits, clocks and throttle reasons, PCIe/NVLink links, ECC and row remapping, identity; per-process engine time (NVIDIA: SM utilisation) and memory |
+| GPU, NPU, accelerators | DRM and accel sysfs, PCI sysfs, DRM/accel fdinfo, i915 PMU, RAPL, NVML, `/proc/driver/nvidia` | Utilisation, memory, thermals, power and limits, clocks and throttle reasons, PCIe/NVLink links, ECC and row remapping, identity; per-process engine time (NVIDIA: SM utilisation) and memory |
 | Security | `/dev/kmsg`, conntrack statistics | LSM denials, OOM kills, firewall log matches, conntrack drops |
 | Firewall | nftables over `NETLINK_NETFILTER` (read-only dump) | Per-rule packet and byte totals and rates for rules that have a `counter`; rules without one are `N/A`, never zero; needs `CAP_NET_ADMIN` |
 | rtop itself | procfs | Its own CPU, memory, threads and nice value |
@@ -697,8 +704,12 @@ plus a build with the minimum supported Rust version.
   library; use the glibc build for NVIDIA GPU telemetry.
 - **The NVML path is exercised in the test suite only through the demo
   machine's simulated NVIDIA GPU**; the real driver binding is checked by
-  hand on NVIDIA hardware (GH200). The AMD and Intel paths are exercised
-  through the demo machine's DRM data.
+  hand on NVIDIA hardware (GH200). The AMD path is exercised through the
+  demo machine's DRM data; the Intel `i915` and NPU paths through simulated
+  machines and by hand on a Meteor Lake laptop, without privilege, so the
+  PMU and RAPL readings have not been checked on hardware.
+- **Intel GPUs on the `xe` driver** are listed with identity and per-process
+  memory, but no load or clocks.
 - **Storage latency and utilisation are block-layer accounting**, not
   application-observed latency, and 100% utilisation does not mean saturation
   on devices that serve requests in parallel.

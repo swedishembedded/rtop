@@ -10,6 +10,26 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- Every accelerator is listed: DRM cards, compute accelerators
+  (`/sys/class/accel`) and PCI display and processing devices, including
+  ones no driver is bound to, each with its `class` (`gpu`, `npu`,
+  `accelerator`), name from the PCI ID database, driver, bus identity and
+  runtime power-management state.
+- Intel GPUs (`i915`): load and clocks per GT, throttle reasons, engines and
+  their capabilities, load per engine class, buffer memory, and, for
+  integrated parts, package temperature, package power and shared memory.
+  With `CAP_PERFMON` (or `kernel.perf_event_paranoid <= 0`) the driver's PMU
+  adds busy, semaphore and wait time per engine, mean clocks and interrupts;
+  GPU power is read from RAPL when permitted. What is refused is shown as
+  `permission_denied`.
+- Intel NPUs (`intel_vpu`): load, clock, memory in use, scheduler mode and
+  client processes; reading them does not wake a suspended NPU.
+- Processes using accelerator devices are listed with load per engine class
+  and memory (DRM and accel `fdinfo`).
+- The demo machine has an integrated GPU with two GTs and an NPU.
+- The architecture is enforced by `make check/arch`, also a pre-commit hook
+  (`make hooks/install`): crate layers, restricted APIs, file sizes and
+  duplicate code.
 - Slurm clusters: inside a Slurm job rtop starts one `rtop --agent` per
   other node of the job (`srun --overlap --gres=gpu:<n>`), adds those
   nodes' GPUs to the GPU view (`<node> #<index> <name>`) and shows the
@@ -62,6 +82,11 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Fixed
 
+- Engine load is divided by the number of engines of a class, and buffers are
+  accounted by kind (total, resident, shared, active, purgeable) instead of
+  resident memory alone.
+- `make check/privacy` no longer exits silently on a machine whose host name
+  is too generic to check.
 - The interface could stop taking input (keys and Ctrl+C) while it kept
   updating: after a burst of mouse reports larger than one read, the
   terminal input was left undrained. Input is now read from `/dev/tty`
