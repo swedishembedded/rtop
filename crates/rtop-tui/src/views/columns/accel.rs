@@ -1,0 +1,222 @@
+// Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+//
+// SPDX-License-Identifier: Apache-2.0
+
+//! Tables of accelerators, the processes using them and cluster nodes.
+
+use ratatui::style::{Modifier, Style};
+use rtop_app::project::label_of;
+use rtop_app::view::{RowId, SortKey};
+use rtop_core::{Node, SystemGraph};
+
+use super::{colored_pct, edge_endpoints, edge_metric, m, node, text};
+use crate::fmt::{self, Fmt};
+use crate::theme;
+use crate::widgets::Column;
+
+pub fn gpus(g: &SystemGraph) -> Vec<Column<'_>> {
+    vec![
+        Column::new("GPU", 18, move |r, _, _| {
+            (
+                r.entity().map_or_else(String::new, |id| label_of(g, id)),
+                Style::default().add_modifier(Modifier::BOLD),
+            )
+        })
+        .flex()
+        .sort(SortKey::Name),
+        Column::new("DRIVER", 7, text(g, "driver")).prio(2),
+        Column::new("UTIL", 10, move |r, _, w| {
+            let v = node(g, r).and_then(|n| n.f64("gpu_usage_percent"));
+            (
+                crate::widgets::bar_text(v, w),
+                Style::default().fg(theme::ACCENT),
+            )
+        })
+        .prio(3),
+        Column::new("%", 6, colored_pct(g, "gpu_usage_percent", 1.0))
+            .right()
+            .sort(SortKey::Gpu),
+        Column::new("VRAM", 9, m(g, "vram_used_bytes", Fmt::Bytes))
+            .right()
+            .sort(SortKey::Mem),
+        Column::new("OF", 9, m(g, "vram_total_bytes", Fmt::Bytes))
+            .right()
+            .prio(2),
+        Column::new("TEMP", 6, m(g, "temperature_celsius", Fmt::Celsius))
+            .right()
+            .prio(4),
+        Column::new("POWER", 8, m(g, "power_w", Fmt::Watts))
+            .right()
+            .prio(4),
+        Column::new("LIMIT", 8, m(g, "power_limit_w", Fmt::Watts))
+            .right()
+            .prio(1),
+        Column::new("CLOCK", 9, m(g, "frequency_mhz", Fmt::Mhz))
+            .right()
+            .prio(1),
+        Column::new("P", 3, text(g, "performance_state")).prio(1),
+    ]
+}
+
+/// A node metric; for rtop's own node, taken from this machine's host and
+/// GPU entities (agents run only on the other nodes).
+fn node_value(g: &SystemGraph, n: &Node, key: &str) -> Option<f64> {
+    if !matches!(n.attr("local"), Some(rtop_core::Attr::Bool(true))) {
+        return n.f64(key);
+    }
+    let local_gpus = || {
+        g.nodes_of(rtop_core::EntityKind::Gpu)
+            .filter(|n| n.text("node").is_none())
+    };
+    match key {
+        "gpus" => Some(local_gpus().count() as f64),
+        "gpu_usage_percent" => {
+            let v: Vec<f64> = local_gpus().filter_map(|n| n.f64(key)).collect();
+            (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+        }
+        "gpu_power_w" => {
+            let v: Vec<f64> = local_gpus().filter_map(|n| n.f64("power_w")).collect();
+            (!v.is_empty()).then(|| v.iter().sum())
+        }
+        k => g
+            .node(&rtop_core::EntityId::host())
+            .and_then(|h| h.f64(k))
+            .or_else(|| n.f64(k)),
+    }
+}
+
+fn nv<'g>(
+    g: &'g SystemGraph,
+    key: &'static str,
+    f: Fmt,
+) -> impl Fn(&RowId, usize, usize) -> (String, Style) + 'g {
+    move |r, _, _| match node(g, r).and_then(|n| node_value(g, n, key)) {
+        Some(v) => (fmt::value(v, f), Style::default()),
+        None => ("N/A".into(), theme::faint()),
+    }
+}
+
+pub fn cluster_nodes(g: &SystemGraph) -> Vec<Column<'_>> {
+    vec![
+        Column::new("NODE", 8, move |r, _, _| {
+            let n = node(g, r);
+            let local =
+                n.is_some_and(|n| matches!(n.attr("local"), Some(rtop_core::Attr::Bool(true))));
+            (
+                format!(
+                    "{}{}",
+                    n.map_or("", |n| n.label()),
+                    if local { " (here)" } else { "" }
+                ),
+                Style::default().add_modifier(Modifier::BOLD),
+            )
+        })
+        .flex()
+        .sort(SortKey::Name),
+        Column::new("STATE", 10, text(g, "slurm_state")).prio(2),
+        Column::new("AGENT", 10, move |r, _, _| {
+            let a = node(g, r).and_then(|n| n.text("agent")).unwrap_or("");
+            let st = match a {
+                "streaming" | "local" => theme::dim(),
+                "starting" => theme::faint(),
+                _ => Style::default().fg(theme::WARN),
+            };
+            (a.to_owned(), st)
+        })
+        .prio(3),
+        Column::new("CPU%", 6, move |r, _, _| {
+            match node(g, r).and_then(|n| node_value(g, n, "cpu_usage_percent")) {
+                Some(v) => (
+                    fmt::value(v, Fmt::Percent),
+                    Style::default().fg(theme::level(v)),
+                ),
+                None => ("N/A".into(), theme::faint()),
+            }
+        })
+        .right()
+        .sort(SortKey::Cpu),
+        Column::new("LOAD", 6, nv(g, "load_1", Fmt::Float1))
+            .right()
+            .prio(1),
+        Column::new("MEMORY", 19, move |r, _, _| {
+            let n = node(g, r);
+            let used = n.and_then(|n| node_value(g, n, "memory_used_bytes"));
+            let total = n.and_then(|n| node_value(g, n, "memory_total_bytes"));
+            match (used, total) {
+                (Some(u), Some(t)) => (
+                    format!(
+                        "{} / {}",
+                        fmt::value(u, Fmt::Bytes),
+                        fmt::value(t, Fmt::Bytes)
+                    ),
+                    Style::default(),
+                ),
+                _ => ("N/A".into(), theme::faint()),
+            }
+        })
+        .right()
+        .sort(SortKey::Mem)
+        .prio(2),
+        Column::new("GPUS", 4, nv(g, "gpus", Fmt::Count)).right(),
+        Column::new("GPU UTIL", 10, move |r, _, w| {
+            let v = node(g, r).and_then(|n| node_value(g, n, "gpu_usage_percent"));
+            (
+                crate::widgets::bar_text(v, w),
+                Style::default().fg(theme::ACCENT),
+            )
+        })
+        .prio(3),
+        Column::new("GPU%", 6, move |r, _, _| {
+            match node(g, r).and_then(|n| node_value(g, n, "gpu_usage_percent")) {
+                Some(v) => (
+                    fmt::value(v, Fmt::Percent),
+                    Style::default().fg(theme::level(v)),
+                ),
+                None => ("N/A".into(), theme::faint()),
+            }
+        })
+        .right()
+        .sort(SortKey::Gpu),
+        Column::new("GPU POWER", 9, nv(g, "gpu_power_w", Fmt::Watts))
+            .right()
+            .prio(2),
+        Column::new(
+            "FABRIC ↓",
+            10,
+            nv(g, "fabric_rx_bytes_per_second", Fmt::Rate),
+        )
+        .right()
+        .prio(2),
+        Column::new(
+            "FABRIC ↑",
+            10,
+            nv(g, "fabric_tx_bytes_per_second", Fmt::Rate),
+        )
+        .right()
+        .prio(2),
+    ]
+}
+
+pub fn gpu_clients(g: &SystemGraph) -> Vec<Column<'_>> {
+    vec![
+        Column::new("PROCESS", 18, move |r, _, _| {
+            (edge_endpoints(g, r).0, Style::default())
+        })
+        .flex()
+        .sort(SortKey::Name),
+        Column::new("GPU", 18, move |r, _, _| {
+            (edge_endpoints(g, r).1, theme::dim())
+        })
+        .prio(3),
+        Column::new(
+            "ENGINE%",
+            8,
+            edge_metric(g, "gpu_usage_percent", Fmt::Percent),
+        )
+        .right()
+        .sort(SortKey::Gpu),
+        Column::new("MEMORY", 9, edge_metric(g, "gpu_memory_bytes", Fmt::Bytes))
+            .right()
+            .sort(SortKey::Mem),
+    ]
+}
