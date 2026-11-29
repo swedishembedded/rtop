@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! chrome                      name or command line contains "chrome"
-//! user:martin  state:D        attribute contains / equals
+//! user:alice  state:D        attribute contains / equals
 //! cpu>10  rss>1GiB  age>1h    numeric comparisons with units
 //! name:claude AND rss>200MiB  explicit AND (juxtaposition is AND too)
 //! nginx OR postgres           OR binds weaker than AND
@@ -280,7 +280,7 @@ mod tests {
         let g = node(
             "chrome",
             "/opt/chrome --type=renderer",
-            "martin",
+            "alice",
             Metric::f64(12.0),
             2 << 30,
             "D",
@@ -288,7 +288,7 @@ mod tests {
         for yes in [
             "chrome",
             "renderer",
-            "user:martin",
+            "user:alice",
             "cpu>10",
             "rss>1GiB",
             "state:D",

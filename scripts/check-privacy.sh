@@ -15,8 +15,8 @@ values=()
 add() {
     local v=$1
     # Skip values too short or too generic to identify anything.
-    [[ ${#v} -lt 6 ]] && return
-    case "$v" in root|ubuntu|debian|localhost|user|runner|admin) return ;; esac
+    [[ ${#v} -lt 6 ]] && return 0
+    case "$v" in root|ubuntu|debian|localhost|user|runner|admin) return 0 ;; esac
     values+=("$v")
 }
 add "$(uname -r)"
