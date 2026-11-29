@@ -17,7 +17,7 @@
 //!
 //! [`parse`] holds pure, allocation-light parsers for procfs/sysfs formats;
 //! they never panic on arbitrary input. [`sys`] wraps the few syscalls rtop
-//! needs (pidfd, priority, statvfs).
+//! needs (pidfd, priority, statvfs); [`perf`] counts device events.
 
 pub mod disk_health;
 pub mod fs;
@@ -27,6 +27,7 @@ pub mod netlink;
 pub mod nftables;
 pub mod nvml;
 pub mod parse;
+pub mod perf;
 pub mod sockdiag;
 pub mod sys;
 

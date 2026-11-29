@@ -2,22 +2,24 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! GPUs and accelerators.
+//! GPUs, NPUs and other accelerators: one `gpu:<pci address>` entity per
+//! device, whose `class` attribute says which of those it is.
 //!
-//! Three providers feed one `gpu:<pci address>` entity per device:
+//! Sources, in order; a device is described by the first that lists it:
 //!
-//! * DRM sysfs for identity and the driver-specific attributes AMD and Intel
-//!   expose (busy percentages, VRAM, frequencies, hwmon power/temperature);
-//! * DRM fdinfo for per-process engine time and memory (`uses_gpu` edges),
-//!   deduplicated by `drm-client-id` because several descriptors may refer to
-//!   one client;
 //! * NVML (`rtop_linux::nvml`) for NVIDIA identity, limits, utilisation,
-//!   memory, thermals, power, clocks, PCIe, error counters and processes.
+//!   memory, thermals, power, clocks, PCIe, error counters and processes,
+//!   with the driver's procfs for devices NVML cannot open;
+//! * DRM cards and accel devices in sysfs, with the driver-specific
+//!   telemetry of `amdgpu`, `i915` (also its PMU) and `intel_vpu`;
+//! * the PCI bus, so an accelerator no driver exposes is still listed.
 //!
-//! The DRM client scan walks every process's descriptors, so it runs only
-//! when the GPU view asks for clients and a DRM device not covered by NVML
-//! exists; NVIDIA processes come from the driver instead.
+//! DRM and accel `fdinfo` give per-process engine time and memory
+//! (`uses_gpu` edges) and their sums per device. That scan walks every
+//! process's descriptors, so it runs only when a view asks for clients and a
+//! device not covered by NVML exists.
 
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use rtop_core::counter::{CounterWidth, RateTracker};
@@ -34,8 +36,16 @@ use crate::{
     Subscriptions,
 };
 
+#[cfg(test)]
+mod accel_tests;
+mod drm;
 mod fdinfo;
+mod intel;
+mod npu;
 mod nvidia;
+mod package;
+mod pci;
+mod pmu;
 #[cfg(test)]
 mod tests;
 
@@ -52,17 +62,6 @@ pub fn gpu_id(pci: &str) -> EntityId {
     EntityId::new(EntityKind::Gpu, pci)
 }
 
-fn vendor_name(v: &str) -> &'static str {
-    match v {
-        "0x1002" => "AMD",
-        "0x8086" => "Intel",
-        "0x10de" => "NVIDIA",
-        "0x13b5" => "ARM",
-        "0x5143" => "Qualcomm",
-        _ => "Unknown",
-    }
-}
-
 #[derive(Debug)]
 pub struct GpuCollector {
     env: Env,
@@ -71,6 +70,9 @@ pub struct GpuCollector {
     /// Samples since NVML last failed to open.
     nvml_failed_for: u32,
     rates: RateTracker<(String, String)>,
+    names: pci::Names,
+    /// Open performance counters per device, opened when first seen.
+    pmus: HashMap<String, pmu::Pmu>,
 }
 
 impl GpuCollector {
@@ -80,6 +82,8 @@ impl GpuCollector {
             nvml: None,
             nvml_failed_for: 0,
             rates: RateTracker::new(),
+            names: pci::Names::default(),
+            pmus: HashMap::new(),
         }
     }
 }
@@ -238,108 +242,24 @@ impl Collector for GpuCollector {
             degraded.push(format!("nvml: {p}"));
         }
 
-        let mut cards = fs.read_dir("/sys/class/drm").unwrap_or_default();
-        cards.retain(|c| {
-            c.strip_prefix("card")
-                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        });
-        cards.sort();
-        let mut drm_only = false;
-        for card in cards {
-            let dev = format!("/sys/class/drm/{card}/device");
-            let Ok(link) = fs.read_link(&dev) else {
-                continue;
-            };
-            let pci = link.rsplit('/').next().unwrap_or(&card).to_owned();
-            if nvidia_pci.contains(&pci) {
-                continue;
-            }
-            drm_only = true;
-            let vendor_id = fs.read_attr(&format!("{dev}/vendor")).unwrap_or_default();
-            let vendor = vendor_name(&vendor_id);
-            let driver = fs
-                .read_link(&format!("{dev}/driver"))
-                .ok()
-                .and_then(|l| l.rsplit('/').next().map(str::to_owned))
-                .unwrap_or_default();
-            let device_id = fs.read_attr(&format!("{dev}/device")).unwrap_or_default();
-            let name = fs
-                .read_attr(&format!("{dev}/product_name"))
-                .unwrap_or_else(|_| format!("{vendor} GPU {device_id}"));
-            let mut n = NodeUpdate::new(EntityKind::Gpu, gpu_id(&pci))
-                .text("name", &name)
-                .attr("vendor", vendor)
-                .text("driver", &driver)
-                .attr("provider", "drm")
-                .attr("card", card.clone())
-                .attr("pci_address", pci.clone());
-            let pct = |f: &str| {
-                fs.read_u64(&format!("{dev}/{f}"))
-                    .map(|v| Metric::f64(v as f64))
-            };
-            n.push_metric(
-                "gpu_usage_percent",
-                pct("gpu_busy_percent").unwrap_or(Metric::unavailable(if vendor == "NVIDIA" {
-                    Unavailable::Unsupported
-                } else {
-                    Unavailable::NotMeasurable
-                })),
-            );
-            if let Ok(m) = pct("mem_busy_percent") {
-                n.push_metric("memory_busy_percent", m);
-            }
-            for (key, f) in [
-                ("vram_total_bytes", "mem_info_vram_total"),
-                ("vram_used_bytes", "mem_info_vram_used"),
-                ("gtt_total_bytes", "mem_info_gtt_total"),
-                ("gtt_used_bytes", "mem_info_gtt_used"),
-            ] {
-                if let Ok(v) = fs.read_u64(&format!("{dev}/{f}")) {
-                    n.push_metric(key, Metric::u64(v));
-                }
-            }
-            for (key, f) in [
-                ("frequency_mhz", "gt_act_freq_mhz"),
-                ("frequency_max_mhz", "gt_max_freq_mhz"),
-            ] {
-                if let Ok(v) = fs.read_u64(&format!("/sys/class/drm/{card}/{f}")) {
-                    n.push_metric(key, Metric::f64(v as f64));
-                }
-            }
-            for hw in fs.read_dir(&format!("{dev}/hwmon")).unwrap_or_default() {
-                let base = format!("{dev}/hwmon/{hw}");
-                if let Ok(t) = fs.read_i64(&format!("{base}/temp1_input")) {
-                    n.push_metric("temperature_celsius", Metric::f64(t as f64 / 1000.0));
-                }
-                if let Ok(p) = fs
-                    .read_u64(&format!("{base}/power1_average"))
-                    .or_else(|_| fs.read_u64(&format!("{base}/power1_input")))
-                {
-                    n.push_metric("power_w", Metric::f64(p as f64 * 1e-6));
-                } else if let Ok(e) = fs.read_u64(&format!("{base}/energy1_input")) {
-                    n.push_metric(
-                        "power_w",
-                        self.rates.scaled(
-                            (pci.clone(), "energy".into()),
-                            e,
-                            ctx.now,
-                            CounterWidth::Bits64,
-                            1e-6,
-                        ),
-                    );
-                }
-            }
-            if vendor == "NVIDIA"
-                && let Some(Err(e)) = &self.nvml
-            {
-                degraded.push(format!("NVIDIA GPU present but NVML is not available: {e}"));
-            }
-            patch.node(n);
-            found += 1;
+        let devices = self.sysfs_devices(ctx, &nvidia_pci);
+        if let Some(Err(e)) = &self.nvml
+            && devices.values().any(|d| d.vendor_id == "0x10de")
+        {
+            degraded.push(format!("NVIDIA GPU present but NVML is not available: {e}"));
         }
-
-        if clients && drm_only {
-            self.drm_clients(&mut patch, ctx, &nvidia_pci);
+        found += devices.len();
+        let scan = (clients && !devices.is_empty())
+            .then(|| fdinfo::scan(fs.as_ref(), &mut self.rates, ctx.now, &nvidia_pci));
+        for (pci, mut d) in devices {
+            match &scan {
+                Some(s) => s.device(&mut d.node, &pci, &d.engines),
+                None => fdinfo::not_collected(&mut d.node, &d.engines),
+            }
+            patch.node(d.node);
+        }
+        if let Some(s) = &scan {
+            s.edges(&mut patch);
         }
         self.rates.sweep();
         if found == 0 {
@@ -350,6 +270,131 @@ impl Collector for GpuCollector {
         }
         let degraded = (!degraded.is_empty()).then(|| degraded.join("; "));
         Ok(Sample { patch, degraded })
+    }
+}
+
+/// A device found in sysfs, before its clients are added.
+struct Found {
+    node: NodeUpdate,
+    vendor_id: String,
+    /// Engine classes it is known to have, with their engine counts.
+    engines: Vec<(&'static str, u64)>,
+}
+
+impl GpuCollector {
+    /// Every DRM card, accel device and PCI accelerator not in `skip`.
+    fn sysfs_devices(&mut self, ctx: &SampleContext, skip: &[String]) -> BTreeMap<String, Found> {
+        let fs = self.env.fs.clone();
+        let fs = fs.as_ref();
+        let domains = crate::rapl::domains(fs);
+        let numbered = |dir: &str, prefix: &str| {
+            let mut v = fs.read_dir(dir).unwrap_or_default();
+            v.retain(|c| {
+                c.strip_prefix(prefix)
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            });
+            v.sort_by_key(|c| (c.len(), c.clone()));
+            v
+        };
+        // (sysfs directory of the PCI function, class interface, its entry)
+        let mut candidates = Vec::new();
+        for (class_dir, prefix, interface) in [
+            ("/sys/class/drm", "card", "drm"),
+            ("/sys/class/accel", "accel", "accel"),
+        ] {
+            for entry in numbered(class_dir, prefix) {
+                let dir = format!("{class_dir}/{entry}/device");
+                if let Ok(link) = fs.read_link(&dir) {
+                    let pci = link.rsplit('/').next().unwrap_or(&entry).to_owned();
+                    candidates.push((pci, dir, interface, entry));
+                }
+            }
+        }
+        let mut bus = fs.read_dir("/sys/bus/pci/devices").unwrap_or_default();
+        bus.sort();
+        for pci in bus {
+            let dir = format!("/sys/bus/pci/devices/{pci}");
+            if fs
+                .read_attr(&format!("{dir}/class"))
+                .is_ok_and(|c| pci::accelerator_class(&c))
+            {
+                candidates.push((pci, dir, "pci", String::new()));
+            }
+        }
+        let mut out = BTreeMap::new();
+        for (pci, dir, interface, entry) in candidates {
+            if skip.contains(&pci) || out.contains_key(&pci) {
+                continue;
+            }
+            let d = pci::Device::read(fs, dir, pci.clone());
+            let processing = fs
+                .read_attr(&format!("{}/class", d.dir))
+                .is_ok_and(|c| c.starts_with("0x12"));
+            let class = match (d.driver.as_str(), interface) {
+                ("intel_vpu" | "amdxdna", _) => "npu",
+                (_, "drm") => "gpu",
+                (_, "pci") if !processing => "gpu",
+                _ => "accelerator",
+            };
+            let mut node = pci::node(
+                fs,
+                &d,
+                class,
+                interface,
+                &mut self.names,
+                &mut self.rates,
+                ctx.now,
+            );
+            let mut engines = Vec::new();
+            drm::sample(fs, &mut node, &pci, &d.dir, &mut self.rates, ctx.now);
+            match d.driver.as_str() {
+                "i915" if interface == "drm" => {
+                    let i = intel::sample(
+                        fs,
+                        &mut node,
+                        &d,
+                        &entry,
+                        &domains,
+                        &mut self.rates,
+                        ctx.now,
+                    );
+                    engines = i.classes;
+                    let source = self.env.pmu.as_ref();
+                    self.pmus
+                        .entry(pci.clone())
+                        .or_insert_with(|| pmu::Pmu::open(fs, source, &pci, d.integrated()))
+                        .sample(&mut node, &pci, &mut self.rates, ctx.now);
+                }
+                "intel_vpu" => {
+                    npu::sample(fs, &mut node, &d, &domains, &mut self.rates, ctx.now);
+                }
+                _ => {}
+            }
+            if interface == "drm" {
+                node.push_attr("card", entry);
+            } else if interface == "accel" {
+                node.push_attr("accel_device", entry);
+            }
+            if !node.metrics.iter().any(|(k, _)| *k == "gpu_usage_percent") {
+                let reason = if d.driver.is_empty() || d.vendor_id == "0x10de" {
+                    Unavailable::Unsupported
+                } else {
+                    Unavailable::NotMeasurable
+                };
+                node.push_metric("gpu_usage_percent", Metric::unavailable(reason));
+            }
+            out.insert(
+                pci,
+                Found {
+                    node,
+                    vendor_id: d.vendor_id,
+                    engines,
+                },
+            );
+        }
+        // Counters of devices that went away.
+        self.pmus.retain(|pci, _| out.contains_key(pci));
+        out
     }
 }
 

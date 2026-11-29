@@ -13,12 +13,13 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use rtop_core::counter::{CounterWidth, RateTracker};
+use rtop_core::counter::RateTracker;
 use rtop_core::{
     CollectorId, EdgeKind, EntityId, EntityKind, Metric, NodeUpdate, Scope, Unavailable,
 };
 use rtop_linux::fs::{KernelFs, KernelFsExt};
 
+use crate::rapl;
 use crate::{Collector, CollectorError, Descriptor, Env, Isolation, Sample, SampleContext};
 
 pub const ID: CollectorId = CollectorId("sensors");
@@ -250,43 +251,19 @@ impl Collector for SensorCollector {
 
         // RAPL: energy counters -> average power over the sample interval.
         let mut package_power = None;
-        for zone in sorted_dir(fs, "/sys/class/powercap")
-            .into_iter()
-            .filter(|z| z.starts_with("intel-rapl:") && z.matches(':').count() == 1)
-        {
-            let base = format!("/sys/class/powercap/{zone}");
-            let name = fs
-                .read_attr(&format!("{base}/name"))
-                .unwrap_or_else(|_| zone.clone());
-            let id = EntityId::new(EntityKind::Sensor, format_args!("rapl/{zone}"));
+        for domain in rapl::domains(fs).iter().filter(|d| d.is_top_level()) {
+            let id = EntityId::new(EntityKind::Sensor, format_args!("rapl/{}", domain.zone));
+            let m = rapl::power(fs, domain, &mut self.rates, domain.zone.clone(), ctx.now);
+            if domain.name.starts_with("package") {
+                package_power = m.as_f64().map(|p| package_power.unwrap_or(0.0) + p);
+            }
             let mut n = NodeUpdate::new(EntityKind::Sensor, id)
-                .text("name", &format!("RAPL {name}"))
+                .text("name", &format!("RAPL {}", domain.name))
                 .text("chip", "rapl")
-                .text("label", &name)
+                .text("label", &domain.name)
                 .attr("sensor_kind", "power")
                 .attr("unit", "watts");
-            match fs.read_u64(&format!("{base}/energy_uj")) {
-                Ok(uj) => {
-                    // energy_uj wraps at max_energy_range_uj, not at a power of two.
-                    let range = fs.read_u64(&format!("{base}/max_energy_range_uj")).ok();
-                    let m = match (
-                        self.rates
-                            .observe(zone.clone(), uj, ctx.now, CounterWidth::Bits64),
-                        range,
-                    ) {
-                        (Ok(r), _) => Metric::f64(r * 1e-6),
-                        (Err(rtop_core::counter::RateError::Reset), Some(_)) => {
-                            Metric::unavailable(Unavailable::Pending)
-                        }
-                        (Err(e), _) => Metric::unavailable(e.into()),
-                    };
-                    if name.starts_with("package") {
-                        package_power = m.as_f64().map(|p| package_power.unwrap_or(0.0) + p);
-                    }
-                    n.push_metric("value", m);
-                }
-                Err(e) => n.push_metric("value", Metric::unavailable(crate::unavailable_from(&e))),
-            }
+            n.push_metric("value", m);
             patch.node(n);
         }
         self.rates.sweep();

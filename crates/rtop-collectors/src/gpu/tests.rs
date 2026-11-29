@@ -311,6 +311,7 @@ fn fdinfo_parses_engines_and_memory() {
     assert_eq!((c.client_id, c.pdev.as_str()), (42, "0000:03:00.0"));
     assert_eq!(c.engines.get("gfx"), Some(&1000));
     assert!(!c.engines.contains_key("capacity-gfx"));
-    assert_eq!(c.memory.get("vram"), Some(&(4 << 20)));
+    assert_eq!(c.memory_of("resident"), Some((4 << 20) + 1024));
+    assert_eq!(c.capacity.get("gfx"), Some(&2));
     assert!(drm_fdinfo("pos: 0\nflags: 2\n").is_none());
 }

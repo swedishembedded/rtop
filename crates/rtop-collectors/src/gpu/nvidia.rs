@@ -24,6 +24,7 @@ pub(super) fn procfs_minor(info: &str) -> Option<u32> {
 pub(super) fn nvidia_procfs_node(pci: &str, info: &str) -> NodeUpdate {
     let mut n = NodeUpdate::new(EntityKind::Gpu, gpu_id(pci))
         .attr("vendor", "NVIDIA")
+        .attr("class", "gpu")
         .attr("driver", "nvidia")
         .attr("provider", "nvidia-procfs")
         .attr("pci_address", pci.to_owned())
@@ -64,6 +65,7 @@ pub(super) fn nvidia_node(d: &NvidiaDevice, sys: &NvidiaSystem) -> NodeUpdate {
     let mut n = NodeUpdate::new(EntityKind::Gpu, gpu_id(&i.pci))
         .text("name", &i.name)
         .attr("vendor", "NVIDIA")
+        .attr("class", "gpu")
         .attr("driver", "nvidia")
         .attr("provider", "nvml")
         .attr("pci_address", i.pci.clone())

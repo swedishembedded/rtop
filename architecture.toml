@@ -115,6 +115,3 @@ lines = 1250
 [[allow.large_file]]
 path = "crates/rtop-core/src/graph.rs"
 lines = 889
-[[allow.large_file]]
-path = "crates/rtop-collectors/src/cluster.rs"
-lines = 848

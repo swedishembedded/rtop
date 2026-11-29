@@ -45,6 +45,7 @@ pub mod monitor;
 pub mod network;
 pub mod pressure;
 pub mod processes;
+pub mod rapl;
 pub mod security;
 pub mod sensors;
 pub mod sockets;
@@ -173,6 +174,7 @@ pub struct Env {
     pub firewall: Arc<dyn rtop_linux::nftables::FirewallSource>,
     pub disk_health: Arc<dyn rtop_linux::disk_health::DiskHealthSource>,
     pub nvidia: Arc<dyn rtop_linux::nvml::NvidiaProvider>,
+    pub pmu: Arc<dyn rtop_linux::perf::PmuSource>,
     /// Slurm and the agents on the job's other nodes.
     pub cluster: Arc<dyn cluster::ClusterSource>,
     pub subscriptions: Arc<Subscriptions>,
@@ -194,6 +196,7 @@ impl Env {
             firewall: Arc::new(rtop_linux::nftables::Nftables::default()),
             disk_health: Arc::new(rtop_linux::disk_health::DeviceHealth),
             nvidia: Arc::new(rtop_linux::nvml::Nvml),
+            pmu: Arc::new(rtop_linux::perf::PerfEvents),
             cluster: Arc::new(cluster::NoCluster),
             fs,
             subscriptions,
@@ -216,6 +219,7 @@ impl Env {
             firewall: Arc::new(rtop_linux::nftables::NoFirewall),
             disk_health: Arc::new(rtop_linux::disk_health::NoDiskHealth),
             nvidia: Arc::new(rtop_linux::nvml::NoNvidia),
+            pmu: Arc::new(rtop_linux::perf::NoPmu),
             cluster: Arc::new(cluster::NoCluster),
             fs,
             subscriptions,
