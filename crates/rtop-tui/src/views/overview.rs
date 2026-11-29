@@ -14,7 +14,7 @@ use rtop_app::insight::insights;
 use rtop_app::view::View;
 use rtop_app::{Hit, SplitId};
 use rtop_core::units::{format_bytes, format_rate};
-use rtop_core::{EntityId, EntityKind, Node, Severity};
+use rtop_core::{EntityId, EntityKind, Node, Severity, SystemGraph};
 
 use super::{Ctx, na_or, panel_table, pct_color, resizable, rows};
 use crate::fmt::{self, Fmt};
@@ -114,6 +114,41 @@ fn card(f: &mut Frame, area: Rect, c: Card, hits: &mut HitMap) {
             },
         );
         y += 1;
+    }
+}
+
+/// One line per accelerator of this machine: name, load and memory in use.
+fn accelerator_lines(g: &SystemGraph) -> Vec<Line<'static>> {
+    let lines: Vec<Line<'static>> = g
+        .nodes_of(EntityKind::Gpu)
+        // Accelerators of other Slurm nodes belong to the Nodes view.
+        .filter(|n| n.attr("node").is_none())
+        .map(|n| {
+            let load = n.f64("gpu_usage_percent");
+            let memory = [
+                "vram_used_bytes",
+                "memory_used_bytes",
+                "client_memory_resident_bytes",
+            ]
+            .iter()
+            .find_map(|k| n.f64(k));
+            Line::from(vec![
+                Span::raw(format!("{:<24} ", fmt::truncate(n.label(), 24))),
+                Span::styled(
+                    format!("{:>6} ", na_or(load, Fmt::Percent)),
+                    Style::default().fg(pct_color(load)),
+                ),
+                Span::styled(memory.map_or(String::new(), format_bytes), theme::dim()),
+            ])
+        })
+        .collect();
+    if lines.is_empty() {
+        vec![Line::from(Span::styled(
+            "no accelerator found",
+            theme::faint(),
+        ))]
+    } else {
+        lines
     }
 }
 
@@ -273,16 +308,7 @@ fn cards(c: &Ctx<'_>) -> Vec<Card> {
                 .map(|g| c.series(&g.id, "gpu_usage_percent"))
                 .unwrap_or_default(),
             series_max: 100.0,
-            lines: vec![match gpu {
-                Some(gp) => line(vec![
-                    ("", dim(fmt::truncate(gp.label(), 18))),
-                    (
-                        "vram",
-                        Span::raw(gp.f64("vram_used_bytes").map_or("N/A".into(), format_bytes)),
-                    ),
-                ]),
-                None => Line::from(Span::styled("no supported device", theme::faint())),
-            }],
+            lines: accelerator_lines(g),
         },
         Card {
             view: View::Containers,

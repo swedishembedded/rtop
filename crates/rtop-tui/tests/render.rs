@@ -65,6 +65,16 @@ impl World {
         }
     }
 
+    /// Every screen seen while scrolling the detail panel to its end.
+    fn scrolled_through(&mut self, w: u16, h: u16) -> String {
+        let mut seen = String::new();
+        for _ in 0..100 {
+            seen.push_str(&self.draw(w, h).0);
+            self.keys("J");
+        }
+        seen
+    }
+
     fn draw(&self, w: u16, h: u16) -> (String, HitMap) {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         let mut hits = HitMap::default();
@@ -534,6 +544,7 @@ fn gpu_view_details_the_gpu_under_the_cursor() {
     for _ in 0..12 {
         let (t, _) = w.draw(160, 50);
         if t.contains("Demo RTX Laptop GPU · 0000:01:00.0") {
+            let t = w.scrolled_through(160, 50);
             for want in [
                 "Thermal",
                 "slowdown",
@@ -551,4 +562,66 @@ fn gpu_view_details_the_gpu_under_the_cursor() {
         w.keys("j");
     }
     assert!(found, "the NVIDIA GPU can be selected");
+}
+
+#[test]
+fn the_overview_lists_every_local_accelerator() {
+    let w = world();
+    let (text, _) = w.draw(240, 70);
+    for name in [
+        "Demo Integrated Graphics",
+        "Demo Radeon",
+        "Demo RTX",
+        "Demo NPU",
+    ] {
+        assert!(text.contains(name), "overview lacks {name}:\n{text}");
+    }
+}
+
+#[test]
+fn every_detail_section_of_an_accelerator_can_be_scrolled_to() {
+    let mut w = world();
+    w.keys("7");
+    // The first accelerator of the table is detailed; find the integrated GPU.
+    let mut found = false;
+    for _ in 0..16 {
+        w.keys("j");
+        if w.draw(100, 30).0.contains("Demo Integrated Graphics · ") {
+            found = true;
+            break;
+        }
+    }
+    assert!(found, "the integrated GPU can be selected");
+    let (_, hits) = w.draw(100, 30);
+    assert!(
+        (0..30).any(|y| hits.at(1, y) == Some(&Hit::Detail)),
+        "the wheel can scroll the detail"
+    );
+    let seen = w.scrolled_through(100, 30);
+    for expected in [
+        "Load",
+        "gt0 awake",
+        "gt1 awake",
+        "render",
+        "video",
+        "limited by",
+        "package power",
+        "N/A (perm)",
+        "engines",
+        "Driver and firmware",
+        "source",
+    ] {
+        assert!(seen.contains(expected), "never shown: {expected}");
+    }
+}
+
+#[test]
+fn the_accelerator_tables_show_type_memory_and_engines() {
+    let mut w = world();
+    w.keys("7");
+    let (text, _) = w.draw(200, 50);
+    for expected in ["TYPE", "npu", "MEM", "ENGINES", "Accelerator processes"] {
+        assert!(text.contains(expected), "lacks {expected}:\n{text}");
+    }
+    assert!(text.contains("412 MiB"), "NPU memory in use:\n{text}");
 }

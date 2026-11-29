@@ -25,6 +25,8 @@ pub enum Cmd {
     HalfPageUp,
     PageDown,
     PageUp,
+    DetailDown,
+    DetailUp,
     NextColumn,
     PrevColumn,
     ScreenTop,
@@ -133,6 +135,8 @@ bindings! {
     [PageDown] => Cmd::PageDown, "Move", "Page down";
     [(^'b')] => Cmd::PageUp, "Move", "Page up";
     [PageUp] => Cmd::PageUp, "Move", "Page up";
+    ['J'] => Cmd::DetailDown, "Move", "Scroll the detail panel down";
+    ['K'] => Cmd::DetailUp, "Move", "Scroll the detail panel up";
     ['w'] => Cmd::NextColumn, "Move", "Sort by next column";
     ['b'] => Cmd::PrevColumn, "Move", "Sort by previous column";
     ['H'] => Cmd::ScreenTop, "Move", "Top visible item";

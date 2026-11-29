@@ -128,6 +128,17 @@ struct BorderDrag {
     moved: bool,
 }
 
+/// The wheel scrolls what it is over.
+fn wheel(hits: &HitMap, x: u16, y: u16, lines: i32) -> MouseAction {
+    match hits.at(x, y) {
+        Some(Hit::Detail) => MouseAction::ScrollDetail { lines },
+        _ => MouseAction::Scroll {
+            panel: hits.panel_at(x, y),
+            lines,
+        },
+    }
+}
+
 impl BorderDrag {
     fn resize(&mut self, x: u16, y: u16) -> MouseAction {
         self.moved = true;
@@ -194,14 +205,8 @@ impl MouseTracker {
                 x,
                 y,
             }),
-            MouseEventKind::ScrollDown => Some(MouseAction::Scroll {
-                panel: hits.panel_at(x, y),
-                lines: 3,
-            }),
-            MouseEventKind::ScrollUp => Some(MouseAction::Scroll {
-                panel: hits.panel_at(x, y),
-                lines: -3,
-            }),
+            MouseEventKind::ScrollDown => Some(wheel(hits, x, y, 3)),
+            MouseEventKind::ScrollUp => Some(wheel(hits, x, y, -3)),
             _ => None,
         }
     }

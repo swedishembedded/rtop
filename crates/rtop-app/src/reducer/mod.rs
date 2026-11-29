@@ -4,6 +4,10 @@
 
 //! The deterministic event reducer.
 
+mod mouse;
+
+use mouse::mouse;
+
 use rtop_actions::Outcome;
 use rtop_collectors::inspect::ProcessDetail;
 use rtop_core::{EdgeKind, EntityId, EntityKind, ProcessIdentity, SystemGraph, Timestamp};
@@ -191,11 +195,16 @@ fn move_cursor(s: &mut AppState, panel_idx: usize, delta: i64) {
         return;
     }
     let t = &s.location.tables[panel_idx];
+    let detailed = t.panel == Panel::Gpus;
     let next = match t.selected.as_ref().and_then(|r| rows.position(r)) {
         Some(cur) => (cur as i64 + delta).clamp(0, rows.len() as i64 - 1) as usize,
         // Nothing selected: the first motion selects the top visible row.
         None => t.offset.get().min(rows.len() - 1),
     };
+    // The detail panel follows the accelerator cursor and starts at its top.
+    if detailed {
+        s.location.detail.offset = 0;
+    }
     select_index(s, panel_idx, next);
 }
 
@@ -622,6 +631,8 @@ pub fn run(s: &mut AppState, g: &SystemGraph, cmd: Cmd, fx: &mut Vec<Effect>) {
     let page = s.location.table().viewport.get().max(1) as i64;
     match cmd {
         Cmd::View(v) => switch_view(s, g, v, fx),
+        Cmd::DetailDown => s.location.detail.by(1),
+        Cmd::DetailUp => s.location.detail.by(-1),
         Cmd::Down => move_cursor(s, f, 1),
         Cmd::Up => move_cursor(s, f, -1),
         Cmd::FocusNext | Cmd::FocusPrev => {
@@ -1253,126 +1264,11 @@ fn modal_key(s: &mut AppState, g: &SystemGraph, modal: Modal, k: Key, fx: &mut V
     }
 }
 
-fn mouse(s: &mut AppState, g: &SystemGraph, m: MouseAction, fx: &mut Vec<Effect>) {
-    if let Some(modal) = s.modal.take() {
-        match (modal, m) {
-            (Modal::Context { targets, items, .. }, MouseAction::Click(Hit::MenuItem(i)))
-                if i < items.len() =>
-            {
-                run_menu(s, g, items[i].action.clone(), targets, fx)
-            }
-            (Modal::Signals { targets, query, .. }, MouseAction::Click(Hit::MenuItem(i))) => {
-                if let Some(sig) = filtered_signals(&query).get(i) {
-                    if targets.len() > 1 {
-                        s.modal = Some(Modal::Confirm {
-                            targets,
-                            signal: sig.number,
-                            signal_name: sig.name,
-                        });
-                    } else {
-                        send(s, targets, sig.number, sig.name, fx);
-                    }
-                }
-            }
-            (Modal::SortMenu { .. }, MouseAction::Click(Hit::MenuItem(i))) => {
-                if let Some(k) = s.location.table().panel.sort_keys().get(i).copied() {
-                    sort(s, g, k, true);
-                }
-            }
-            (Modal::Help { scroll }, MouseAction::Scroll { lines, .. }) => {
-                s.modal = Some(Modal::Help {
-                    scroll: (scroll as i64 + i64::from(lines)).max(0) as usize,
-                })
-            }
-            (
-                Modal::Confirm {
-                    targets,
-                    signal,
-                    signal_name,
-                },
-                MouseAction::Click(Hit::MenuItem(0)),
-            ) => send(s, targets, signal, signal_name, fx),
-            (
-                Modal::Confirm { signal_name, .. },
-                MouseAction::Click(Hit::MenuItem(_)) | MouseAction::Dismiss,
-            ) => s.notice(format!("{signal_name} cancelled; nothing was sent"), false),
-            (_, MouseAction::Dismiss | MouseAction::Click(_) | MouseAction::RightClick { .. }) => {}
-            (modal, _) => s.modal = Some(modal),
-        }
-        return;
-    }
-    match m {
-        MouseAction::Resize { split, permille } => {
-            s.splits.insert(split, permille.min(1000));
-            s.dirty = true;
-        }
-        MouseAction::ResetSplit(split) => {
-            s.dirty |= s.splits.remove(&split).is_some();
-        }
-        MouseAction::Click(Hit::Tab(v)) => switch_view(s, g, v, fx),
-        MouseAction::Click(Hit::Back) => {
-            back(s, g, fx);
-        }
-        MouseAction::Click(Hit::Row { panel, row }) => {
-            select_row(s, panel, &row);
-        }
-        MouseAction::DoubleClick(Hit::Row { panel, row }) => {
-            if select_row(s, panel, &row) {
-                open(s, g, fx);
-            }
-        }
-        MouseAction::RightClick {
-            hit: Hit::Row { panel, row },
-            x,
-            y,
-        } => {
-            if select_row(s, panel, &row) {
-                context_menu(s, g, x, y);
-            }
-        }
-        MouseAction::ToggleClick(Hit::Row { panel, row }) => {
-            if select_row(s, panel, &row) && !s.selection.remove(&row) {
-                s.selection.insert(row);
-            }
-        }
-        MouseAction::RangeClick(Hit::Row { panel, row }) => {
-            let from = s.cursor();
-            if select_row(s, panel, &row)
-                && let (Some(a), Some(b)) = (from, s.cursor())
-            {
-                let ids = s.focused_rows().ids[a.min(b)..=a.max(b)].to_vec();
-                s.selection.extend(ids);
-            }
-        }
-        MouseAction::Click(Hit::Header { panel, sort: key })
-        | MouseAction::DoubleClick(Hit::Header { panel, sort: key }) => {
-            if focus_panel(s, panel).is_some() {
-                sort(s, g, key, true);
-            }
-        }
-        MouseAction::Click(Hit::Panel(p)) => {
-            focus_panel(s, p);
-        }
-        MouseAction::Scroll { panel, lines } => {
-            let idx = panel
-                .and_then(|p| s.location.tables.iter().position(|t| t.panel == p))
-                .unwrap_or(s.location.focus);
-            if s.location.tables[idx].selected.is_some() {
-                move_cursor(s, idx, i64::from(lines));
-            } else {
-                // Without a selection the wheel scrolls the view itself.
-                let len = s.panel_rows(idx).len();
-                let t = &s.location.tables[idx];
-                let max = len.saturating_sub(t.viewport.get().max(1));
-                t.offset
-                    .set((t.offset.get() as i64 + i64::from(lines)).clamp(0, max as i64) as usize);
-            }
-        }
-        _ => {}
-    }
-}
-
 // ----- subscriptions and history -----------------------------------------
+
+fn inspected_kind(s: &AppState) -> Option<EntityKind> {
+    s.location.inspect.as_ref().and_then(EntityId::kind)
+}
 
 fn sync_subscriptions(s: &mut AppState, fx: &mut Vec<Effect>) {
     let v = s.location.view;
@@ -1385,7 +1281,10 @@ fn sync_subscriptions(s: &mut AppState, fx: &mut Vec<Effect>) {
         matches!(v, View::Network | View::Containers)
             || sort.contains(&SortKey::Net)
             || inspecting_process,
-        matches!(v, View::Gpu) || sort.contains(&SortKey::Gpu) || inspecting_process,
+        matches!(v, View::Gpu)
+            || sort.contains(&SortKey::Gpu)
+            || inspecting_process
+            || inspected_kind(s) == Some(EntityKind::Gpu),
     );
     if want != s.subscriptions {
         s.subscriptions = want;
@@ -1413,8 +1312,23 @@ pub const HOST_SERIES: &[&str] = &[
     "swap_in_pages_per_second",
 ];
 
-/// Per-GPU series behind the GPU detail graphs.
-const GPU_SERIES: &[&str] = &["gpu_usage_percent", "vram_used_bytes", "power_w"];
+/// Per-accelerator series behind the detail graphs; kept for the metrics a
+/// device has.
+pub const GPU_SERIES: &[&str] = &[
+    "gpu_usage_percent",
+    "vram_used_bytes",
+    "memory_used_bytes",
+    "client_memory_resident_bytes",
+    "power_w",
+    "package_power_w",
+    "frequency_mhz",
+    "render_usage_percent",
+    "copy_usage_percent",
+    "video_usage_percent",
+    "video_enhance_usage_percent",
+    "compute_usage_percent",
+    "gfx_usage_percent",
+];
 
 fn record_history(s: &mut AppState, g: &SystemGraph) {
     let now = s.now;

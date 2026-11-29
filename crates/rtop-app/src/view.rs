@@ -168,7 +168,7 @@ impl Panel {
             Panel::Containers => "Containers",
             Panel::Services => "Services",
             Panel::Gpus => "GPUs & accelerators",
-            Panel::GpuClients => "GPU processes",
+            Panel::GpuClients => "Accelerator processes",
             Panel::ClusterNodes => "Slurm job nodes",
             Panel::Sensors => "Sensors",
             Panel::Batteries => "Power",

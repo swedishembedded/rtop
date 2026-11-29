@@ -160,10 +160,10 @@ against its limit, temperature, clock and P-state. The panel below details
 the GPU under the cursor: load, memory, power, thermal limits, clocks and what
 is limiting them, PCIe, NVLink and chip-to-chip links with NVLink traffic, ECC
 and row remapping, configuration, identity, driver and firmware, beside its
-history. Below that, the processes using GPUs with their SM utilisation and
-memory.
+history. Below that, the processes using accelerators with their memory and
+load (NVIDIA: SM utilisation; elsewhere the engines they keep busy).
 
-![GPU view: GPUs of this node and of the Slurm job's other nodes, detail of the selected GPU, GPU processes](docs/screenshots/gpu.webp)
+![GPU view: accelerators of this node and of the Slurm job's other nodes, detail of the selected one, accelerator processes](docs/screenshots/gpu.webp)
 
 **Slurm jobs.** Inside a Slurm job, `c` lists the job's nodes with their
 Slurm state, CPU, load, memory, GPU utilisation and power, and Slingshot
@@ -267,6 +267,7 @@ process removes it from the simulation and sends no real signal.
 | `h` / `l`, `←` / `→`, `Shift+Tab` / `Tab` | Previous / next panel |
 | `gg` / `G`, `Home` / `End` | First / last item |
 | `Ctrl+d` / `Ctrl+u` | Half page down / up |
+| `J` / `K` | Scroll the accelerator detail down / up (or the wheel over it) |
 | `Ctrl+f` / `Ctrl+b`, `PgDn` / `PgUp` | Page down / up |
 | `H` / `M` / `L` | Top / middle / bottom visible item |
 | `w` / `b` | Sort by next / previous column |
@@ -559,8 +560,9 @@ in a Slurm step without `--gres=gpu`), NVIDIA GPUs are still listed from
 `/proc/driver/nvidia` and the GPU view says why telemetry is missing; NVML is
 retried every 30 samples.
 
-In the GPU view (`7`) the panel under the GPU table details the GPU under the
-cursor; click a GPU or move with `j`/`k`. `Enter` opens the same detail with
+In the GPU view (`7`) the panel under the GPU table details the accelerator
+under the cursor and scrolls with `J`/`K` or the wheel, so every metric the
+device reports can be reached; click a GPU or move with `j`/`k`. `Enter` opens the same detail with
 every metric and relationship. Process environment variables
 are never read, because they routinely hold credentials.
 

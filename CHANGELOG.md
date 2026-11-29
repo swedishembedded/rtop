@@ -8,6 +8,21 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ## [Unreleased]
 
+### Added
+
+- The accelerator detail scrolls (`J`/`K` or the wheel over it), so every
+  metric of a device can be reached, with sections for engines, each GT,
+  engine counters, power management and shared memory, and history of
+  clocks, buffers, power and engine load.
+- The accelerator table shows the device class, and memory and temperature
+  of devices without memory or sensors of their own (package temperature
+  dimmed); the process table shows which engines each process keeps busy.
+- The overview's GPU card lists every accelerator with its load and memory.
+
+### Changed
+
+- The "GPU processes" panel is now "Accelerator processes".
+
 ## [1.3.0] - 2026-11-29
 
 ### Added

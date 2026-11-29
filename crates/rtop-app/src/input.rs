@@ -62,11 +62,19 @@ impl Key {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hit {
     Tab(View),
-    Row { panel: Panel, row: RowId },
-    Header { panel: Panel, sort: SortKey },
+    Row {
+        panel: Panel,
+        row: RowId,
+    },
+    Header {
+        panel: Panel,
+        sort: SortKey,
+    },
     Panel(Panel),
     MenuItem(usize),
     Back,
+    /// The detail of the selected accelerator: the wheel scrolls it.
+    Detail,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +92,10 @@ pub enum MouseAction {
     },
     Scroll {
         panel: Option<Panel>,
+        lines: i32,
+    },
+    /// The wheel over a scrollable detail panel.
+    ScrollDetail {
         lines: i32,
     },
     /// Click outside any modal: closes it.

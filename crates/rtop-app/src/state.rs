@@ -59,6 +59,24 @@ pub struct Location {
     pub inspect: Option<EntityId>,
     pub tables: Vec<TableState>,
     pub focus: usize,
+    pub detail: DetailScroll,
+}
+
+/// How far the detail panel of the selected entity is scrolled.
+#[derive(Debug, Clone, Default)]
+pub struct DetailScroll {
+    /// First row shown.
+    pub offset: usize,
+    /// Furthest offset of the panel last drawn; the renderer sets it.
+    pub max: Cell<usize>,
+}
+
+impl DetailScroll {
+    /// Scrolls by `rows`, staying within what was drawn.
+    pub fn by(&mut self, rows: i64) {
+        let max = self.max.get() as i64;
+        self.offset = (self.offset as i64 + rows).clamp(0, max) as usize;
+    }
 }
 
 impl Location {
@@ -82,6 +100,7 @@ impl Location {
             inspect: None,
             tables,
             focus: 0,
+            detail: DetailScroll::default(),
         }
     }
 
@@ -91,6 +110,7 @@ impl Location {
             inspect: Some(id),
             tables: vec![TableState::new(Panel::Relations, SortKey::Name)],
             focus: 0,
+            detail: DetailScroll::default(),
         }
     }
 

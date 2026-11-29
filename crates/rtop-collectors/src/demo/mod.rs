@@ -785,6 +785,7 @@ impl DemoAgent {
                 )
                 .text("name", "Demo Accelerator 96GB")
                 .attr("vendor", "NVIDIA")
+                .attr("class", "gpu")
                 .attr("driver", "nvidia")
                 .attr("provider", "nvml")
                 .attr("index", i)

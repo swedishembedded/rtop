@@ -443,11 +443,53 @@ fn history_is_bounded_by_live_entities_not_by_runtime() {
     // series remain, and their number does not change with time.
     assert_eq!(h.s.history.len(), after_session);
     // host + CPUs + 12 accelerators (4 local, 8 on the demo job's other nodes) x
-    // (usage, VRAM, power) + 6 interfaces x 2 + 6 disks x 2
-    let hardware = 12 + 16 + 12 * 3 + 6 * 2 + 6 * 2;
+    // their graphed metrics + 6 interfaces x 2 + 6 disks x 2
+    let hardware = 12 + 16 + 12 * rtop_app::reducer::GPU_SERIES.len() + 6 * 2 + 6 * 2;
     assert!(
         h.s.history.len() <= hardware,
         "{} series",
         h.s.history.len()
+    );
+}
+
+#[test]
+fn the_accelerator_detail_scrolls_and_starts_over_for_another_device() {
+    let mut h = Harness::new();
+    h.keys("7j");
+    // The renderer says how far the detail it drew can scroll.
+    h.s.location.detail.max.set(5);
+    h.keys("JJJ");
+    assert_eq!(h.s.location.detail.offset, 3);
+    h.keys("JJJJJ");
+    assert_eq!(h.s.location.detail.offset, 5, "stops at the end");
+    h.keys("K");
+    assert_eq!(h.s.location.detail.offset, 4);
+    h.ev(Event::Mouse(MouseAction::ScrollDetail { lines: -3 }));
+    assert_eq!(h.s.location.detail.offset, 1);
+    let first = h.selected();
+    h.keys("j");
+    assert_ne!(h.selected(), first);
+    assert_eq!(h.s.location.detail.offset, 0);
+}
+
+#[test]
+fn inspecting_an_accelerator_subscribes_to_its_clients() {
+    let mut h = Harness::new();
+    h.keys("7j");
+    h.key(KeyCode::Enter);
+    h.keys("0");
+    h.fx.clear();
+    h.ev(Event::Key(Key::ctrl('o')));
+    assert!(h.s.location.inspect.is_some());
+    assert!(
+        h.fx.iter().any(|e| matches!(
+            e,
+            Effect::Subscribe {
+                gpu_clients: true,
+                ..
+            }
+        )),
+        "{:?}",
+        h.fx
     );
 }
