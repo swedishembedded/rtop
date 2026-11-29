@@ -55,7 +55,7 @@ pub struct DrmClient {
     pub engines: BTreeMap<String, u64>,
     /// Engines of a class, where more than one.
     pub capacity: BTreeMap<String, u64>,
-    /// Bytes per `(category, region)`; categories are those of [`MEMORY`].
+    /// Bytes per `(category, region)`, e.g. `("resident", "system0")`.
     pub memory: BTreeMap<(&'static str, String), u64>,
 }
 

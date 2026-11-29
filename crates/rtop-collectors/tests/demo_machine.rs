@@ -162,8 +162,8 @@ fn demo_graph_has_connected_workloads() {
     );
 
     // GPUs, sensors, battery, security events.
-    // Three local GPUs and four on each of the demo job's two GPU nodes.
-    assert_eq!(g.nodes_of(EntityKind::Gpu).count(), 3 + 8);
+    // Four local accelerators (one an NPU) and four on each of the demo job's two GPU nodes.
+    assert_eq!(g.nodes_of(EntityKind::Gpu).count(), 4 + 8);
     assert_eq!(g.nodes_of(EntityKind::ClusterNode).count(), 3);
     let hsn0 = g
         .node(&EntityId::new(EntityKind::Interface, "hsn0"))
