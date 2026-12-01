@@ -167,204 +167,59 @@ pub struct SignalInfo {
 /// Every standard signal plus the real-time range, numbered by this
 /// architecture's libc constants rather than hard-coded values.
 pub fn signals() -> Vec<SignalInfo> {
-    let mut v = vec![
-        SignalInfo {
-            number: libc::SIGTERM,
-            name: "SIGTERM",
-            description: "Request termination",
-        },
-        SignalInfo {
-            number: libc::SIGKILL,
-            name: "SIGKILL",
-            description: "Unconditionally terminate",
-        },
-        SignalInfo {
-            number: libc::SIGINT,
-            name: "SIGINT",
-            description: "Interrupt (Ctrl+C)",
-        },
-        SignalInfo {
-            number: libc::SIGHUP,
-            name: "SIGHUP",
-            description: "Hangup or reload configuration",
-        },
-        SignalInfo {
-            number: libc::SIGQUIT,
-            name: "SIGQUIT",
-            description: "Quit with core dump",
-        },
-        SignalInfo {
-            number: libc::SIGSTOP,
-            name: "SIGSTOP",
-            description: "Suspend execution",
-        },
-        SignalInfo {
-            number: libc::SIGCONT,
-            name: "SIGCONT",
-            description: "Resume execution",
-        },
-        SignalInfo {
-            number: libc::SIGTSTP,
-            name: "SIGTSTP",
-            description: "Terminal stop (Ctrl+Z)",
-        },
-        SignalInfo {
-            number: libc::SIGUSR1,
-            name: "SIGUSR1",
-            description: "Application-defined 1",
-        },
-        SignalInfo {
-            number: libc::SIGUSR2,
-            name: "SIGUSR2",
-            description: "Application-defined 2",
-        },
-        SignalInfo {
-            number: libc::SIGABRT,
-            name: "SIGABRT",
-            description: "Abort with core dump",
-        },
-        SignalInfo {
-            number: libc::SIGALRM,
-            name: "SIGALRM",
-            description: "Timer expired",
-        },
-        SignalInfo {
-            number: libc::SIGPIPE,
-            name: "SIGPIPE",
-            description: "Broken pipe",
-        },
-        SignalInfo {
-            number: libc::SIGCHLD,
-            name: "SIGCHLD",
-            description: "Child state changed",
-        },
-        SignalInfo {
-            number: libc::SIGWINCH,
-            name: "SIGWINCH",
-            description: "Terminal window changed",
-        },
-        SignalInfo {
-            number: libc::SIGTTIN,
-            name: "SIGTTIN",
-            description: "Background terminal read",
-        },
-        SignalInfo {
-            number: libc::SIGTTOU,
-            name: "SIGTTOU",
-            description: "Background terminal write",
-        },
-        SignalInfo {
-            number: libc::SIGURG,
-            name: "SIGURG",
-            description: "Urgent socket data",
-        },
-        SignalInfo {
-            number: libc::SIGXCPU,
-            name: "SIGXCPU",
-            description: "CPU time limit exceeded",
-        },
-        SignalInfo {
-            number: libc::SIGXFSZ,
-            name: "SIGXFSZ",
-            description: "File size limit exceeded",
-        },
-        SignalInfo {
-            number: libc::SIGVTALRM,
-            name: "SIGVTALRM",
-            description: "Virtual timer expired",
-        },
-        SignalInfo {
-            number: libc::SIGPROF,
-            name: "SIGPROF",
-            description: "Profiling timer expired",
-        },
-        SignalInfo {
-            number: libc::SIGIO,
-            name: "SIGIO",
-            description: "I/O possible",
-        },
-        SignalInfo {
-            number: libc::SIGPWR,
-            name: "SIGPWR",
-            description: "Power failure",
-        },
-        SignalInfo {
-            number: libc::SIGSYS,
-            name: "SIGSYS",
-            description: "Bad system call",
-        },
-        SignalInfo {
-            number: libc::SIGTRAP,
-            name: "SIGTRAP",
-            description: "Trace/breakpoint trap",
-        },
-        SignalInfo {
-            number: libc::SIGBUS,
-            name: "SIGBUS",
-            description: "Bus error",
-        },
-        SignalInfo {
-            number: libc::SIGFPE,
-            name: "SIGFPE",
-            description: "Arithmetic exception",
-        },
-        SignalInfo {
-            number: libc::SIGILL,
-            name: "SIGILL",
-            description: "Illegal instruction",
-        },
-        SignalInfo {
-            number: libc::SIGSEGV,
-            name: "SIGSEGV",
-            description: "Segmentation violation",
-        },
-    ];
-    const RT_NAMES: [&str; 33] = [
-        "SIGRTMIN",
-        "SIGRTMIN+1",
-        "SIGRTMIN+2",
-        "SIGRTMIN+3",
-        "SIGRTMIN+4",
-        "SIGRTMIN+5",
-        "SIGRTMIN+6",
-        "SIGRTMIN+7",
-        "SIGRTMIN+8",
-        "SIGRTMIN+9",
-        "SIGRTMIN+10",
-        "SIGRTMIN+11",
-        "SIGRTMIN+12",
-        "SIGRTMIN+13",
-        "SIGRTMIN+14",
-        "SIGRTMIN+15",
-        "SIGRTMIN+16",
-        "SIGRTMIN+17",
-        "SIGRTMIN+18",
-        "SIGRTMIN+19",
-        "SIGRTMIN+20",
-        "SIGRTMIN+21",
-        "SIGRTMIN+22",
-        "SIGRTMIN+23",
-        "SIGRTMIN+24",
-        "SIGRTMIN+25",
-        "SIGRTMIN+26",
-        "SIGRTMIN+27",
-        "SIGRTMIN+28",
-        "SIGRTMIN+29",
-        "SIGRTMIN+30",
-        "SIGRTMIN+31",
-        "SIGRTMIN+32",
-    ];
-    let (lo, hi) = (libc::SIGRTMIN(), libc::SIGRTMAX());
-    for (i, n) in (lo..=hi).enumerate() {
-        if let Some(name) = RT_NAMES.get(i) {
-            v.push(SignalInfo {
-                number: n,
-                name,
-                description: "Real-time, application-defined",
-            });
-        }
+    macro_rules! standard {
+        ($($sig:ident: $description:literal,)+) => {
+            [$(SignalInfo { number: libc::$sig, name: stringify!($sig), description: $description }),+]
+        };
     }
-    v
+    macro_rules! realtime {
+        ($($n:literal)+) => {
+            ["SIGRTMIN", $(concat!("SIGRTMIN+", $n)),+]
+        };
+    }
+    #[rustfmt::skip]
+    let standard = standard! {
+        SIGTERM: "Request termination",
+        SIGKILL: "Unconditionally terminate",
+        SIGINT: "Interrupt (Ctrl+C)",
+        SIGHUP: "Hangup or reload configuration",
+        SIGQUIT: "Quit with core dump",
+        SIGSTOP: "Suspend execution",
+        SIGCONT: "Resume execution",
+        SIGTSTP: "Terminal stop (Ctrl+Z)",
+        SIGUSR1: "Application-defined 1",
+        SIGUSR2: "Application-defined 2",
+        SIGABRT: "Abort with core dump",
+        SIGALRM: "Timer expired",
+        SIGPIPE: "Broken pipe",
+        SIGCHLD: "Child state changed",
+        SIGWINCH: "Terminal window changed",
+        SIGTTIN: "Background terminal read",
+        SIGTTOU: "Background terminal write",
+        SIGURG: "Urgent socket data",
+        SIGXCPU: "CPU time limit exceeded",
+        SIGXFSZ: "File size limit exceeded",
+        SIGVTALRM: "Virtual timer expired",
+        SIGPROF: "Profiling timer expired",
+        SIGIO: "I/O possible",
+        SIGPWR: "Power failure",
+        SIGSYS: "Bad system call",
+        SIGTRAP: "Trace/breakpoint trap",
+        SIGBUS: "Bus error",
+        SIGFPE: "Arithmetic exception",
+        SIGILL: "Illegal instruction",
+        SIGSEGV: "Segmentation violation",
+    };
+    #[rustfmt::skip]
+    const REALTIME: [&str; 33] = realtime!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32);
+    let realtime = (libc::SIGRTMIN()..=libc::SIGRTMAX())
+        .zip(REALTIME)
+        .map(|(number, name)| SignalInfo {
+            number,
+            name,
+            description: "Real-time, application-defined",
+        });
+    standard.into_iter().chain(realtime).collect()
 }
 
 #[cfg(test)]
