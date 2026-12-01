@@ -22,15 +22,13 @@ pub fn limit(text: &str) -> Option<Limit> {
 pub fn cpu_max(text: &str) -> Option<Option<f64>> {
     let mut f = text.split_whitespace();
     let quota = f.next()?;
-    let period: f64 = f.next().unwrap_or("100000").parse().ok()?;
+    // The kernel writes whole microseconds.
+    let period: u64 = f.next().unwrap_or("100000").parse().ok()?;
     if quota == "max" {
         return Some(None);
     }
-    let q: f64 = quota.parse().ok()?;
-    if period <= 0.0 {
-        return None;
-    }
-    Some(Some(q / period))
+    let q: u64 = quota.parse().ok()?;
+    (period > 0).then(|| Some(q as f64 / period as f64))
 }
 
 /// One device line of `io.stat`.
@@ -102,6 +100,14 @@ pub fn container_from_path(path: &str) -> Option<(&'static str, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cpu_quota_is_whole_microseconds() {
+        assert_eq!(cpu_max("50000 100000\n"), Some(Some(0.5)));
+        for bad in ["50000 nan", "-5 100000", "1.5 100000", "50000 0"] {
+            assert_eq!(cpu_max(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn limits_and_quota() {

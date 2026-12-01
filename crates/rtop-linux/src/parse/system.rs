@@ -107,11 +107,16 @@ pub struct LoadAvg {
     pub tasks: u64,
 }
 
+/// A finite, non-negative decimal (load averages, seconds).
+fn amount(s: Option<&str>) -> Option<f64> {
+    s?.parse().ok().filter(|v: &f64| v.is_finite() && *v >= 0.0)
+}
+
 pub fn loadavg(text: &str) -> Option<LoadAvg> {
     let mut f = text.split_whitespace();
-    let one = f.next()?.parse().ok()?;
-    let five = f.next()?.parse().ok()?;
-    let fifteen = f.next()?.parse().ok()?;
+    let one = amount(f.next())?;
+    let five = amount(f.next())?;
+    let fifteen = amount(f.next())?;
     let (r, t) = f.next()?.split_once('/')?;
     Some(LoadAvg {
         one,
@@ -125,7 +130,7 @@ pub fn loadavg(text: &str) -> Option<LoadAvg> {
 /// `(uptime seconds, aggregate idle seconds)`.
 pub fn uptime(text: &str) -> Option<(f64, f64)> {
     let mut f = text.split_whitespace();
-    Some((f.next()?.parse().ok()?, f.next()?.parse().ok()?))
+    Some((amount(f.next())?, amount(f.next())?))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -214,6 +219,16 @@ pub fn cpu_list(text: &str) -> Option<Vec<u32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn load_and_uptime_are_finite_and_non_negative() {
+        assert!(loadavg("0.50 0.40 0.30 1/200 999\n").is_some());
+        for bad in ["nan 0 0 1/2", "inf 0 0 1/2", "-1 0 0 1/2"] {
+            assert_eq!(loadavg(bad), None, "{bad}");
+        }
+        assert_eq!(uptime("12.5 40.0\n"), Some((12.5, 40.0)));
+        assert_eq!(uptime("-1 4"), None);
+    }
 
     #[test]
     fn huge_cpu_times_saturate_instead_of_overflowing() {

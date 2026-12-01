@@ -79,6 +79,10 @@ pub struct InetRow {
 
 fn hex_addr(s: &str) -> Option<SocketAddr> {
     let (a, p) = s.split_once(':')?;
+    // from_str_radix would also take a sign.
+    if !(a.bytes().chain(p.bytes())).all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     let port = u16::from_str_radix(p, 16).ok()?;
     // The kernel prints each 32-bit word in host byte order.
     let ip = match a.len() {
@@ -195,6 +199,12 @@ pub fn snmp(text: &str) -> Vec<(String, String, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_signed_hex_field_is_not_an_address() {
+        let t = "sl local rem st\n0: +0000001:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 1 1\n";
+        assert!(inet_table(t).is_empty());
+    }
 
     #[test]
     fn unix_rows_with_padded_inodes_and_paths_with_spaces_parse() {
