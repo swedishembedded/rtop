@@ -128,6 +128,11 @@ struct BorderDrag {
     moved: bool,
 }
 
+/// Whether a second press at `now` after one at `then` is a double click.
+fn soon_after(then: Instant, now: Instant) -> bool {
+    now.duration_since(then) < Duration::from_millis(400)
+}
+
 /// The wheel scrolls what it is over.
 fn wheel(hits: &HitMap, x: u16, y: u16, lines: i32) -> MouseAction {
     match hits.at(x, y) {
@@ -159,31 +164,11 @@ impl MouseTracker {
         }
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) if m.modifiers.is_empty() => {
-                // A press on a border belongs to dragging: it never switches
-                // views or selects, it only focuses the pane whose title
-                // line it is on, as a click on a title always has.
                 self.drag = None;
-                if let Some(sp) = hits.splitter_at(x, y).copied() {
-                    let double = self.last_border.is_some_and(|(t, id)| {
-                        id == sp.id && now.duration_since(t) < Duration::from_millis(400)
-                    });
-                    if double {
-                        self.last_border = None;
-                        self.last_click = None;
-                        return Some(MouseAction::ResetSplit(sp.id));
-                    }
-                    self.last_border = Some((now, sp.id));
-                    self.drag = Some(BorderDrag {
-                        splitter: sp,
-                        grab: i32::from(sp.boundary) - i32::from(sp.along(x, y)),
-                        moved: false,
-                    });
-                    return match hits.at(x, y) {
-                        Some(h @ Hit::Panel(_)) => Some(MouseAction::Click(h.clone())),
-                        _ => None,
-                    };
+                match hits.splitter_at(x, y).copied() {
+                    Some(sp) => self.press_border(sp, hits, x, y, now),
+                    None => self.click(hits, x, y, now),
                 }
-                self.click(hits, x, y, now)
             }
             MouseEventKind::Drag(MouseButton::Left) => self.drag.as_mut().map(|d| d.resize(x, y)),
             MouseEventKind::Up(MouseButton::Left) => {
@@ -211,13 +196,44 @@ impl MouseTracker {
         }
     }
 
+    /// A press on a border belongs to dragging: it never switches views or
+    /// selects, it only focuses the pane whose title line it is on, as a
+    /// click on a title always has. A second press soon after resets it.
+    fn press_border(
+        &mut self,
+        sp: Splitter,
+        hits: &HitMap,
+        x: u16,
+        y: u16,
+        now: Instant,
+    ) -> Option<MouseAction> {
+        if self
+            .last_border
+            .is_some_and(|(t, id)| id == sp.id && soon_after(t, now))
+        {
+            self.last_border = None;
+            self.last_click = None;
+            return Some(MouseAction::ResetSplit(sp.id));
+        }
+        self.last_border = Some((now, sp.id));
+        self.drag = Some(BorderDrag {
+            splitter: sp,
+            grab: i32::from(sp.boundary) - i32::from(sp.along(x, y)),
+            moved: false,
+        });
+        match hits.at(x, y) {
+            Some(h @ Hit::Panel(_)) => Some(MouseAction::Click(h.clone())),
+            _ => None,
+        }
+    }
+
     /// A plain left click on whatever is under the pointer.
     fn click(&mut self, hits: &HitMap, x: u16, y: u16, now: Instant) -> Option<MouseAction> {
         let hit = hits.at(x, y)?.clone();
         let double = self
             .last_click
             .as_ref()
-            .is_some_and(|(t, h)| *h == hit && now.duration_since(*t) < Duration::from_millis(400));
+            .is_some_and(|(t, h)| *h == hit && soon_after(*t, now));
         if double {
             self.last_click = None;
             Some(MouseAction::DoubleClick(hit))

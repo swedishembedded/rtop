@@ -115,11 +115,11 @@ panics = 1
 unsafe_blocks = 0
 
 [totals.rtop-tui]
-lines = 5796
-decisions = 201
-conditions = 247
-cyclomatic = 724
-cognitive = 545
+lines = 5809
+decisions = 200
+conditions = 246
+cyclomatic = 726
+cognitive = 541
 duplicate_tokens = 4136
 panics = 100
 unsafe_blocks = 2
@@ -577,10 +577,10 @@ params = 2
 
 [[allow.function]]
 id = "rtop_tui::terminal::MouseTracker::translate"
-cyclomatic = 21
-cognitive = 16
-nesting = 3
-statements = 24
+cyclomatic = 18
+cognitive = 9
+nesting = 2
+statements = 14
 conditions = 3
 params = 3
 
