@@ -121,6 +121,10 @@ fn baseline_tree(root: &Path, cfg: &Config, work: &Path) -> Result<PathBuf> {
     Ok(tree)
 }
 
+/// The interaction-session runner, which only uses interfaces both
+/// versions have: copied into the baseline so both run the same script.
+const SESSIONS: &str = "crates/rtop-tui/examples/sessions.rs";
+
 /// Builds `tree` into `target` and records every observation under `out`.
 fn observe(tree: &Path, target: &Path, out: &Path) -> Result<()> {
     let cargo = || {
@@ -138,18 +142,19 @@ fn observe(tree: &Path, target: &Path, out: &Path) -> Result<()> {
         "rtop-tui",
         "--example",
         "screenshots",
+        "--example",
+        "sessions",
     ]))?;
     if out.exists() {
         std::fs::remove_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     }
-    let shots = out.join("shots");
-    std::fs::create_dir_all(&shots).map_err(|e| format!("{}: {e}", shots.display()))?;
     let release = target.join("release");
-    check(
-        Command::new(release.join("examples/screenshots"))
-            .arg(&shots)
-            .current_dir(tree),
-    )?;
+    for (example, dir) in [("screenshots", "shots"), ("sessions", "sessions")] {
+        let dir = out.join(dir);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut cmd = Command::new(release.join("examples").join(example));
+        check(cmd.arg(&dir).current_dir(tree))?;
+    }
     for (name, args) in RUNS {
         let o = run(Command::new(release.join("rtop"))
             .args(*args)
@@ -216,6 +221,8 @@ pub fn equivalence(root: &Path) -> Result<bool> {
     let work = root.join(WORK);
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let base = baseline_tree(root, &cfg, &work)?;
+    std::fs::copy(root.join(SESSIONS), base.join(SESSIONS))
+        .map_err(|e| format!("{SESSIONS}: {e}"))?;
     observe(&base, &work.join("baseline-target"), &work.join("baseline"))?;
     observe(root, &root.join("target"), &work.join("candidate"))?;
     let (then, now) = (

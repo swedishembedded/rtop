@@ -76,8 +76,12 @@ hotspot score.
 (`verification/equivalence.toml`) from a clean export next to the working
 tree and compares what both observably do: `--stats` and `--capabilities`
 of the demo machine in YAML and JSON, `--strict`, `--help` and an unknown
-flag (status, stdout, stderr), and every screen of the screenshot example
-at every size. The baseline gets only `verification/baseline/determinism.patch`,
+flag (status, stdout, stderr), every screen of the screenshot example at
+every size, and the interaction sessions of `crates/rtop-tui/examples/sessions.rs`
+(every key binding in two places, and longer walks through modes, menus,
+confirmations and the mouse), step by step: the event, the effects it
+emitted and the screen. The session runner uses only interfaces both
+versions have and is copied into the baseline, so both run one script. The baseline gets only `verification/baseline/determinism.patch`,
 which gives its demo machine its own clock and its screenshots invented
 durations; nothing else of it changes. A refactoring leaves every
 observation byte for byte the same. An intended change of behaviour is an
