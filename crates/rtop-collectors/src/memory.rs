@@ -108,7 +108,10 @@ impl Collector for MemoryCollector {
                             n.push_metric("oom_kills_total", Metric::u64(v));
                             "oom_kills_per_second"
                         }
-                        k if k.starts_with("pgscan_direct") => {
+                        // Pages scanned by direct reclaim (one counter, or
+                        // one per zone on older kernels); the throttle
+                        // counter counts throttled tasks instead.
+                        k if k.starts_with("pgscan_direct") && k != "pgscan_direct_throttle" => {
                             scan_direct = scan_direct.saturating_add(v);
                             have_scan = true;
                             continue;
@@ -165,14 +168,15 @@ AnonPages:       5000000 kB\nZswap:                10 kB\n";
     fn vmstat(scale: u64) -> String {
         format!(
             "pswpin {}\npswpout {}\npgmajfault {}\npgfault {}\noom_kill {}\n\
-pgscan_direct {}\npgscan_direct_normal {}\nnr_free_pages 12345\n",
+pgscan_direct {}\npgscan_direct_normal {}\npgscan_direct_throttle {}\nnr_free_pages 12345\n",
             10 * scale,
             20 * scale,
             30 * scale,
             1000 * scale,
             scale,
             100 * scale,
-            50 * scale
+            50 * scale,
+            7 * scale
         )
     }
 
@@ -319,7 +323,8 @@ pgscan_direct {}\npgscan_direct_normal {}\nnr_free_pages 12345\n",
                 Some(3000.0),
                 Some(100_000.0),
                 Some(100.0),
-                // the pgscan_direct variants are summed.
+                // The page scan counters are summed; the throttle count
+                // counts events, not pages.
                 Some(15_000.0),
             ]
         );

@@ -67,9 +67,9 @@ unsafe_blocks = 0
 [totals.rtop-collectors]
 lines = 8858
 decisions = 376
-conditions = 442
-cyclomatic = 1187
-cognitive = 1107
+conditions = 443
+cyclomatic = 1188
+cognitive = 1108
 duplicate_tokens = 2416
 panics = 100
 unsafe_blocks = 0
@@ -403,6 +403,15 @@ nesting = 3
 statements = 44
 conditions = 2
 params = 3
+
+[[allow.function]]
+id = "rtop_collectors::memory::<MemoryCollector as Collector>::sample"
+cyclomatic = 16
+cognitive = 12
+nesting = 3
+statements = 38
+conditions = 2
+params = 1
 
 [[allow.function]]
 id = "rtop_collectors::metrics::unit_of"
