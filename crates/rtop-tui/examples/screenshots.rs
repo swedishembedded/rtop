@@ -113,13 +113,14 @@ impl Session {
 fn sample_into(cs: &mut [Box<dyn rtop_collectors::Collector>], g: &mut SystemGraph, seq: u64) {
     for c in cs.iter_mut() {
         let d = c.descriptor();
-        let started = std::time::Instant::now();
         let r = c.sample(&SampleContext {
             now: Timestamp::from_millis(seq * 1000),
             sequence: seq,
         });
         let mut st = rtop_core::CollectorStatus::pending(d.interval);
-        st.last_duration = Some(started.elapsed());
+        // An invented duration like the rest of the demo, so every run
+        // renders the same screens.
+        st.last_duration = Some(d.interval / 2000);
         st.samples = seq;
         match r {
             Ok(x) => {
