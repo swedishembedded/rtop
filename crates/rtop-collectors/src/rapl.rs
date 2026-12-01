@@ -64,3 +64,108 @@ pub fn power<K: Hash + Eq + Clone>(
         .map_or(CounterWidth::Bits64, CounterWidth::WrapsAt);
     rates.scaled(key, uj, now, width, 1e-6)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rtop_core::Unavailable;
+    use rtop_linux::{KernelError, MemoryKernelFs};
+
+    fn domain(zone: &str, name: &str) -> Domain {
+        Domain {
+            zone: zone.into(),
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn only_msr_packages_add_up_to_the_processor() {
+        for (zone, name, primary) in [
+            ("intel-rapl:0", "package-0", true),
+            ("intel-rapl:1", "package-1", true),
+            ("intel-rapl:0:0", "core", false),
+            ("intel-rapl:0:1", "dram", false),
+            ("intel-rapl-mmio:0", "package-0", false),
+        ] {
+            assert_eq!(domain(zone, name).is_primary_package(), primary, "{zone}");
+        }
+    }
+
+    #[test]
+    fn zones_are_listed_packages_first_with_their_names() {
+        let fs = MemoryKernelFs::new();
+        let pc = "/sys/class/powercap";
+        fs.dir(&format!("{pc}/intel-rapl"))
+            .dir(&format!("{pc}/intel-rapl:10"))
+            .dir(&format!("{pc}/intel-rapl:2:0"))
+            .dir(&format!("{pc}/intel-rapl:2"))
+            .dir(&format!("{pc}/intel-rapl:9"))
+            .file(&format!("{pc}/intel-rapl:9/name"), "package-9\n")
+            .file(&format!("{pc}/intel-rapl:2:0/name"), "core\n");
+        let zones: Vec<(String, String)> =
+            domains(&fs).into_iter().map(|d| (d.zone, d.name)).collect();
+        // The provider directory has no colon; a zone without a name file
+        // is called by its directory name.
+        assert_eq!(
+            zones,
+            [
+                ("intel-rapl:2".into(), "intel-rapl:2".into()),
+                ("intel-rapl:9".into(), "package-9".into()),
+                ("intel-rapl:10".into(), "intel-rapl:10".into()),
+                ("intel-rapl:2:0".into(), "core".into()),
+            ]
+        );
+        assert!(domains(&MemoryKernelFs::new()).is_empty());
+    }
+
+    #[test]
+    fn power_is_the_mean_over_the_interval_and_survives_a_wrap() {
+        let fs = MemoryKernelFs::new();
+        let base = "/sys/class/powercap/intel-rapl:0";
+        fs.file(&format!("{base}/energy_uj"), "1000000\n");
+        let d = domain("intel-rapl:0", "package-0");
+        let mut rates = RateTracker::new();
+        let at = |s: u64| Timestamp::from_millis(s * 1000);
+        assert_eq!(
+            power(&fs, &d, &mut rates, 0, at(1)),
+            Metric::unavailable(Unavailable::Pending)
+        );
+        fs.file(&format!("{base}/energy_uj"), "11000000\n");
+        assert_eq!(power(&fs, &d, &mut rates, 0, at(3)).as_f64(), Some(5.0));
+        // Without a stated range the counter is 64 bits wide: lower is a reset.
+        fs.file(&format!("{base}/energy_uj"), "100\n");
+        assert_eq!(
+            power(&fs, &d, &mut rates, 0, at(4)),
+            Metric::unavailable(Unavailable::CounterReset)
+        );
+        // With one, a small value after a high one is a single wrap:
+        // 20 uJ left to the range plus 10 uJ is 30 uJ over 2 s.
+        fs.file(&format!("{base}/max_energy_range_uj"), "1000000\n")
+            .file(&format!("{base}/energy_uj"), "999980\n");
+        power(&fs, &d, &mut rates, 0, at(5));
+        fs.file(&format!("{base}/energy_uj"), "10\n");
+        let w = power(&fs, &d, &mut rates, 0, at(7)).as_f64().unwrap();
+        assert!((w - 15e-6).abs() < 1e-12, "{w}");
+    }
+
+    #[test]
+    fn an_unreadable_energy_counter_gives_the_reason() {
+        let d = domain("intel-rapl:0", "package-0");
+        let fs = MemoryKernelFs::new();
+        let mut rates = RateTracker::new();
+        let at = Timestamp::from_millis(1000);
+        assert_eq!(
+            power(&fs, &d, &mut rates, 0, at),
+            Metric::unavailable(Unavailable::Unsupported)
+        );
+        fs.fail(
+            "/sys/class/powercap/intel-rapl:0/energy_uj",
+            KernelError::PermissionDenied,
+        );
+        assert_eq!(
+            power(&fs, &d, &mut rates, 0, at),
+            Metric::unavailable(Unavailable::PermissionDenied)
+        );
+        assert!(rates.is_empty(), "nothing is tracked for an unread zone");
+    }
+}
