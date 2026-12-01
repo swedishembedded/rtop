@@ -6,11 +6,11 @@
 //! live tree. A violation is a message; a broken tree or file is an error.
 
 mod config;
-mod deps;
+pub mod deps;
 mod duplicates;
 mod size;
 mod source;
-mod tree;
+pub mod tree;
 
 use std::path::Path;
 

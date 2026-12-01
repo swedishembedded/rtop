@@ -10,12 +10,17 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 publish = false
-description = "Workspace tooling: `cargo run -p xtask -- arch` enforces architecture.toml."
+description = "Workspace tooling: `cargo run -p xtask -- arch` enforces architecture.toml, `verify` measures and ratchets the structure of the production source."
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 toml = "0.9"
+# Parsing for the structural measurements; already in the lock file through
+# the derive macros, only features are added.
+syn = { version = "2", default-features = false, features = ["full", "visit", "parsing", "printing", "clone-impls"] }
+proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
+quote = { version = "1", default-features = false }
 
 [lints]
 workspace = true

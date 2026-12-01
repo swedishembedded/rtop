@@ -1,0 +1,873 @@
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# The structure of rtop's production source, enforced by `make check/complexity`
+# (part of `make check`). Measures and their rules: docs/verification.md.
+#
+# - [limits]: a function over any of these needs review; it may exist only as
+#   an [[allow.function]] entry below, which may only shrink.
+# - [totals.<crate>]: each crate's structure may only shrink. Growth for a new
+#   capability is recorded after review with `make verify/bless GROW=1`.
+# - [criticality]: weight of a crate's functions in the hotspot ranking of
+#   `make verify/complexity`.
+
+[limits]
+cyclomatic = 15
+cognitive = 15
+nesting = 4
+statements = 80
+conditions = 4
+params = 7
+
+[criticality]
+rtop-actions = 1.0
+rtop-core = 1.0
+rtop-runtime = 1.0
+rtop-export = 0.6
+rtop-linux = 0.6
+rtop-collectors = 0.6
+rtop-app = 0.5
+rtop = 0.4
+rtop-tui = 0.3
+xtask = 0.1
+
+# Ratchet: written by `make verify/bless`; values may only shrink.
+
+[totals.rtop]
+lines = 597
+decisions = 34
+conditions = 46
+cyclomatic = 88
+cognitive = 127
+duplicate_tokens = 134
+panics = 0
+unsafe_blocks = 1
+
+[totals.rtop-actions]
+lines = 117
+decisions = 4
+conditions = 5
+cyclomatic = 35
+cognitive = 9
+duplicate_tokens = 0
+panics = 0
+unsafe_blocks = 0
+
+[totals.rtop-app]
+lines = 3024
+decisions = 151
+conditions = 210
+cyclomatic = 674
+cognitive = 423
+duplicate_tokens = 736
+panics = 22
+unsafe_blocks = 0
+
+[totals.rtop-collectors]
+lines = 8969
+decisions = 381
+conditions = 454
+cyclomatic = 1138
+cognitive = 1288
+duplicate_tokens = 2415
+panics = 66
+unsafe_blocks = 0
+
+[totals.rtop-core]
+lines = 1581
+decisions = 42
+conditions = 59
+cyclomatic = 285
+cognitive = 112
+duplicate_tokens = 566
+panics = 3
+unsafe_blocks = 0
+
+[totals.rtop-export]
+lines = 413
+decisions = 31
+conditions = 41
+cyclomatic = 142
+cognitive = 90
+duplicate_tokens = 244
+panics = 0
+unsafe_blocks = 0
+
+[totals.rtop-linux]
+lines = 3894
+decisions = 167
+conditions = 225
+cyclomatic = 811
+cognitive = 505
+duplicate_tokens = 2056
+panics = 128
+unsafe_blocks = 47
+
+[totals.rtop-runtime]
+lines = 357
+decisions = 28
+conditions = 34
+cyclomatic = 64
+cognitive = 81
+duplicate_tokens = 0
+panics = 1
+unsafe_blocks = 0
+
+[totals.rtop-tui]
+lines = 5827
+decisions = 226
+conditions = 278
+cyclomatic = 714
+cognitive = 616
+duplicate_tokens = 5953
+panics = 105
+unsafe_blocks = 2
+
+[totals.xtask]
+lines = 1660
+decisions = 81
+conditions = 109
+cyclomatic = 347
+cognitive = 240
+duplicate_tokens = 395
+panics = 21
+unsafe_blocks = 0
+
+[[allow.function]]
+id = "rtop::tui::run"
+cyclomatic = 34
+cognitive = 62
+nesting = 5
+statements = 76
+conditions = 4
+params = 1
+
+[[allow.function]]
+id = "rtop_app::filter::term_matches"
+cyclomatic = 23
+cognitive = 23
+nesting = 4
+statements = 16
+conditions = 5
+params = 2
+
+[[allow.function]]
+id = "rtop_app::insight::insights"
+cyclomatic = 32
+cognitive = 30
+nesting = 2
+statements = 37
+conditions = 4
+params = 1
+
+[[allow.function]]
+id = "rtop_app::keymap::describe"
+cyclomatic = 18
+cognitive = 5
+nesting = 2
+statements = 5
+conditions = 1
+params = 1
+
+[[allow.function]]
+id = "rtop_app::project::project"
+cyclomatic = 26
+cognitive = 12
+nesting = 5
+statements = 24
+conditions = 2
+params = 3
+
+[[allow.function]]
+id = "rtop_app::reducer::command_line"
+cyclomatic = 30
+cognitive = 22
+nesting = 3
+statements = 20
+conditions = 2
+params = 4
+
+[[allow.function]]
+id = "rtop_app::reducer::key"
+cyclomatic = 22
+cognitive = 20
+nesting = 3
+statements = 33
+conditions = 2
+params = 4
+
+[[allow.function]]
+id = "rtop_app::reducer::modal_key"
+cyclomatic = 35
+cognitive = 16
+nesting = 3
+statements = 26
+conditions = 2
+params = 5
+
+[[allow.function]]
+id = "rtop_app::reducer::mouse::mouse"
+cyclomatic = 34
+cognitive = 30
+nesting = 4
+statements = 37
+conditions = 2
+params = 4
+
+[[allow.function]]
+id = "rtop_app::reducer::record_history"
+cyclomatic = 15
+cognitive = 23
+nesting = 4
+statements = 23
+conditions = 2
+params = 2
+
+[[allow.function]]
+id = "rtop_app::reducer::run"
+cyclomatic = 76
+cognitive = 75
+nesting = 4
+statements = 91
+conditions = 3
+params = 4
+
+[[allow.function]]
+id = "rtop_app::reducer::search"
+cyclomatic = 8
+cognitive = 19
+nesting = 4
+statements = 21
+conditions = 1
+params = 4
+
+[[allow.function]]
+id = "rtop_app::view::Panel::title"
+cyclomatic = 18
+cognitive = 1
+nesting = 1
+statements = 1
+conditions = 0
+params = 0
+
+[[allow.function]]
+id = "rtop_collectors::cgroups::<CgroupCollector as Collector>::sample"
+cyclomatic = 38
+cognitive = 93
+nesting = 5
+statements = 91
+conditions = 3
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::cluster::<ClusterCollector as Collector>::sample"
+cyclomatic = 37
+cognitive = 89
+nesting = 7
+statements = 81
+conditions = 3
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::cluster::expand_hostlist"
+cyclomatic = 13
+cognitive = 16
+nesting = 4
+statements = 24
+conditions = 1
+params = 2
+
+[[allow.function]]
+id = "rtop_collectors::cluster::wire::decode_report"
+cyclomatic = 18
+cognitive = 19
+nesting = 4
+statements = 19
+conditions = 1
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::cpu::<CpuCollector as Collector>::sample"
+cyclomatic = 15
+cognitive = 16
+nesting = 3
+statements = 56
+conditions = 2
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::demo::DemoMachine::advance"
+cyclomatic = 14
+cognitive = 19
+nesting = 2
+statements = 51
+conditions = 1
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::demo::DemoMachine::write_dynamic"
+cyclomatic = 16
+cognitive = 27
+nesting = 3
+statements = 97
+conditions = 1
+params = 0
+
+[[allow.function]]
+id = "rtop_collectors::demo::DemoMachine::write_static"
+cyclomatic = 13
+cognitive = 25
+nesting = 3
+statements = 86
+conditions = 1
+params = 0
+
+[[allow.function]]
+id = "rtop_collectors::demo::write_process_detail"
+cyclomatic = 12
+cognitive = 19
+nesting = 2
+statements = 32
+conditions = 2
+params = 3
+
+[[allow.function]]
+id = "rtop_collectors::docker::<DockerCollector as Collector>::sample"
+cyclomatic = 21
+cognitive = 35
+nesting = 5
+statements = 55
+conditions = 4
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::filesystems::<FilesystemCollector as Collector>::sample"
+cyclomatic = 10
+cognitive = 20
+nesting = 4
+statements = 35
+conditions = 1
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::firewall::<FirewallCollector as Collector>::sample"
+cyclomatic = 9
+cognitive = 18
+nesting = 4
+statements = 32
+conditions = 1
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::gpu::<GpuCollector as Collector>::sample"
+cyclomatic = 29
+cognitive = 52
+nesting = 5
+statements = 72
+conditions = 2
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::gpu::GpuCollector::sysfs_devices"
+cyclomatic = 22
+cognitive = 28
+nesting = 4
+statements = 49
+conditions = 2
+params = 2
+
+[[allow.function]]
+id = "rtop_collectors::gpu::fdinfo::drm_fdinfo"
+cyclomatic = 19
+cognitive = 28
+nesting = 3
+statements = 23
+conditions = 2
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::gpu::fdinfo::scan"
+cyclomatic = 11
+cognitive = 18
+nesting = 4
+statements = 32
+conditions = 1
+params = 4
+
+[[allow.function]]
+id = "rtop_collectors::gpu::intel::sample"
+cyclomatic = 19
+cognitive = 33
+nesting = 4
+statements = 45
+conditions = 2
+params = 7
+
+[[allow.function]]
+id = "rtop_collectors::gpu::nvidia::nvidia_node"
+cyclomatic = 17
+cognitive = 22
+nesting = 2
+statements = 39
+conditions = 1
+params = 2
+
+[[allow.function]]
+id = "rtop_collectors::gpu::pci::node"
+cyclomatic = 22
+cognitive = 29
+nesting = 3
+statements = 47
+conditions = 1
+params = 7
+
+[[allow.function]]
+id = "rtop_collectors::health::<HealthCollector as Collector>::sample"
+cyclomatic = 14
+cognitive = 26
+nesting = 4
+statements = 57
+conditions = 2
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::inspect::inspect"
+cyclomatic = 23
+cognitive = 18
+nesting = 3
+statements = 44
+conditions = 2
+params = 3
+
+[[allow.function]]
+id = "rtop_collectors::metrics::unit_of"
+cyclomatic = 20
+cognitive = 18
+nesting = 1
+statements = 18
+conditions = 4
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::network::<NetworkCollector as Collector>::sample"
+cyclomatic = 30
+cognitive = 50
+nesting = 5
+statements = 79
+conditions = 2
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::processes::<ProcessCollector as Collector>::sample"
+cyclomatic = 28
+cognitive = 47
+nesting = 4
+statements = 95
+conditions = 2
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::security::<SecurityCollector as Collector>::sample"
+cyclomatic = 24
+cognitive = 33
+nesting = 3
+statements = 53
+conditions = 3
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::sensors::<SensorCollector as Collector>::sample"
+cyclomatic = 30
+cognitive = 49
+nesting = 5
+statements = 94
+conditions = 2
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::sensors::discover_hwmon"
+cyclomatic = 14
+cognitive = 17
+nesting = 5
+statements = 26
+conditions = 1
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::sockets::<SocketCollector as Collector>::sample"
+cyclomatic = 43
+cognitive = 65
+nesting = 4
+statements = 115
+conditions = 4
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::sockets::SocketCollector::scan_owners"
+cyclomatic = 15
+cognitive = 18
+nesting = 3
+statements = 29
+conditions = 4
+params = 2
+
+[[allow.function]]
+id = "rtop_collectors::storage::<StorageCollector as Collector>::sample"
+cyclomatic = 23
+cognitive = 31
+nesting = 4
+statements = 66
+conditions = 5
+params = 1
+
+[[allow.function]]
+id = "rtop_core::graph::SystemGraph::apply"
+cyclomatic = 20
+cognitive = 30
+nesting = 2
+statements = 53
+conditions = 2
+params = 1
+
+[[allow.function]]
+id = "rtop_export::document"
+cyclomatic = 9
+cognitive = 16
+nesting = 3
+statements = 26
+conditions = 1
+params = 2
+
+[[allow.function]]
+id = "rtop_export::json_str"
+cyclomatic = 18
+cognitive = 4
+nesting = 2
+statements = 4
+conditions = 2
+params = 2
+
+[[allow.function]]
+id = "rtop_export::write_json"
+cyclomatic = 28
+cognitive = 13
+nesting = 3
+statements = 22
+conditions = 1
+params = 3
+
+[[allow.function]]
+id = "rtop_export::write_yaml_block"
+cyclomatic = 16
+cognitive = 6
+nesting = 3
+statements = 12
+conditions = 1
+params = 3
+
+[[allow.function]]
+id = "rtop_linux::netlink::Socket::dump"
+cyclomatic = 12
+cognitive = 20
+nesting = 4
+statements = 38
+conditions = 2
+params = 3
+
+[[allow.function]]
+id = "rtop_linux::nftables::decode_rule"
+cyclomatic = 33
+cognitive = 94
+nesting = 9
+statements = 41
+conditions = 2
+params = 1
+
+[[allow.function]]
+id = "rtop_linux::nvml::brand_name"
+cyclomatic = 17
+cognitive = 1
+nesting = 1
+statements = 1
+conditions = 0
+params = 1
+
+[[allow.function]]
+id = "rtop_linux::nvml::error_name"
+cyclomatic = 16
+cognitive = 1
+nesting = 1
+statements = 1
+conditions = 0
+params = 1
+
+[[allow.function]]
+id = "rtop_linux::nvml::ffi::health"
+cyclomatic = 19
+cognitive = 9
+nesting = 3
+statements = 27
+conditions = 1
+params = 2
+
+[[allow.function]]
+id = "rtop_linux::nvml::ffi::list_processes"
+cyclomatic = 20
+cognitive = 36
+nesting = 4
+statements = 43
+conditions = 2
+params = 3
+
+[[allow.function]]
+id = "rtop_linux::nvml::ffi::live"
+cyclomatic = 39
+cognitive = 46
+nesting = 3
+statements = 71
+conditions = 3
+params = 2
+
+[[allow.function]]
+id = "rtop_linux::parse::disk::diskstats"
+cyclomatic = 16
+cognitive = 2
+nesting = 2
+statements = 7
+conditions = 1
+params = 1
+
+[[allow.function]]
+id = "rtop_linux::parse::kmsg::classify"
+cyclomatic = 18
+cognitive = 17
+nesting = 1
+statements = 11
+conditions = 4
+params = 1
+
+[[allow.function]]
+id = "rtop_linux::parse::pid::stat"
+cyclomatic = 30
+cognitive = 1
+nesting = 2
+statements = 13
+conditions = 1
+params = 1
+
+[[allow.function]]
+id = "rtop_runtime::Runtime::start"
+cyclomatic = 7
+cognitive = 16
+nesting = 4
+statements = 25
+conditions = 1
+params = 2
+
+[[allow.function]]
+id = "rtop_runtime::snapshot_with"
+cyclomatic = 12
+cognitive = 24
+nesting = 3
+statements = 34
+conditions = 1
+params = 5
+
+[[allow.function]]
+id = "rtop_tui::html::buffer_to_html"
+cyclomatic = 9
+cognitive = 22
+nesting = 3
+statements = 37
+conditions = 1
+params = 2
+
+[[allow.function]]
+id = "rtop_tui::html::css"
+cyclomatic = 20
+cognitive = 3
+nesting = 1
+statements = 5
+conditions = 1
+params = 2
+
+[[allow.function]]
+id = "rtop_tui::render::header"
+cyclomatic = 10
+cognitive = 18
+nesting = 3
+statements = 46
+conditions = 2
+params = 4
+
+[[allow.function]]
+id = "rtop_tui::render::status"
+cyclomatic = 17
+cognitive = 16
+nesting = 2
+statements = 27
+conditions = 1
+params = 3
+
+[[allow.function]]
+id = "rtop_tui::terminal::MouseTracker::translate"
+cyclomatic = 21
+cognitive = 16
+nesting = 3
+statements = 24
+conditions = 3
+params = 3
+
+[[allow.function]]
+id = "rtop_tui::terminal::convert_key"
+cyclomatic = 19
+cognitive = 5
+nesting = 2
+statements = 8
+conditions = 1
+params = 1
+
+[[allow.function]]
+id = "rtop_tui::terminal::spawn_input"
+cyclomatic = 13
+cognitive = 19
+nesting = 4
+statements = 13
+conditions = 1
+params = 1
+
+[[allow.function]]
+id = "rtop_tui::views::columns::for_panel"
+cyclomatic = 17
+cognitive = 1
+nesting = 1
+statements = 1
+conditions = 0
+params = 4
+
+[[allow.function]]
+id = "rtop_tui::views::cpugrid::micro"
+cyclomatic = 15
+cognitive = 21
+nesting = 3
+statements = 44
+conditions = 2
+params = 9
+
+[[allow.function]]
+id = "rtop_tui::views::cpugrid::render"
+cyclomatic = 24
+cognitive = 37
+nesting = 4
+statements = 80
+conditions = 3
+params = 5
+
+[[allow.function]]
+id = "rtop_tui::views::gpu::panel"
+cyclomatic = 11
+cognitive = 16
+nesting = 3
+statements = 44
+conditions = 2
+params = 5
+
+[[allow.function]]
+id = "rtop_tui::views::gpu::sections::sections"
+cyclomatic = 17
+cognitive = 24
+nesting = 2
+statements = 162
+conditions = 2
+params = 2
+
+[[allow.function]]
+id = "rtop_tui::views::inspect::detail"
+cyclomatic = 21
+cognitive = 34
+nesting = 4
+statements = 38
+conditions = 5
+params = 3
+
+[[allow.function]]
+id = "rtop_tui::views::inspect::render"
+cyclomatic = 14
+cognitive = 22
+nesting = 4
+statements = 42
+conditions = 3
+params = 4
+
+[[allow.function]]
+id = "rtop_tui::views::overview::overview"
+cyclomatic = 16
+cognitive = 22
+nesting = 2
+statements = 55
+conditions = 2
+params = 4
+
+[[allow.function]]
+id = "rtop_tui::views::resizable"
+cyclomatic = 18
+cognitive = 31
+nesting = 2
+statements = 38
+conditions = 2
+params = 6
+
+[[allow.function]]
+id = "rtop_tui::widgets::table"
+cyclomatic = 26
+cognitive = 39
+nesting = 3
+statements = 72
+conditions = 2
+params = 8
+
+[[allow.function]]
+id = "xtask::arch::deps::check"
+cyclomatic = 19
+cognitive = 33
+nesting = 5
+statements = 32
+conditions = 2
+params = 3
+
+[[allow.function]]
+id = "xtask::main"
+cyclomatic = 17
+cognitive = 17
+nesting = 3
+statements = 24
+conditions = 1
+params = 0
+
+[[allow.function]]
+id = "xtask::verify::metrics::<Body as Visit>::visit_expr"
+cyclomatic = 20
+cognitive = 8
+nesting = 3
+statements = 35
+conditions = 2
+params = 1
+
+[[allow.function]]
+id = "xtask::verify::ratchet::bless"
+cyclomatic = 10
+cognitive = 5
+nesting = 2
+statements = 10
+conditions = 5
+params = 2
+
+[[allow.function]]
+id = "xtask::verify::ratchet::violations"
+cyclomatic = 16
+cognitive = 18
+nesting = 3
+statements = 25
+conditions = 1
+params = 2

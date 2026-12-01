@@ -33,7 +33,8 @@ RELEASE_TESTS ?= check test test/leak
 
 .DEFAULT_GOAL := build
 .PHONY: generate generate/roadmap check/roadmap all build build/debug build/release install uninstall run run/stats \
-	test test/unit test/e2e test/leak test/performance test/soak test/fuzz check check/arch check/arch/bless hooks hooks/install check/fmt check/clippy check/doc check/privacy check/audit \
+	test test/unit test/e2e test/leak test/performance test/soak test/fuzz check check/arch check/arch/bless \
+	check/complexity verify verify/complexity verify/baseline verify/bless hooks hooks/install check/fmt check/clippy check/doc check/privacy check/audit \
 	fmt shots package/dist release release/patch release/minor release/major \
 	_release clean help
 
@@ -108,8 +109,8 @@ test/fuzz:
 
 ##@ Check
 
-## check - every static gate: fmt, architecture, roadmap, clippy, rustdoc, privacy
-check: check/fmt check/arch check/roadmap check/clippy check/doc check/privacy
+## check - every static gate: fmt, architecture, complexity, roadmap, clippy, rustdoc, privacy
+check: check/fmt check/arch check/complexity check/roadmap check/clippy check/doc check/privacy
 
 ## check/fmt - verify formatting
 check/fmt:
@@ -122,6 +123,10 @@ check/arch:
 ## check/arch/bless - record the current sizes of the files over the limit (they may only shrink)
 check/arch/bless:
 	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- arch --bless
+
+## check/complexity - per-function limits and per-crate structure may only shrink (verification.toml)
+check/complexity:
+	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- verify check
 
 ## check/roadmap - the roadmap index matches its ledgers
 check/roadmap:
@@ -162,6 +167,27 @@ generate:
 ## generate/roadmap - rewrite .agents/roadmap/index.md from the ledgers
 generate/roadmap:
 	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- roadmap
+
+##@ Verify
+
+## verify - lists the verification targets; does nothing
+verify:
+	@grep -E '^## verify/' $(MAKEFILE_LIST) | sed 's/^## /  /'
+
+## verify/complexity - per-crate structure against the baseline, hotspots; full report in target/verification/complexity.json
+verify/complexity:
+	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- verify complexity
+
+BASELINE_REV ?= v1.4.0
+## verify/baseline - measure BASELINE_REV (default v1.4.0) from a clean export into verification/baseline.json
+verify/baseline:
+	rm -rf target/verification/baseline-src && mkdir -p target/verification/baseline-src
+	git archive $(BASELINE_REV) | tar -x -C target/verification/baseline-src
+	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- verify baseline target/verification/baseline-src $(BASELINE_REV)
+
+## verify/bless - record the live structure in verification.toml; refuses growth unless GROW=1 (after review)
+verify/bless:
+	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- verify bless $(if $(GROW),--grow)
 
 ##@ Screenshots
 

@@ -35,7 +35,9 @@ locations, not status.
 | `docs/architecture.md` | Design decisions and invariants |
 | `.agents/roadmap/` | Open work, one ledger per workstream; start at `.agents/roadmap/index.md` |
 | `architecture.toml` | Crate tiers, forbidden dependencies, restricted APIs, size and duplicate ratchets |
-| `xtask/` | The checker of `architecture.toml` (`make check/arch`) |
+| `verification.toml`, `verification/` | Complexity limits and per-crate ratchet; the v1.4.0 baseline |
+| `docs/verification.md` | Structural measures, decision identity, the ratchet, what a simplification must show |
+| `xtask/` | The checkers of `architecture.toml` (`make check/arch`) and `verification.toml` (`make check/complexity`, `make verify/complexity`) |
 | `scripts/` | `shots.sh` (WebP screenshots), `check-privacy.sh` |
 
 ## Rules
@@ -54,6 +56,13 @@ dependency, a restricted API outside its owning crate, a production file over
 the size limit, and copied code. Fix the code: share the implementation, move
 it to the layer that owns it, split the file. An `[[allow.*]]` entry is a
 reviewed ratchet, never the way around a new violation.
+
+## Simplicity is enforced
+
+`make check/complexity` fails when a function exceeds a limit of
+`verification.toml` without a reviewed entry, or a crate's structure grows.
+Simplify instead; growth for a new capability is blessed after review
+(`docs/verification.md`).
 
 ## Workflow
 
