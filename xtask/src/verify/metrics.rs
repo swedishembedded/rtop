@@ -444,6 +444,11 @@ impl<'ast> Visit<'ast> for Body {
         if m.path.segments.len() == 1 && PANICS.iter().any(|p| m.path.is_ident(p)) {
             self.f.panics += 1;
         }
+        if let Some(args) = decisions::MacroArgs::parse(m) {
+            for e in args.exprs() {
+                self.visit_expr(e);
+            }
+        }
     }
 }
 
@@ -455,6 +460,19 @@ mod tests {
         let file = syn::parse_file(src).unwrap();
         let mut m = analyze(&file, "c::m", "c/src/m.rs");
         (m.functions.remove(0), m.decisions)
+    }
+
+    #[test]
+    fn decisions_in_expression_macro_arguments_are_counted() {
+        let (f, d) = one("fn f(a: bool, b: bool, w: &mut String) -> Vec<u8> {
+                let _ = write!(w, \"{}\", a || b);
+                assert!(a && !b, \"{}\", a);
+                let _ = matches!(a, true | false);
+                vec![if a && b { 1 } else { 2 }; if a { 3 } else { 4 }]
+            }");
+        let conditions: Vec<usize> = d.iter().map(|l| l.decision.conditions.len()).collect();
+        assert_eq!(conditions, [2, 2, 2, 1]);
+        assert_eq!(f.decisions, 4);
     }
 
     #[test]

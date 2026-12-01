@@ -15,11 +15,99 @@
 //! A decision is the condition of an `if` or `while` (including `let`
 //! patterns and let chains), a match guard, and any other expression whose
 //! top is `&&` or `||`. The conditions are the leaves of its `&&`/`||` tree;
-//! a `!` over a parenthesised tree is looked through. Decisions inside macro
-//! invocations are opaque tokens to the parser and are not counted.
+//! a `!` over a parenthesised tree is looked through. The arguments of the
+//! [`EXPRESSION_MACROS`] are expressions and are looked into; the tokens of
+//! any other macro invocation, and macro definitions, are opaque.
 
+use proc_macro2::TokenStream;
 use quote::ToTokens;
-use syn::{BinOp, Expr, UnOp};
+use syn::parse::{ParseStream, Parser};
+use syn::punctuated::Punctuated;
+use syn::{BinOp, Expr, Token, UnOp};
+
+/// Standard macros whose arguments are ordinary comma-separated
+/// expressions (and `vec![x; n]`). `matches!` is not one: its second
+/// argument is a pattern.
+pub const EXPRESSION_MACROS: [&str; 17] = [
+    "vec",
+    "format",
+    "format_args",
+    "write",
+    "writeln",
+    "print",
+    "println",
+    "eprint",
+    "eprintln",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "panic",
+    "unreachable",
+];
+
+/// The parsed arguments of an expression macro.
+pub enum MacroArgs {
+    List(Punctuated<Expr, Token![,]>),
+    /// `vec![value; count]`
+    Repeat(Box<Expr>, Token![;], Box<Expr>),
+}
+
+impl MacroArgs {
+    /// `None` for other macros, and for arguments that do not parse as
+    /// expressions (left opaque, as before).
+    pub fn parse(m: &syn::Macro) -> Option<MacroArgs> {
+        let name = m.path.get_ident()?.to_string();
+        if !EXPRESSION_MACROS.contains(&name.as_str()) {
+            return None;
+        }
+        let repeat = |input: ParseStream<'_>| -> syn::Result<MacroArgs> {
+            Ok(MacroArgs::Repeat(
+                Box::new(input.parse()?),
+                input.parse()?,
+                Box::new(input.parse()?),
+            ))
+        };
+        if name == "vec"
+            && let Ok(args) = repeat.parse2(m.tokens.clone())
+        {
+            return Some(args);
+        }
+        Punctuated::parse_terminated
+            .parse2(m.tokens.clone())
+            .ok()
+            .map(MacroArgs::List)
+    }
+
+    pub fn exprs(&self) -> Vec<&Expr> {
+        match self {
+            MacroArgs::List(l) => l.iter().collect(),
+            MacroArgs::Repeat(v, _, n) => vec![&**v, &**n],
+        }
+    }
+
+    pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
+        match self {
+            MacroArgs::List(l) => l.iter_mut().collect(),
+            MacroArgs::Repeat(v, _, n) => vec![&mut **v, &mut **n],
+        }
+    }
+}
+
+impl ToTokens for MacroArgs {
+    fn to_tokens(&self, out: &mut TokenStream) {
+        match self {
+            MacroArgs::List(l) => l.to_tokens(out),
+            MacroArgs::Repeat(v, semi, n) => {
+                v.to_tokens(out);
+                semi.to_tokens(out);
+                n.to_tokens(out);
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
 #[serde(rename_all = "snake_case")]

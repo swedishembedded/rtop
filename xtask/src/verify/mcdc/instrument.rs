@@ -181,6 +181,15 @@ impl VisitMut for Rewriter<'_> {
         }
     }
 
+    fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
+        if let Some(mut args) = decisions::MacroArgs::parse(m) {
+            for e in args.exprs_mut() {
+                self.visit_expr_mut(e);
+            }
+            m.tokens = args.into_token_stream();
+        }
+    }
+
     fn visit_arm_mut(&mut self, arm: &mut Arm) {
         let site = arm
             .guard
@@ -214,6 +223,18 @@ mod tests {
             .collect();
         let n = instrument(&mut file, &sites);
         (print(&file), n, inv.decisions.len())
+    }
+
+    #[test]
+    fn decisions_in_macro_arguments_are_instrumented_in_place() {
+        let (out, n, total) = rewrite(
+            "fn f(a: bool, b: bool) -> Vec<String> {
+                vec![format!(\"{} {x}\", if a && b { 1 } else { 2 }, x = a || b); 2]
+            }",
+        );
+        assert_eq!((n, total), (2, 2));
+        syn::parse_file(&out).unwrap();
+        assert!(out.contains("x = { let mut __mcdc_"), "{out}");
     }
 
     #[test]

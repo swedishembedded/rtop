@@ -24,6 +24,7 @@
 "mcdc_conformance::within" = ["TT"]
 # Written in a macro definition: not inventoried (documented gap).
 "mcdc_conformance::via_macro" = []
+"mcdc_conformance::in_macro_args" = ["TT"]
 "mcdc_conformance::const_and" = ["const"]
 # The two blocks are constant: true and false.
 "mcdc_conformance::lazy" = ["T--"]

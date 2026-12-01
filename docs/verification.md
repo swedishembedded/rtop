@@ -23,8 +23,12 @@ every decision, to `target/verification/complexity.json`.
 | duplicate tokens | tokens of function bodies repeating a 60-token run seen elsewhere, with identifiers and literals normalized, so renamed copies count |
 | panics | `unwrap`, `expect`, indexing and the panicking macros |
 
-Decisions inside macro invocations are opaque to the parser and are not
-counted; `const` and `static` initialisers are not production logic.
+Decisions in the arguments of the standard expression macros (`vec!`, the
+`format!`/`write!`/`print!` family, `assert!` and its variants, `panic!`,
+`unreachable!`) are measured like any other code; the tokens of other macro
+invocations (`matches!`, whose second argument is a pattern, and
+project-defined macros) are opaque. `const` and `static` initialisers are not
+production logic.
 
 A decision's identifier is its qualified function and a fingerprint of its
 kind and conditions, never a line number, so moving code keeps it; the MC/DC
@@ -63,7 +67,8 @@ as covered; an exception whose decision is covered or gone fails the run.
 `make verify/mcdc/conformance` first measures `verification/conformance`,
 one function per construct (`&&`, `||`, compound and infeasible decisions,
 coupled conditions, `if let`, let chains, guards, `?`, closures, loops,
-generics, macros, `const fn`, side effects, `errno`, nested decisions,
+generics, macro definitions and macro arguments, `const fn`, side effects,
+`errno`, nested decisions,
 `else if`, child processes), against `expected.toml`. Decisions written in a
 macro definition are not inventoried; decisions in a `const fn` cannot
 record and are reported apart. Results: `target/verification/mcdc.json`;
