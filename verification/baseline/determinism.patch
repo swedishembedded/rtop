@@ -125,14 +125,14 @@ index 0000000..b35922e
 +        true
 +    }
 +
-+    /// Starts the next step and waits, at most a second, until every agent
-+    /// has delivered its report for it.
++    /// Starts the next step and waits until every agent (bounded to thirty
++    /// seconds, against a stuck one) has delivered its report for it.
 +    pub(super) fn advance(&self) {
 +        let mut s = self.lock();
 +        s.generation += 1;
 +        s.parked = 0;
 +        self.changed.notify_all();
-+        let deadline = Instant::now() + Duration::from_secs(1);
++        let deadline = Instant::now() + Duration::from_secs(30);
 +        while s.parked < s.agents {
 +            let left = deadline.saturating_duration_since(Instant::now());
 +            if left.is_zero() {
