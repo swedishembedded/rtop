@@ -14,12 +14,12 @@ with a regression test.
 ## Measurement
 
 - MC/DC obligations: 773 of 1492 conditions covered at v1.4.0
-  (`make verify/mcdc`). Close them in criticality order: `rtop-runtime`,
-  `rtop-core`, then the hotspots. Each uncovered condition gets a test that
+  (`make verify/mcdc`). Close them in criticality order: `rtop-core`, then
+  the hotspots. Each uncovered condition gets a test that
   shows its effect, or is shown redundant and removed.
 - Line, region and branch coverage with a pinned `cargo-llvm-cov`.
-- Surviving mutants (`make verify/mutation CRATE=...`): `rtop-core`,
-  `rtop-runtime`, then the remaining crates.
+- Surviving mutants (`make verify/mutation CRATE=...`): `rtop-core`, then
+  the remaining crates.
 - Behavioural equivalence: scenario replay of the reducer, graph and export
   against the v1.4.0 build.
 

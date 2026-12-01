@@ -158,9 +158,7 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
     let mut last_trim = Instant::now();
 
     let result = loop {
-        for (id, st) in rt.dispatch() {
-            graph.set_collector_status(id, st);
-        }
+        rt.dispatch(&mut graph);
         // Keys before telemetry: drain pending input first (bounded).
         let mut events: Vec<Event> = Vec::new();
         for _ in 0..64 {
@@ -209,12 +207,10 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
                 },
                 recv(rt.completions()) -> c => {
                     if let Ok(c) = c {
-                        let a = rt.complete(c);
-                        Runtime::apply(&mut graph, a);
+                        rt.complete(c, &mut graph);
                         // Coalesce whatever else finished meanwhile.
                         while let Ok(c) = rt.completions().try_recv() {
-                            let a = rt.complete(c);
-                            Runtime::apply(&mut graph, a);
+                            rt.complete(c, &mut graph);
                         }
                         graph_dirty = true;
                     }
@@ -275,11 +271,7 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
                             .gpu_clients
                             .store(gpu_clients, Ordering::Relaxed);
                     }
-                    Effect::Emergency(on) => {
-                        for (id, st) in rt.set_emergency(on) {
-                            graph.set_collector_status(id, st);
-                        }
-                    }
+                    Effect::Emergency(on) => rt.set_emergency(on, &mut graph),
                     Effect::Pause(p) => rt.set_paused(p),
                     Effect::IntervalScale(s) => rt.set_interval_scale(s),
                     Effect::Copy(text) => term.copy(&text),

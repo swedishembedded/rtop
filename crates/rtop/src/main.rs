@@ -239,7 +239,7 @@ fn stats(cli: &Cli) -> ExitCode {
     let t = target(cli, Subscriptions::all());
     // The demo machine has no clock of its own: advance it between rounds.
     let demo = t.demo.clone();
-    let graph = rtop_runtime::snapshot_with(
+    let graph = rtop_runtime::snapshot(
         t.collectors,
         Arc::new(MonotonicClock::new()),
         cli.interval,
@@ -321,14 +321,11 @@ fn agent(cli: &Cli) -> ExitCode {
     let mut next = std::time::Instant::now() + interval;
     let stdout = io::stdout();
     loop {
-        for (id, st) in rt.dispatch() {
-            graph.set_collector_status(id, st);
-        }
+        rt.dispatch(&mut graph);
         let left = next.saturating_duration_since(std::time::Instant::now());
         let wait = rt.next_deadline().min(left).max(Duration::from_millis(5));
         if let Ok(c) = rt.completions().recv_timeout(wait) {
-            let a = rt.complete(c);
-            Runtime::apply(&mut graph, a);
+            rt.complete(c, &mut graph);
         }
         if std::time::Instant::now() >= next {
             next += interval;

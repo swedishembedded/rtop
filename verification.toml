@@ -35,11 +35,11 @@ xtask = 0.1
 # Ratchet: written by `make verify/bless`; values may only shrink.
 
 [totals.rtop]
-lines = 597
+lines = 586
 decisions = 34
 conditions = 46
-cyclomatic = 88
-cognitive = 127
+cyclomatic = 85
+cognitive = 118
 duplicate_tokens = 134
 panics = 0
 unsafe_blocks = 1
@@ -105,11 +105,11 @@ panics = 128
 unsafe_blocks = 47
 
 [totals.rtop-runtime]
-lines = 357
-decisions = 28
-conditions = 34
-cyclomatic = 64
-cognitive = 81
+lines = 282
+decisions = 19
+conditions = 24
+cyclomatic = 49
+cognitive = 57
 duplicate_tokens = 0
 panics = 1
 unsafe_blocks = 0
@@ -136,10 +136,10 @@ unsafe_blocks = 0
 
 [[allow.function]]
 id = "rtop::tui::run"
-cyclomatic = 34
-cognitive = 62
+cyclomatic = 32
+cognitive = 55
 nesting = 5
-statements = 76
+statements = 73
 conditions = 4
 params = 1
 
@@ -664,15 +664,6 @@ nesting = 4
 statements = 25
 conditions = 1
 params = 2
-
-[[allow.function]]
-id = "rtop_runtime::snapshot_with"
-cyclomatic = 12
-cognitive = 24
-nesting = 3
-statements = 34
-conditions = 1
-params = 5
 
 [[allow.function]]
 id = "rtop_tui::html::buffer_to_html"

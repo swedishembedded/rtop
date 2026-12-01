@@ -422,7 +422,7 @@ mod tests {
     fn demo_graph() -> SystemGraph {
         let m = DemoMachine::new();
         let env = m.env(Subscriptions::all());
-        rtop_runtime::snapshot_with(
+        rtop_runtime::snapshot(
             m.collectors(&env),
             Arc::new(MonotonicClock::new()),
             Duration::from_millis(50),

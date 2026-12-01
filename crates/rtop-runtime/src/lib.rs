@@ -29,14 +29,11 @@
 //! * **No polling.** [`Runtime::next_deadline`] tells the event loop how long
 //!   it may sleep.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, bounded};
 use rtop_collectors::{Collector, CollectorError, Descriptor, Sample, SampleContext};
-use rtop_core::{
-    Clock, CollectorId, CollectorState, CollectorStatus, GraphPatch, SystemGraph, Timestamp,
-    Unavailable,
-};
+use rtop_core::{Clock, CollectorState, CollectorStatus, SystemGraph, Timestamp, Unavailable};
 
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const UNSUPPORTED_RETRY: Duration = Duration::from_secs(30);
@@ -46,24 +43,18 @@ const MAX_STRETCH: u32 = 10;
 #[derive(Debug)]
 pub struct Completion {
     index: usize,
-    sequence: u64,
     result: Result<Sample, CollectorError>,
     duration: Duration,
-}
-
-/// What the event loop should apply to the graph after a completion.
-#[derive(Debug)]
-pub struct Applied {
-    pub collector: CollectorId,
-    pub patch: Option<GraphPatch>,
-    pub status: CollectorStatus,
 }
 
 #[derive(Debug)]
 struct Worker {
     desc: Descriptor,
     requests: Sender<SampleContext>,
-    outstanding: Option<(u64, Timestamp)>,
+    /// When the request the worker is answering was sent. A request goes
+    /// out only while this is `None` and the request channel holds one, so
+    /// every completion answers exactly this request.
+    in_flight: Option<Timestamp>,
     next_due: Timestamp,
     status: CollectorStatus,
     enabled: bool,
@@ -72,13 +63,46 @@ struct Worker {
     effective_interval: Duration,
 }
 
-/// Deadline scheduler and supervisor for a set of collectors.
+impl Worker {
+    fn interval(&self, scale: f64) -> Duration {
+        self.effective_interval.mul_f64(scale)
+    }
+
+    fn block(&mut self, detail: String) {
+        self.status.state = CollectorState::Blocked;
+        self.status.reason = Some(Unavailable::TimedOut);
+        self.status.detail = Some(detail);
+    }
+}
+
+/// How long a collector that took `took` waits between samples: twice its
+/// duration, so it cannot take more than half its CPU share, within one to
+/// [`MAX_STRETCH`] times its configured interval.
+fn stretched(interval: Duration, took: Duration) -> Duration {
+    took.saturating_mul(2)
+        .max(interval)
+        .min(interval * MAX_STRETCH)
+}
+
+/// When a collector that failed `failures` times in a row is tried again:
+/// rarely for a source that cannot work here, else doubling up to a cap.
+fn retry_after(interval: Duration, failures: u32, reason: Unavailable) -> Duration {
+    match reason {
+        Unavailable::Unsupported | Unavailable::PermissionDenied | Unavailable::NotMeasurable => {
+            UNSUPPORTED_RETRY
+        }
+        _ => (interval * 2u32.pow(failures.min(8))).min(MAX_BACKOFF),
+    }
+}
+
+/// Deadline scheduler and supervisor for a set of collectors. Every change
+/// of a collector's status and every sample goes into the graph the caller
+/// passes.
 #[derive(Debug)]
 pub struct Runtime {
     workers: Vec<Worker>,
     completions: Receiver<Completion>,
     clock: std::sync::Arc<dyn Clock>,
-    emergency: bool,
     interval_scale: f64,
     paused: bool,
 }
@@ -107,7 +131,6 @@ impl Runtime {
                         if done
                             .send(Completion {
                                 index,
-                                sequence: ctx.sequence,
                                 result,
                                 duration,
                             })
@@ -125,7 +148,7 @@ impl Runtime {
             workers.push(Worker {
                 desc,
                 requests: req_tx,
-                outstanding: None,
+                in_flight: None,
                 // Slow, infrequent collectors (disk health) usually augment
                 // entities other collectors create; let those exist first.
                 next_due: if desc.interval >= Duration::from_secs(30) {
@@ -144,7 +167,6 @@ impl Runtime {
             workers,
             completions: done_rx,
             clock,
-            emergency: false,
             interval_scale: 1.0,
             paused: false,
         }
@@ -155,43 +177,30 @@ impl Runtime {
         &self.completions
     }
 
-    pub fn descriptors(&self) -> impl Iterator<Item = &Descriptor> {
-        self.workers.iter().map(|w| &w.desc)
-    }
-
-    pub fn statuses(&self) -> impl Iterator<Item = (CollectorId, &CollectorStatus)> {
-        self.workers.iter().map(|w| (w.desc.id, &w.status))
-    }
-
-    pub fn is_emergency(&self) -> bool {
-        self.emergency
-    }
-
     /// Emergency mode keeps only essential collectors (CPU, memory, PSI,
     /// processes). Switching is immediate and never waits for workers.
-    pub fn set_emergency(&mut self, on: bool) -> Vec<(CollectorId, CollectorStatus)> {
-        self.emergency = on;
+    pub fn set_emergency(&mut self, on: bool, graph: &mut SystemGraph) {
         let now = self.clock.now();
-        let mut changed = Vec::new();
         for w in &mut self.workers {
             let enabled = !on || w.desc.essential;
-            if enabled != w.enabled {
-                w.enabled = enabled;
-                if enabled {
-                    w.next_due = now;
-                    w.status.state = CollectorState::Pending;
-                    w.status.reason = None;
-                } else {
-                    w.status.state = CollectorState::Disabled;
-                    w.status.reason = Some(Unavailable::Disabled);
-                }
-                changed.push((w.desc.id, w.status.clone()));
+            if enabled == w.enabled {
+                continue;
             }
+            w.enabled = enabled;
+            if enabled {
+                w.next_due = now;
+                w.status.state = CollectorState::Pending;
+                w.status.reason = None;
+            } else {
+                w.status.state = CollectorState::Disabled;
+                w.status.reason = Some(Unavailable::Disabled);
+            }
+            graph.set_collector_status(w.desc.id, w.status.clone());
         }
-        changed
     }
 
-    /// Pauses all sampling (UI "freeze"); data stays as last seen.
+    /// Pauses all sampling (UI "freeze"); data stays as last seen. Resuming
+    /// samples every collector that fell due meanwhile at once.
     pub fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
         if !paused {
@@ -202,51 +211,27 @@ impl Runtime {
         }
     }
 
-    pub fn is_paused(&self) -> bool {
-        self.paused
-    }
-
     /// Multiplies every collector interval (user-selected refresh rate).
     pub fn set_interval_scale(&mut self, scale: f64) {
         self.interval_scale = scale.clamp(0.25, 20.0);
     }
 
-    pub fn interval_scale(&self) -> f64 {
-        self.interval_scale
-    }
-
-    fn scaled(&self, d: Duration) -> Duration {
-        d.mul_f64(self.interval_scale)
-    }
-
-    /// Requests a sample from every enabled collector immediately (used by
-    /// one-shot snapshots and after resume).
-    pub fn request_all_now(&mut self) {
+    /// Sends due requests and marks workers that stopped answering as
+    /// blocked. Never blocks.
+    pub fn dispatch(&mut self, graph: &mut SystemGraph) {
         let now = self.clock.now();
+        let scale = self.interval_scale;
         for w in &mut self.workers {
-            w.next_due = now;
-        }
-        self.dispatch();
-    }
-
-    /// Sends due requests and detects blocked workers. Returns status
-    /// changes to apply to the graph. Never blocks.
-    pub fn dispatch(&mut self) -> Vec<(CollectorId, CollectorStatus)> {
-        let now = self.clock.now();
-        let mut changed = Vec::new();
-        for w in &mut self.workers {
-            if let Some((_, sent)) = w.outstanding {
+            if let Some(sent) = w.in_flight {
                 let waited = now.saturating_since(sent);
                 if waited > w.desc.timeout && w.status.state != CollectorState::Blocked {
-                    w.status.state = CollectorState::Blocked;
-                    w.status.reason = Some(Unavailable::TimedOut);
-                    w.status.detail = Some(format!("no answer for {:.1} s", waited.as_secs_f64()));
-                    changed.push((w.desc.id, w.status.clone()));
+                    w.block(format!("no answer for {:.1} s", waited.as_secs_f64()));
+                    graph.set_collector_status(w.desc.id, w.status.clone());
                 }
                 if now >= w.next_due {
                     // Deadline passed while still busy: count, do not queue.
                     w.status.missed_deadlines += 1;
-                    w.next_due = now.plus(w.effective_interval.mul_f64(self.interval_scale));
+                    w.next_due = now.plus(w.interval(scale));
                 }
                 continue;
             }
@@ -259,30 +244,20 @@ impl Runtime {
                 sequence: w.sequence,
             };
             if w.requests.try_send(ctx).is_ok() {
-                w.outstanding = Some((w.sequence, now));
+                w.in_flight = Some(now);
             }
-            w.next_due = now.plus(w.effective_interval.mul_f64(self.interval_scale));
+            w.next_due = now.plus(w.interval(scale));
         }
-        changed
     }
 
-    /// Processes one completion from a worker.
-    pub fn complete(&mut self, c: Completion) -> Applied {
+    /// Applies one completion from a worker to `graph`.
+    pub fn complete(&mut self, c: Completion, graph: &mut SystemGraph) {
         let now = self.clock.now();
         let scale = self.interval_scale;
         let w = &mut self.workers[c.index];
-        if w.outstanding.map(|(s, _)| s) == Some(c.sequence) {
-            w.outstanding = None;
-        }
+        w.in_flight = None;
         w.status.last_duration = Some(c.duration);
-        // Adapt: a collector that takes longer than half its interval gets a
-        // longer one (bounded), so it cannot monopolise its CPU share.
-        let stretched = c
-            .duration
-            .saturating_mul(2)
-            .max(w.desc.interval)
-            .min(w.desc.interval * MAX_STRETCH);
-        w.effective_interval = stretched;
+        w.effective_interval = stretched(w.desc.interval, c.duration);
         let patch = match c.result {
             Ok(sample) => {
                 w.consecutive_failures = 0;
@@ -302,44 +277,33 @@ impl Runtime {
             Err(e) => {
                 w.consecutive_failures += 1;
                 w.status.failures += 1;
-                let permanent = matches!(
-                    e.reason,
-                    Unavailable::Unsupported
-                        | Unavailable::PermissionDenied
-                        | Unavailable::NotMeasurable
-                );
+                let retry = retry_after(w.desc.interval, w.consecutive_failures, e.reason);
                 w.status.state = CollectorState::Unavailable;
                 w.status.reason = Some(e.reason);
                 w.status.detail = Some(e.detail);
-                let backoff = if permanent {
-                    UNSUPPORTED_RETRY
-                } else {
-                    (w.desc.interval * 2u32.saturating_pow(w.consecutive_failures.min(8)))
-                        .min(MAX_BACKOFF)
-                };
-                w.next_due = now.plus(backoff.mul_f64(scale.max(1.0)));
+                w.next_due = now.plus(retry.mul_f64(scale.max(1.0)));
                 None
             }
         };
-        w.status.interval = w.effective_interval.mul_f64(scale);
-        Applied {
-            collector: w.desc.id,
-            patch,
-            status: w.status.clone(),
+        w.status.interval = w.interval(scale);
+        if let Some(p) = patch {
+            graph.apply(p);
         }
+        graph.set_collector_status(w.desc.id, w.status.clone());
     }
 
-    /// Time until the next scheduled action (dispatch or timeout check).
+    /// Time until the next scheduled action (dispatch or timeout check), at
+    /// most a second.
     pub fn next_deadline(&self) -> Duration {
         let now = self.clock.now();
         self.workers
             .iter()
             .filter(|w| w.enabled && !self.paused)
-            .map(|w| match w.outstanding {
-                Some((_, sent)) if w.status.state != CollectorState::Blocked => {
+            .map(|w| match w.in_flight {
+                Some(sent) if w.status.state != CollectorState::Blocked => {
                     sent.plus(w.desc.timeout).saturating_since(now) + Duration::from_millis(1)
                 }
-                Some(_) => self.scaled(w.desc.interval),
+                Some(_) => w.desc.interval.mul_f64(self.interval_scale),
                 None => w.next_due.saturating_since(now),
             })
             .min()
@@ -347,100 +311,59 @@ impl Runtime {
             .min(Duration::from_secs(1))
     }
 
-    /// Whether every enabled collector has answered its latest request.
-    pub fn all_idle(&self) -> bool {
-        self.workers
-            .iter()
-            .all(|w| w.outstanding.is_none() || !w.enabled)
-    }
-
-    /// Whether a request sent at or after `t` is still unanswered.
-    pub fn busy_since(&self, t: Timestamp) -> bool {
-        self.workers
-            .iter()
-            .any(|w| w.outstanding.is_some_and(|(_, sent)| sent >= t))
-    }
-
-    /// Applies a completion's status and patch to `graph`.
-    pub fn apply(graph: &mut SystemGraph, a: Applied) {
-        if let Some(p) = a.patch {
-            graph.apply(p);
+    /// Requests a sample of every collector now and applies the answers
+    /// that arrive before `limit`.
+    fn round(&mut self, graph: &mut SystemGraph, limit: Instant) {
+        let round_start = self.clock.now();
+        for w in &mut self.workers {
+            w.next_due = round_start;
         }
-        graph.set_collector_status(a.collector, a.status);
+        self.dispatch(graph);
+        while self
+            .workers
+            .iter()
+            .any(|w| w.in_flight.is_some_and(|sent| sent >= round_start))
+        {
+            let left = limit.saturating_duration_since(Instant::now());
+            match self.completions.recv_timeout(left) {
+                Ok(c) => self.complete(c, graph),
+                Err(_) => break,
+            }
+        }
     }
 }
 
 /// Builds a complete graph in one shot: two samples of every collector
 /// separated by `window` so rates are real, bounded by `timeout` overall.
-/// Collectors that do not answer in time are reported as timed out; their
-/// threads are abandoned (they cannot be interrupted) and die with the
-/// process.
+/// `between_rounds` runs between the baseline and the second round
+/// (simulated machines advance their counters there). Collectors that do
+/// not answer in time are reported as timed out; their threads are
+/// abandoned (they cannot be interrupted) and die with the process.
 pub fn snapshot(
-    collectors: Vec<Box<dyn Collector>>,
-    clock: std::sync::Arc<dyn Clock>,
-    window: Duration,
-    timeout: Duration,
-) -> SystemGraph {
-    snapshot_with(collectors, clock, window, timeout, || {})
-}
-
-/// [`snapshot`] with a hook run between the baseline and the second round
-/// (simulated machines advance their counters there).
-pub fn snapshot_with(
     collectors: Vec<Box<dyn Collector>>,
     clock: std::sync::Arc<dyn Clock>,
     window: Duration,
     timeout: Duration,
     between_rounds: impl FnOnce(),
 ) -> SystemGraph {
-    let mut between_rounds = Some(between_rounds);
-    let mut rt = Runtime::start(collectors, clock.clone());
+    let mut rt = Runtime::start(collectors, clock);
     let mut graph = SystemGraph::default();
-    for (id, s) in rt.statuses() {
-        graph.set_collector_status(id, s.clone());
+    for w in &rt.workers {
+        graph.set_collector_status(w.desc.id, w.status.clone());
     }
-    let start = std::time::Instant::now();
-    let deadline = start + timeout.max(window);
+    let start = Instant::now();
     // The baseline round may use half the budget, so one hung collector
     // cannot starve the second round of every other collector.
-    let first_deadline = start + window.max(timeout / 2);
-    for round in 0..2 {
-        if round == 1 {
-            if let Some(hook) = between_rounds.take() {
-                hook();
-            }
-            let wake = start + window;
-            if let Some(d) = wake.checked_duration_since(std::time::Instant::now()) {
-                std::thread::sleep(d);
-            }
-        }
-        let round_start = clock.now();
-        rt.request_all_now();
-        let limit = if round == 0 { first_deadline } else { deadline };
-        while rt.busy_since(round_start) {
-            let left = limit.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() {
-                break;
-            }
-            match rt.completions().recv_timeout(left) {
-                Ok(c) => {
-                    let a = rt.complete(c);
-                    Runtime::apply(&mut graph, a);
-                }
-                Err(_) => break,
-            }
-        }
-    }
-    for w in &mut rt.workers {
-        if w.outstanding.is_some() {
-            w.status.state = CollectorState::Blocked;
-            w.status.reason = Some(Unavailable::TimedOut);
-            w.status.detail = Some(format!(
-                "did not finish within {:.1} s",
-                timeout.as_secs_f64()
-            ));
-            graph.set_collector_status(w.desc.id, w.status.clone());
-        }
+    rt.round(&mut graph, start + window.max(timeout / 2));
+    between_rounds();
+    std::thread::sleep((start + window).saturating_duration_since(Instant::now()));
+    rt.round(&mut graph, start + timeout.max(window));
+    for w in rt.workers.iter_mut().filter(|w| w.in_flight.is_some()) {
+        w.block(format!(
+            "did not finish within {:.1} s",
+            timeout.as_secs_f64()
+        ));
+        graph.set_collector_status(w.desc.id, w.status.clone());
     }
     graph
 }
@@ -449,138 +372,361 @@ pub fn snapshot_with(
 mod tests {
     use super::*;
     use rtop_collectors::{Isolation, Subscriptions};
-    use rtop_core::{EntityId, EntityKind, MonotonicClock, NodeUpdate};
+    use rtop_core::CollectorId;
+    use rtop_core::{EntityId, EntityKind, MonotonicClock, NodeUpdate, VirtualClock};
     use rtop_linux::memfs::Gate;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
-    #[derive(Debug)]
+    const INTERVAL: Duration = Duration::from_millis(200);
+    const TIMEOUT: Duration = Duration::from_millis(600);
+
+    #[derive(Debug, Default)]
     struct Fake {
-        id: CollectorId,
+        id: &'static str,
         gate: Option<Arc<Gate>>,
-        fail: bool,
+        fail: Option<Unavailable>,
+        degraded: bool,
+        essential: bool,
+        nice: i32,
+        /// The nice value of the thread the last sample ran on.
+        ran_at: Arc<std::sync::atomic::AtomicI32>,
+        calls: Arc<AtomicU32>,
     }
 
     impl Collector for Fake {
         fn descriptor(&self) -> Descriptor {
             Descriptor {
-                id: self.id,
-                interval: Duration::from_millis(20),
-                timeout: Duration::from_millis(50),
+                id: CollectorId(self.id),
+                interval: INTERVAL,
+                timeout: TIMEOUT,
                 isolation: Isolation::MayBlock,
-                essential: self.id.0 == "essential",
-                nice: 0,
+                essential: self.essential,
+                nice: self.nice,
             }
         }
         fn sample(&mut self, ctx: &SampleContext) -> Result<Sample, CollectorError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.ran_at
+                .store(rtop_linux::sys::thread_nice(), Ordering::SeqCst);
             if let Some(g) = &self.gate {
                 g.wait();
             }
-            if self.fail {
-                return Err(CollectorError::new(Unavailable::InvalidData, "boom"));
+            if let Some(reason) = self.fail {
+                return Err(CollectorError::new(reason, "boom"));
             }
-            let mut p = ctx.patch(self.id);
+            let mut p = ctx.patch(CollectorId(self.id));
             p.node(
                 NodeUpdate::new(EntityKind::Host, EntityId::host())
-                    .metric(self.id.0, rtop_core::Metric::u64(ctx.sequence)),
+                    .metric(self.id, rtop_core::Metric::u64(ctx.sequence)),
             );
             Ok(Sample {
                 patch: p,
-                degraded: None,
+                degraded: self.degraded.then(|| "partial".to_owned()),
             })
         }
     }
 
-    fn drive(rt: &mut Runtime, g: &mut SystemGraph, for_ms: u64) {
-        let end = std::time::Instant::now() + Duration::from_millis(for_ms);
-        while std::time::Instant::now() < end {
-            for (id, s) in rt.dispatch() {
-                g.set_collector_status(id, s);
-            }
-            if let Ok(c) = rt
-                .completions()
-                .recv_timeout(rt.next_deadline().min(Duration::from_millis(5)))
-            {
-                let a = rt.complete(c);
-                Runtime::apply(g, a);
-            }
-        }
+    /// A runtime on a virtual clock, its graph, and its fakes' call counts
+    /// and gates.
+    struct Rig {
+        rt: Runtime,
+        graph: SystemGraph,
+        clock: VirtualClock,
+        calls: Vec<Arc<AtomicU32>>,
+        gates: Vec<Option<Arc<Gate>>>,
     }
 
-    #[test]
-    fn blocked_collector_cannot_stall_healthy_ones() {
-        let gate = Gate::new();
-        let collectors: Vec<Box<dyn Collector>> = vec![
-            Box::new(Fake {
-                id: CollectorId("blocked"),
-                gate: Some(gate.clone()),
-                fail: false,
-            }),
-            Box::new(Fake {
-                id: CollectorId("healthy"),
-                gate: None,
-                fail: false,
-            }),
-        ];
-        let mut rt = Runtime::start(collectors, Arc::new(MonotonicClock::new()));
-        let mut g = SystemGraph::default();
-        drive(&mut rt, &mut g, 300);
-        let healthy = g.collector_status(CollectorId("healthy")).unwrap();
-        assert!(
-            healthy.samples >= 5,
-            "healthy sampled {} times",
-            healthy.samples
-        );
-        let blocked = g.collector_status(CollectorId("blocked")).unwrap();
-        assert_eq!(blocked.state, CollectorState::Blocked);
-        assert!(g.is_stale(CollectorId("blocked")));
-        // Recovery: once the kernel call returns, the collector resumes.
-        gate.open();
-        drive(&mut rt, &mut g, 200);
-        assert_eq!(
-            g.collector_status(CollectorId("blocked")).unwrap().state,
-            CollectorState::Available
-        );
-    }
-
-    #[test]
-    fn failures_back_off_and_emergency_disables_non_essential() {
-        let collectors: Vec<Box<dyn Collector>> = vec![
-            Box::new(Fake {
-                id: CollectorId("failing"),
-                gate: None,
-                fail: true,
-            }),
-            Box::new(Fake {
-                id: CollectorId("essential"),
-                gate: None,
-                fail: false,
-            }),
-        ];
-        let mut rt = Runtime::start(collectors, Arc::new(MonotonicClock::new()));
-        let mut g = SystemGraph::default();
-        drive(&mut rt, &mut g, 300);
-        let f = g.collector_status(CollectorId("failing")).unwrap();
-        assert_eq!(f.state, CollectorState::Unavailable);
-        // 20 ms interval doubling: far fewer than 15 attempts in 300 ms.
-        assert!(f.failures <= 5, "{} failures", f.failures);
-        for (id, s) in rt.set_emergency(true) {
-            g.set_collector_status(id, s);
+    impl Rig {
+        fn new(fakes: Vec<Fake>) -> Rig {
+            let clock = VirtualClock::new(Timestamp::from_millis(1_000));
+            let calls = fakes.iter().map(|f| f.calls.clone()).collect();
+            let gates = fakes.iter().map(|f| f.gate.clone()).collect();
+            let collectors = fakes
+                .into_iter()
+                .map(|f| Box::new(f) as Box<dyn Collector>)
+                .collect();
+            Rig {
+                rt: Runtime::start(collectors, Arc::new(clock.clone())),
+                graph: SystemGraph::default(),
+                clock,
+                calls,
+                gates,
+            }
         }
-        assert_eq!(
-            g.collector_status(CollectorId("failing")).unwrap().state,
-            CollectorState::Disabled
-        );
-        let before = g
-            .collector_status(CollectorId("essential"))
-            .unwrap()
-            .samples;
-        drive(&mut rt, &mut g, 100);
-        assert!(
-            g.collector_status(CollectorId("essential"))
+
+        /// Dispatches, then applies the answer of every worker in flight
+        /// that is not held at a gate.
+        fn step(&mut self) {
+            self.rt.dispatch(&mut self.graph);
+            let answering = (0..self.rt.workers.len())
+                .filter(|i| self.rt.workers[*i].in_flight.is_some() && self.gates[*i].is_none())
+                .count();
+            for _ in 0..answering {
+                let c = self.rt.completions().recv_timeout(Duration::from_secs(5));
+                self.rt
+                    .complete(c.expect("worker answers"), &mut self.graph);
+            }
+        }
+
+        /// Opens worker `i`'s gate and applies its answer.
+        fn release(&mut self, i: usize) {
+            self.gates[i].take().expect("held").open();
+            let c = self.rt.completions().recv_timeout(Duration::from_secs(5));
+            self.rt
+                .complete(c.expect("worker answers"), &mut self.graph);
+        }
+
+        fn status(&self, id: &'static str) -> CollectorStatus {
+            self.graph
+                .collector_status(CollectorId(id))
                 .unwrap()
-                .samples
-                > before
+                .clone()
+        }
+
+        fn calls(&self, i: usize) -> u32 {
+            self.calls[i].load(Ordering::SeqCst)
+        }
+    }
+
+    fn fake(id: &'static str) -> Fake {
+        Fake {
+            id,
+            ..Fake::default()
+        }
+    }
+
+    #[test]
+    fn a_collector_is_sampled_exactly_when_due() {
+        let mut r = Rig::new(vec![fake("a")]);
+        r.step();
+        assert_eq!(r.status("a").samples, 1);
+        r.clock.advance(INTERVAL - Duration::from_nanos(1));
+        r.step();
+        assert_eq!(r.status("a").samples, 1, "not due yet");
+        r.clock.advance(Duration::from_nanos(1));
+        r.step();
+        assert_eq!(r.status("a").samples, 2, "due at the deadline itself");
+        assert_eq!(r.status("a").state, CollectorState::Available);
+        assert_eq!(r.rt.next_deadline(), INTERVAL);
+    }
+
+    #[test]
+    fn each_collector_runs_at_its_own_nice_value() {
+        let background = Fake {
+            nice: 5,
+            ..fake("background")
+        };
+        let at = background.ran_at.clone();
+        let mut r = Rig::new(vec![background]);
+        r.step();
+        assert_eq!(at.load(Ordering::SeqCst), 5);
+    }
+
+    #[test]
+    fn pausing_moves_no_deadline() {
+        let slow = Fake {
+            gate: Some(Gate::new()),
+            ..fake("slow")
+        };
+        let mut r = Rig::new(vec![slow]);
+        r.step();
+        r.rt.set_paused(true);
+        r.step();
+        assert_eq!(r.rt.workers[0].status.missed_deadlines, 0);
+        r.release(0);
+    }
+
+    #[test]
+    fn pausing_suppresses_sampling_and_resuming_samples_at_once() {
+        let mut r = Rig::new(vec![fake("a")]);
+        r.step();
+        r.rt.set_paused(true);
+        r.clock.advance(INTERVAL * 3);
+        r.step();
+        assert_eq!(r.status("a").samples, 1);
+        assert_eq!(
+            r.rt.next_deadline(),
+            Duration::from_secs(1),
+            "nothing scheduled"
         );
+        r.rt.set_paused(false);
+        r.step();
+        assert_eq!(r.status("a").samples, 2);
+        // Resuming refreshes even what was not due yet.
+        r.rt.set_paused(true);
+        r.rt.set_paused(false);
+        r.step();
+        assert_eq!(r.status("a").samples, 3);
+    }
+
+    #[test]
+    fn emergency_keeps_only_essential_collectors() {
+        let core = Fake {
+            essential: true,
+            ..fake("core")
+        };
+        let mut r = Rig::new(vec![fake("extra"), core]);
+        r.step();
+        r.rt.set_emergency(true, &mut r.graph);
+        let extra = r.status("extra");
+        assert_eq!(extra.state, CollectorState::Disabled);
+        assert_eq!(extra.reason, Some(Unavailable::Disabled));
+        assert_eq!(r.status("core").state, CollectorState::Available);
+        r.clock.advance(INTERVAL);
+        r.step();
+        assert_eq!((r.calls(0), r.calls(1)), (1, 2));
+        // The disabled collector's missed deadline does not wake anyone.
+        assert_eq!(r.rt.next_deadline(), INTERVAL);
+        // Leaving it samples the re-enabled collector at once.
+        r.rt.set_emergency(false, &mut r.graph);
+        assert_eq!(r.status("extra").state, CollectorState::Pending);
+        r.step();
+        assert_eq!((r.calls(0), r.calls(1)), (2, 2));
+        assert_eq!(r.status("extra").state, CollectorState::Available);
+    }
+
+    #[test]
+    fn a_sample_finishing_after_its_collector_was_disabled_keeps_it_disabled() {
+        let slow = Fake {
+            gate: Some(Gate::new()),
+            ..fake("slow")
+        };
+        let mut r = Rig::new(vec![slow]);
+        r.step();
+        r.rt.set_emergency(true, &mut r.graph);
+        r.release(0);
+        let s = r.status("slow");
+        assert_eq!((s.state, s.samples), (CollectorState::Disabled, 1));
+    }
+
+    #[test]
+    fn a_busy_collector_gets_no_second_request_and_is_blocked_once_timed_out() {
+        let slow = Fake {
+            gate: Some(Gate::new()),
+            ..fake("slow")
+        };
+        let mut r = Rig::new(vec![slow]);
+        r.step();
+        r.clock.advance(INTERVAL);
+        r.step();
+        assert_eq!(r.rt.workers[0].status.missed_deadlines, 1);
+        assert_eq!(
+            r.rt.next_deadline(),
+            TIMEOUT - INTERVAL + Duration::from_millis(1),
+            "wakes for the timeout"
+        );
+        r.clock.advance(TIMEOUT - INTERVAL);
+        r.step();
+        assert_eq!(
+            r.rt.workers[0].status.state,
+            CollectorState::Pending,
+            "not blocked at the timeout itself"
+        );
+        r.clock.advance(Duration::from_nanos(1));
+        r.step();
+        let s = r.status("slow");
+        assert_eq!(s.state, CollectorState::Blocked);
+        assert_eq!(s.reason, Some(Unavailable::TimedOut));
+        assert_eq!(s.detail.as_deref(), Some("no answer for 0.6 s"));
+        assert!(r.graph.is_stale(CollectorId("slow")));
+        assert_eq!(
+            r.rt.next_deadline(),
+            INTERVAL,
+            "blocked: check once an interval"
+        );
+        // Still one request, however long it takes.
+        r.clock.advance(TIMEOUT * 10);
+        r.step();
+        assert_eq!(
+            r.status("slow").detail.as_deref(),
+            Some("no answer for 0.6 s")
+        );
+        assert!(r.rt.workers[0].status.missed_deadlines > 1);
+        r.release(0);
+        assert_eq!(r.calls(0), 1);
+        assert_eq!(r.status("slow").state, CollectorState::Available);
+    }
+
+    #[test]
+    fn failures_back_off_and_unusable_sources_wait_long() {
+        let flaky = Fake {
+            fail: Some(Unavailable::InvalidData),
+            ..fake("flaky")
+        };
+        let absent = Fake {
+            fail: Some(Unavailable::Unsupported),
+            ..fake("absent")
+        };
+        let mut r = Rig::new(vec![flaky, absent]);
+        r.step();
+        let s = r.status("flaky");
+        assert_eq!(s.state, CollectorState::Unavailable);
+        assert_eq!(
+            (s.reason, s.detail.as_deref()),
+            (Some(Unavailable::InvalidData), Some("boom"))
+        );
+        // First retry after two intervals, then four.
+        r.clock.advance(INTERVAL * 2 - Duration::from_nanos(1));
+        r.step();
+        assert_eq!(r.calls(0), 1);
+        r.clock.advance(Duration::from_nanos(1));
+        r.step();
+        assert_eq!(r.calls(0), 2);
+        r.clock.advance(INTERVAL * 4);
+        r.step();
+        assert_eq!((r.calls(0), r.status("flaky").failures), (3, 3));
+        assert_eq!(r.calls(1), 1, "unsupported: retried after 30 s");
+    }
+
+    #[test]
+    fn a_degraded_sample_is_published_and_says_why() {
+        let mut r = Rig::new(vec![Fake {
+            degraded: true,
+            ..fake("part")
+        }]);
+        r.step();
+        let s = r.status("part");
+        assert_eq!(s.state, CollectorState::Degraded);
+        assert_eq!(s.detail.as_deref(), Some("partial"));
+        assert!(
+            r.graph
+                .node(&EntityId::host())
+                .unwrap()
+                .metrics
+                .contains_key("part")
+        );
+    }
+
+    #[test]
+    fn the_refresh_rate_scales_intervals_within_bounds() {
+        let mut r = Rig::new(vec![fake("a")]);
+        r.rt.set_interval_scale(50.0);
+        r.step();
+        assert_eq!(r.status("a").interval, INTERVAL * 20);
+        r.rt.set_interval_scale(0.1);
+        r.clock.advance(INTERVAL * 20);
+        r.step();
+        assert_eq!(r.status("a").interval, INTERVAL / 4);
+    }
+
+    #[test]
+    fn retries_and_stretching_follow_their_policies() {
+        let s = Duration::from_secs(1);
+        for reason in [
+            Unavailable::Unsupported,
+            Unavailable::PermissionDenied,
+            Unavailable::NotMeasurable,
+        ] {
+            assert_eq!(retry_after(s, 1, reason), UNSUPPORTED_RETRY);
+        }
+        let transient = |n| retry_after(s, n, Unavailable::TimedOut);
+        assert_eq!([transient(1), transient(3)], [s * 2, s * 8]);
+        assert_eq!([transient(6), transient(50)], [MAX_BACKOFF, MAX_BACKOFF]);
+        // Twice the time taken, between one and ten intervals.
+        assert_eq!(stretched(s, Duration::ZERO), s);
+        assert_eq!(stretched(s, s * 3 / 4), s * 3 / 2);
+        assert_eq!(stretched(s, s * 100), s * MAX_STRETCH);
     }
 
     #[test]
@@ -588,15 +734,10 @@ mod tests {
         let gate = Gate::new();
         let collectors: Vec<Box<dyn Collector>> = vec![
             Box::new(Fake {
-                id: CollectorId("blocked"),
                 gate: Some(gate.clone()),
-                fail: false,
+                ..fake("blocked")
             }),
-            Box::new(Fake {
-                id: CollectorId("healthy"),
-                gate: None,
-                fail: false,
-            }),
+            Box::new(fake("healthy")),
         ];
         let t = std::time::Instant::now();
         let g = snapshot(
@@ -604,11 +745,14 @@ mod tests {
             Arc::new(MonotonicClock::new()),
             Duration::from_millis(50),
             Duration::from_millis(300),
+            || {},
         );
         assert!(t.elapsed() < Duration::from_secs(2));
+        let blocked = g.collector_status(CollectorId("blocked")).unwrap();
+        assert_eq!(blocked.state, CollectorState::Blocked);
         assert_eq!(
-            g.collector_status(CollectorId("blocked")).unwrap().state,
-            CollectorState::Blocked
+            blocked.detail.as_deref(),
+            Some("did not finish within 0.3 s")
         );
         assert_eq!(
             g.collector_status(CollectorId("healthy")).unwrap().samples,
@@ -618,15 +762,21 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_of_demo_machine_has_rates() {
+    fn snapshot_of_demo_machine_has_rates_over_the_window() {
         let m = rtop_collectors::demo::DemoMachine::new();
         let env = m.env(Subscriptions::all());
-        let g = snapshot_with(
+        let window = Duration::from_millis(200);
+        let t = std::time::Instant::now();
+        let g = snapshot(
             m.collectors(&env),
             Arc::new(MonotonicClock::new()),
-            Duration::from_millis(50),
+            window,
             Duration::from_secs(5),
             || m.advance(1.0),
+        );
+        assert!(
+            t.elapsed() >= window,
+            "the second round waits out the window"
         );
         assert!(
             g.node(&EntityId::host())
