@@ -280,3 +280,185 @@ impl Collector for CgroupCollector {
         Ok(Sample { patch, degraded })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rtop_core::{SystemGraph, Timestamp};
+    use rtop_linux::MemoryKernelFs;
+    use std::sync::Arc;
+
+    fn collector(fs: MemoryKernelFs) -> CgroupCollector {
+        CgroupCollector::new(Env::simulated(Arc::new(fs), Arc::default()))
+    }
+
+    fn sample(
+        c: &mut CgroupCollector,
+        secs: u64,
+    ) -> Result<(SystemGraph, Option<String>), CollectorError> {
+        let s = c.sample(&SampleContext {
+            now: Timestamp::from_millis(secs * 1000),
+            sequence: secs,
+        })?;
+        let mut g = SystemGraph::default();
+        g.apply(s.patch);
+        Ok((g, s.degraded))
+    }
+
+    fn unified() -> MemoryKernelFs {
+        let fs = MemoryKernelFs::new();
+        fs.file(
+            &format!("{ROOT}/cgroup.controllers"),
+            "cpu memory io pids\n",
+        );
+        fs
+    }
+
+    #[test]
+    fn without_the_unified_hierarchy_the_collector_is_unsupported() {
+        let e = sample(&mut collector(MemoryKernelFs::new()), 1).unwrap_err();
+        assert_eq!(e.reason, Unavailable::Unsupported);
+    }
+
+    #[test]
+    fn the_walk_follows_group_directories_within_its_bounds() {
+        let fs = unified();
+        // Groups: plain names and systemd units; a directory whose name
+        // looks like an interface file is not a group.
+        for d in [
+            "a",
+            "a/b",
+            "system.slice",
+            "system.slice/sshd.service",
+            "odd.dir",
+        ] {
+            fs.dir(&format!("{ROOT}/{d}"));
+        }
+        fs.file(&format!("{ROOT}/a/cpu.stat"), "usage_usec 10\n");
+        let deep: String = (0..10).map(|i| format!("/d{i}")).collect();
+        fs.dir(&format!("{ROOT}{deep}"));
+        let (g, degraded) = sample(&mut collector(fs), 1).unwrap();
+        let paths: Vec<String> = g
+            .nodes_of(EntityKind::Cgroup)
+            .filter_map(|n| n.text("path").map(str::to_owned))
+            .collect();
+        for p in [
+            "/",
+            "/a",
+            "/a/b",
+            "/system.slice",
+            "/system.slice/sshd.service",
+        ] {
+            assert!(paths.iter().any(|x| x == p), "{p} in {paths:?}");
+        }
+        assert!(!paths.iter().any(|x| x == "/odd.dir"));
+        // Depth 8 is the deepest group visited.
+        assert!(paths.iter().any(|x| x == "/d0/d1/d2/d3/d4/d5/d6/d7"));
+        assert!(!paths.iter().any(|x| x.ends_with("/d8")));
+        assert_eq!(degraded, None);
+        let service = g
+            .node(&EntityId::new(EntityKind::Service, "sshd.service"))
+            .unwrap();
+        assert_eq!(service.text("name"), Some("sshd"));
+    }
+
+    #[test]
+    fn a_walk_over_the_group_budget_is_truncated_and_says_so() {
+        let fs = unified();
+        for i in 0..MAX_GROUPS {
+            fs.dir(&format!("{ROOT}/g{i}"));
+        }
+        let (g, degraded) = sample(&mut collector(fs), 1).unwrap();
+        assert_eq!(g.nodes_of(EntityKind::Cgroup).count(), MAX_GROUPS);
+        assert_eq!(
+            degraded.as_deref(),
+            Some("cgroup walk truncated at 8192 groups")
+        );
+    }
+
+    #[test]
+    fn accounting_files_become_metrics_and_missing_parts_stay_missing() {
+        let fs = unified();
+        let id = "0123456789abcdef".repeat(4);
+        let g = format!("{ROOT}/system.slice/docker-{id}.scope");
+        fs.file(
+            &format!("{g}/cpu.stat"),
+            "usage_usec 2000000\nthrottled_usec 500000\nnr_throttled 4\n",
+        );
+        fs.file(&format!("{g}/cpu.max"), "200000 100000\n");
+        fs.file(&format!("{g}/memory.current"), "1000\n");
+        fs.file(
+            &format!("{g}/memory.stat"),
+            "anon 600\nfile 300\ninactive_file 250\n",
+        );
+        fs.file(&format!("{g}/memory.max"), "max\n");
+        fs.file(&format!("{g}/memory.events"), "low 0\noom_kill 2\n");
+        fs.file(&format!("{g}/pids.current"), "7\n");
+        fs.file(&format!("{g}/cgroup.procs"), "10\n11\n\n");
+        fs.file(
+            &format!("{g}/io.stat"),
+            "8:0 rbytes=100 wbytes=50 rios=1 wios=1\n8:16 rbytes=1 wbytes=2 rios=1 wios=1\n",
+        );
+        fs.file(
+            &format!("{g}/cpu.pressure"),
+            "some avg10=1.50 avg60=0 avg300=0 total=9\n",
+        );
+        // The same container under another driver's path is not a second one.
+        fs.file(&format!("{ROOT}/docker/{id}/memory.current"), "1\n");
+        let other = format!("{ROOT}/b");
+        fs.file(&format!("{other}/cpu.stat"), "nr_periods 0\n");
+        fs.file(&format!("{other}/memory.current"), "5\n");
+        fs.file(&format!("{other}/memory.events"), "low 0\n");
+        let mut c = collector(fs);
+        let (graph, _) = sample(&mut c, 1).unwrap();
+        let path = format!("/system.slice/docker-{id}.scope");
+        let path = path.as_str();
+        let n = graph.node(&cgroup_id(path)).unwrap();
+        assert_eq!(n.f64("cpu_time_seconds"), Some(2.0));
+        assert_eq!(n.f64("cpu_quota_cpus"), Some(2.0));
+        assert_eq!(n.f64("memory_current_bytes"), Some(1000.0));
+        assert_eq!(
+            (n.f64("memory_anon_bytes"), n.f64("memory_kernel_bytes")),
+            (Some(600.0), None)
+        );
+        assert_eq!(
+            n.metric("memory_working_set_bytes").copied(),
+            Some(Metric::Estimated(Value::U64(750)))
+        );
+        assert_eq!(
+            n.metric("memory_limit_bytes").copied(),
+            Some(Metric::unavailable(Unavailable::NotMeasurable))
+        );
+        assert_eq!(
+            (n.f64("oom_kills_total"), n.f64("pids_current")),
+            (Some(2.0), Some(7.0))
+        );
+        assert_eq!(
+            (n.f64("processes"), n.f64("psi_cpu_some_avg10")),
+            (Some(2.0), Some(1.5))
+        );
+        // Rates exist from the second sample on.
+        assert_eq!(
+            n.metric("io_read_bytes_per_second").copied(),
+            Some(Metric::unavailable(Unavailable::Pending))
+        );
+        let containers: Vec<_> = graph.nodes_of(EntityKind::Container).collect();
+        assert_eq!(containers.len(), 1);
+        assert_eq!(containers[0].text("cgroup"), Some(path));
+        assert_eq!(containers[0].f64("memory_current_bytes"), Some(1000.0));
+        // Missing keys and files publish nothing, never zero.
+        let b = graph.node(&cgroup_id("/b")).unwrap();
+        assert_eq!(
+            (b.f64("cpu_time_seconds"), b.f64("oom_kills_total")),
+            (None, None)
+        );
+        assert_eq!(
+            (b.f64("memory_anon_bytes"), b.f64("memory_current_bytes")),
+            (None, Some(5.0))
+        );
+        let (graph, _) = sample(&mut c, 3).unwrap();
+        let n = graph.node(&cgroup_id(path)).unwrap();
+        assert_eq!(n.f64("io_read_bytes_per_second"), Some(0.0));
+        assert_eq!(n.f64("cpu_usage_percent"), Some(0.0));
+    }
+}
