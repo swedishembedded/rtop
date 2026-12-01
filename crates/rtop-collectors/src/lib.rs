@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rtop_core::{CollectorId, GraphPatch, ProcessIdentity, Timestamp, Unavailable};
+use rtop_linux::fs::KernelFsExt;
 use rtop_linux::sockdiag::SockDiag;
 use rtop_linux::{KernelError, KernelFs};
 
@@ -192,6 +193,14 @@ pub struct Env {
 }
 
 impl Env {
+    /// A kernel table a collector cannot do without; failing to read it
+    /// makes the collector unavailable for the reason the kernel gave.
+    pub fn read_required(&self, path: &str) -> Result<String, CollectorError> {
+        self.fs
+            .read_string(path, SMALL)
+            .map_err(|e| CollectorError::from_kernel(path, &e))
+    }
+
     /// The live machine rtop runs on.
     pub fn live(subscriptions: Arc<Subscriptions>) -> Self {
         let fs: Arc<dyn KernelFs> = Arc::new(rtop_linux::RealKernelFs::live());

@@ -65,13 +65,13 @@ panics = 23
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 8818
-decisions = 373
+lines = 8838
+decisions = 374
 conditions = 441
 cyclomatic = 1173
-cognitive = 1134
+cognitive = 1115
 duplicate_tokens = 2418
-panics = 63
+panics = 65
 unsafe_blocks = 0
 
 [totals.rtop-core]
@@ -429,15 +429,6 @@ cognitive = 18
 nesting = 1
 statements = 18
 conditions = 4
-params = 1
-
-[[allow.function]]
-id = "rtop_collectors::network::<NetworkCollector as Collector>::sample"
-cyclomatic = 30
-cognitive = 50
-nesting = 5
-statements = 79
-conditions = 2
 params = 1
 
 [[allow.function]]

@@ -20,7 +20,7 @@ use rtop_linux::fs::KernelFsExt;
 use rtop_linux::parse::disk::{self, DiskStat};
 
 use crate::totals::PairTotal;
-use crate::{Collector, CollectorError, Descriptor, Env, Isolation, SMALL, Sample, SampleContext};
+use crate::{Collector, CollectorError, Descriptor, Env, Isolation, Sample, SampleContext};
 
 pub const ID: CollectorId = CollectorId("storage");
 
@@ -241,11 +241,7 @@ impl Collector for StorageCollector {
     }
 
     fn sample(&mut self, ctx: &SampleContext) -> Result<Sample, CollectorError> {
-        let text = self
-            .env
-            .fs
-            .read_string("/proc/diskstats", SMALL)
-            .map_err(|e| CollectorError::from_kernel("/proc/diskstats", &e))?;
+        let text = self.env.read_required("/proc/diskstats")?;
         let mut patch: GraphPatch = ctx
             .patch(ID)
             .complete(Scope::Nodes(EntityKind::BlockDevice))
