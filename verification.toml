@@ -65,13 +65,13 @@ panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9174
-decisions = 375
-conditions = 448
-cyclomatic = 1163
-cognitive = 1166
+lines = 9180
+decisions = 374
+conditions = 445
+cyclomatic = 1167
+cognitive = 1152
 duplicate_tokens = 2351
-panics = 65
+panics = 64
 unsafe_blocks = 0
 
 [totals.rtop-core]
@@ -331,15 +331,6 @@ nesting = 2
 statements = 32
 conditions = 2
 params = 3
-
-[[allow.function]]
-id = "rtop_collectors::docker::<DockerCollector as Collector>::sample"
-cyclomatic = 21
-cognitive = 35
-nesting = 5
-statements = 55
-conditions = 4
-params = 1
 
 [[allow.function]]
 id = "rtop_collectors::filesystems::<FilesystemCollector as Collector>::sample"

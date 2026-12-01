@@ -21,10 +21,10 @@ use std::time::Duration;
 
 use rtop_core::counter::{CounterWidth, RateTracker};
 use rtop_core::{
-    CollectorId, EdgeKind, EdgeUpdate, EntityId, EntityKind, Evidence, Metric, NodeUpdate, Scope,
-    Unavailable,
+    CollectorId, EdgeKind, EdgeUpdate, EntityId, EntityKind, Evidence, GraphPatch, Metric,
+    NodeUpdate, Scope, Timestamp, Unavailable,
 };
-use rtop_linux::fs::KernelFsExt;
+use rtop_linux::fs::{KernelFs, KernelFsExt};
 use rtop_linux::parse::{disk, net};
 use serde_json::Value;
 
@@ -183,18 +183,7 @@ impl Collector for DockerCollector {
         let containers = list.as_array().ok_or_else(|| {
             CollectorError::new(Unavailable::InvalidData, "container list is not an array")
         })?;
-        let mounts_text = self
-            .env
-            .fs
-            .read_string("/proc/self/mountinfo", LARGE)
-            .unwrap_or_default();
-        let mut host_mounts: Vec<String> = disk::mountinfo(&mounts_text)
-            .into_iter()
-            .filter(|m| !disk::is_pseudo_fs(&m.fs_type))
-            .map(|m| m.mount_point)
-            .collect();
-        host_mounts.sort_by_key(|m| std::cmp::Reverse(m.len()));
-
+        let host_mounts = host_mounts(self.env.fs.as_ref());
         let mut patch = ctx
             .patch(ID)
             .complete(Scope::Nodes(EntityKind::Container))
@@ -207,6 +196,16 @@ impl Collector for DockerCollector {
         for c in containers {
             let Some(full_id) = s(c, "Id") else { continue };
             live.push(full_id.to_owned());
+            let state = s(c, "State").unwrap_or("unknown");
+            // Inspect a running container once; forget one that stopped.
+            if state != "running" {
+                self.inspected.remove(full_id);
+            } else if !self.inspected.contains_key(full_id) {
+                match inspect(api.as_ref(), full_id) {
+                    Ok(i) => _ = self.inspected.insert(full_id.to_owned(), i),
+                    Err(e) => degraded.push(e.detail),
+                }
+            }
             let id = container_id(full_id);
             let name = c
                 .get("Names")
@@ -214,7 +213,6 @@ impl Collector for DockerCollector {
                 .and_then(Value::as_str)
                 .unwrap_or(full_id)
                 .trim_start_matches('/');
-            let state = s(c, "State").unwrap_or("unknown");
             let mut n = NodeUpdate::new(EntityKind::Container, id.clone())
                 .text("name", name)
                 .text("image", s(c, "Image").unwrap_or(""))
@@ -222,129 +220,149 @@ impl Collector for DockerCollector {
                 .text("status", s(c, "Status").unwrap_or(""))
                 .attr("runtime", "docker")
                 .attr("container_id", full_id.to_owned());
-            if state == "running" && !self.inspected.contains_key(full_id) {
-                match api.get(&format!("/containers/{full_id}/json")) {
-                    Ok(i) => {
-                        let st = i.get("State");
-                        self.inspected.insert(
-                            full_id.to_owned(),
-                            Inspected {
-                                pid: st
-                                    .and_then(|s| s.get("Pid"))
-                                    .and_then(Value::as_u64)
-                                    .and_then(|p| u32::try_from(p).ok())
-                                    .filter(|p| *p > 0),
-                                health: st
-                                    .and_then(|s| s.get("Health"))
-                                    .and_then(|h| s_owned(h, "Status")),
-                                restarts: i.get("RestartCount").and_then(Value::as_u64),
-                            },
-                        );
-                    }
-                    Err(e) => degraded.push(e.detail),
-                }
-            }
-            if state != "running" {
-                self.inspected.remove(full_id);
-            }
             if let Some(info) = self.inspected.get(full_id) {
-                if let Some(h) = &info.health {
-                    n = n.text("health", h);
-                }
-                if let Some(r) = info.restarts {
-                    n.push_metric("restarts_total", Metric::u64(r));
-                }
-                // The container's own network namespace, seen through its init process.
-                if let Some(pid) = info.pid {
-                    if let Ok(dev) = self
-                        .env
+                let traffic = info.pid.and_then(|pid| {
+                    self.env
                         .fs
                         .read_string(&format!("/proc/{pid}/net/dev"), SMALL)
-                    {
-                        let (rx, tx) = net::net_dev(&dev)
-                            .iter()
-                            .filter(|d| d.name != "lo")
-                            .fold((0u64, 0u64), |a, d| (a.0 + d.rx_bytes, a.1 + d.tx_bytes));
-                        n.push_metric(
-                            "network_rx_bytes_per_second",
-                            self.rates.metric(
-                                (full_id.to_owned(), false),
-                                rx,
-                                ctx.now,
-                                CounterWidth::Bits64,
-                            ),
-                        );
-                        n.push_metric(
-                            "network_tx_bytes_per_second",
-                            self.rates.metric(
-                                (full_id.to_owned(), true),
-                                tx,
-                                ctx.now,
-                                CounterWidth::Bits64,
-                            ),
-                        );
-                    }
-                    n = n.attr("init_pid", pid);
-                }
+                        .ok()
+                });
+                n = described(n, info, traffic, &mut self.rates, full_id, ctx.now);
             }
             patch.node(n);
-
             for m in c
                 .get("Mounts")
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
             {
-                let ty = s(m, "Type").unwrap_or("unknown");
-                let src = s(m, "Source").unwrap_or("");
-                let dest = s(m, "Destination").unwrap_or("");
-                let vname = s(m, "Name").filter(|n| !n.is_empty()).unwrap_or(src);
-                if vname.is_empty() {
-                    continue;
-                }
-                let vid = EntityId::new(EntityKind::Volume, vname);
-                patch.node(
-                    NodeUpdate::new(EntityKind::Volume, vid.clone())
-                        .text("name", vname)
-                        .attr("mount_type", ty)
-                        .text("source", src)
-                        .metric(
-                            "exclusive_bytes",
-                            Metric::unavailable(Unavailable::NotMeasurable),
-                        ),
-                );
-                patch.edge(
-                    EdgeUpdate::new(
-                        EdgeKind::Mounts,
-                        id.clone(),
-                        vid.clone(),
-                        Evidence::KernelConfirmed,
-                    )
-                    .attr("destination", dest.to_owned())
-                    .attr(
-                        "read_write",
-                        m.get("RW").and_then(Value::as_bool).unwrap_or(true),
-                    ),
-                );
-                if let Some(mp) = host_mounts.iter().find(|mp| {
-                    src.starts_with(mp.as_str())
-                        && (mp.as_str() == "/"
-                            || src[mp.len()..].starts_with('/')
-                            || src.len() == mp.len())
-                }) {
-                    patch.edge(EdgeUpdate::new(
-                        EdgeKind::BackedBy,
-                        vid,
-                        crate::filesystems::mount_id(mp),
-                        Evidence::Inferred,
-                    ));
-                }
+                volume(&mut patch, &id, m, &host_mounts);
             }
         }
         self.rates.sweep();
         self.inspected.retain(|k, _| live.contains(k));
         let degraded = (!degraded.is_empty()).then(|| degraded.join("; "));
         Ok(Sample { patch, degraded })
+    }
+}
+
+/// Mount points of real filesystems, longest first, so the first that holds
+/// a path is the one it lives on.
+fn host_mounts(fs: &dyn KernelFs) -> Vec<String> {
+    let text = fs
+        .read_string("/proc/self/mountinfo", LARGE)
+        .unwrap_or_default();
+    let mut mounts: Vec<String> = disk::mountinfo(&text)
+        .into_iter()
+        .filter(|m| !disk::is_pseudo_fs(&m.fs_type))
+        .map(|m| m.mount_point)
+        .collect();
+    mounts.sort_by_key(|m| std::cmp::Reverse(m.len()));
+    mounts
+}
+
+/// What the Engine API says about a running container.
+fn inspect(api: &dyn DockerApi, full_id: &str) -> Result<Inspected, CollectorError> {
+    let i = api.get(&format!("/containers/{full_id}/json"))?;
+    let st = i.get("State");
+    Ok(Inspected {
+        pid: st
+            .and_then(|s| s.get("Pid"))
+            .and_then(Value::as_u64)
+            .and_then(|p| u32::try_from(p).ok())
+            .filter(|p| *p > 0),
+        health: st
+            .and_then(|s| s.get("Health"))
+            .and_then(|h| s_owned(h, "Status")),
+        restarts: i.get("RestartCount").and_then(Value::as_u64),
+    })
+}
+
+/// A container node with what its inspection gave: health, restarts, and
+/// the traffic of its own network namespace (`/proc/<init pid>/net/dev`
+/// in `traffic`, loopback excluded).
+fn described(
+    mut n: NodeUpdate,
+    info: &Inspected,
+    traffic: Option<String>,
+    rates: &mut RateTracker<(String, bool)>,
+    full_id: &str,
+    now: Timestamp,
+) -> NodeUpdate {
+    if let Some(h) = &info.health {
+        n = n.text("health", h);
+    }
+    if let Some(r) = info.restarts {
+        n.push_metric("restarts_total", Metric::u64(r));
+    }
+    let Some(pid) = info.pid else {
+        return n;
+    };
+    if let Some(dev) = traffic {
+        let (rx, tx) = net::net_dev(&dev)
+            .iter()
+            .filter(|d| d.name != "lo")
+            .fold((0u64, 0u64), |a, d| (a.0 + d.rx_bytes, a.1 + d.tx_bytes));
+        for (key, v, sent) in [
+            ("network_rx_bytes_per_second", rx, false),
+            ("network_tx_bytes_per_second", tx, true),
+        ] {
+            n.push_metric(
+                key,
+                rates.metric((full_id.to_owned(), sent), v, now, CounterWidth::Bits64),
+            );
+        }
+    }
+    n.attr("init_pid", pid)
+}
+
+/// A mount of container `id`: the volume (named, or by its source), the
+/// mount, and the host filesystem the volume lives on.
+fn volume(patch: &mut GraphPatch, id: &EntityId, m: &Value, host_mounts: &[String]) {
+    let ty = s(m, "Type").unwrap_or("unknown");
+    let src = s(m, "Source").unwrap_or("");
+    let dest = s(m, "Destination").unwrap_or("");
+    let vname = s(m, "Name").filter(|n| !n.is_empty()).unwrap_or(src);
+    if vname.is_empty() {
+        return;
+    }
+    let vid = EntityId::new(EntityKind::Volume, vname);
+    patch.node(
+        NodeUpdate::new(EntityKind::Volume, vid.clone())
+            .text("name", vname)
+            .attr("mount_type", ty)
+            .text("source", src)
+            .metric(
+                "exclusive_bytes",
+                Metric::unavailable(Unavailable::NotMeasurable),
+            ),
+    );
+    patch.edge(
+        EdgeUpdate::new(
+            EdgeKind::Mounts,
+            id.clone(),
+            vid.clone(),
+            Evidence::KernelConfirmed,
+        )
+        .attr("destination", dest.to_owned())
+        .attr(
+            "read_write",
+            m.get("RW").and_then(Value::as_bool).unwrap_or(true),
+        ),
+    );
+    // A mount point holds a path when the path continues at a component
+    // boundary below it.
+    let holds = |mp: &&String| {
+        let rest = src.strip_prefix(mp.as_str());
+        rest.is_some_and(|r| mp.as_str() == "/" || r.is_empty() || r.starts_with('/'))
+    };
+    if let Some(mp) = host_mounts.iter().find(holds) {
+        patch.edge(EdgeUpdate::new(
+            EdgeKind::BackedBy,
+            vid,
+            crate::filesystems::mount_id(mp),
+            Evidence::Inferred,
+        ));
     }
 }
 
