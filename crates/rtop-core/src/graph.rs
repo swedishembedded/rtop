@@ -129,6 +129,76 @@ impl Edge {
     }
 }
 
+/// What nodes and edges share: attributes and metrics, each from the
+/// collector that observed it, and the collectors contributing.
+trait Observed {
+    fn parts(&mut self) -> (&mut Attrs, &mut Metrics, &mut BTreeMap<CollectorId, u64>);
+    fn last_seen(&mut self) -> &mut Timestamp;
+
+    /// Records what `src` observed in its patch `seq` at `at`.
+    fn observe(
+        &mut self,
+        (src, seq, at): (CollectorId, u64, Timestamp),
+        attrs: Vec<(&'static str, Attr)>,
+        metrics: Vec<(&'static str, Metric)>,
+    ) {
+        let last = self.last_seen();
+        *last = (*last).max(at);
+        let (a, m, contributors) = self.parts();
+        contributors.insert(src, seq);
+        a.extend(
+            attrs
+                .into_iter()
+                .map(|(k, value)| (k, AttrEntry { value, source: src })),
+        );
+        m.extend(metrics.into_iter().map(|(k, metric)| {
+            let entry = MetricEntry {
+                metric,
+                source: src,
+                observed_at: at,
+            };
+            (k, entry)
+        }));
+    }
+
+    /// Withdraws everything `src` contributed; whether nobody contributes
+    /// any more.
+    fn withdraw(&mut self, src: CollectorId) -> bool {
+        let (a, m, contributors) = self.parts();
+        contributors.remove(&src);
+        m.retain(|_, e| e.source != src);
+        a.retain(|_, e| e.source != src);
+        contributors.is_empty()
+    }
+}
+
+impl Observed for Node {
+    fn parts(&mut self) -> (&mut Attrs, &mut Metrics, &mut BTreeMap<CollectorId, u64>) {
+        (&mut self.attrs, &mut self.metrics, &mut self.contributors)
+    }
+    fn last_seen(&mut self) -> &mut Timestamp {
+        &mut self.last_seen
+    }
+}
+
+impl Observed for Edge {
+    fn parts(&mut self) -> (&mut Attrs, &mut Metrics, &mut BTreeMap<CollectorId, u64>) {
+        (&mut self.attrs, &mut self.metrics, &mut self.contributors)
+    }
+    fn last_seen(&mut self) -> &mut Timestamp {
+        &mut self.last_seen
+    }
+}
+
+/// Whether `src` contributed, other than in its patch `keep`.
+fn contributed(
+    contributors: &BTreeMap<CollectorId, u64>,
+    src: CollectorId,
+    keep: Option<u64>,
+) -> bool {
+    contributors.get(&src).is_some_and(|s| Some(*s) != keep)
+}
+
 /// A node observation.
 #[derive(Debug, Clone)]
 pub struct NodeUpdate {
@@ -544,27 +614,7 @@ impl SystemGraph {
                     contributors: BTreeMap::new(),
                 }
             });
-            node.contributors.insert(src, seq);
-            node.last_seen = node.last_seen.max(at);
-            for (k, v) in upd.attrs {
-                node.attrs.insert(
-                    k,
-                    AttrEntry {
-                        value: v,
-                        source: src,
-                    },
-                );
-            }
-            for (k, m) in upd.metrics {
-                node.metrics.insert(
-                    k,
-                    MetricEntry {
-                        metric: m,
-                        source: src,
-                        observed_at: at,
-                    },
-                );
-            }
+            node.observe((src, seq, at), upd.attrs, upd.metrics);
         }
 
         for upd in patch.edges {
@@ -594,29 +644,9 @@ impl SystemGraph {
                 last_seen: at,
                 contributors: BTreeMap::new(),
             });
-            edge.contributors.insert(src, seq);
-            edge.last_seen = edge.last_seen.max(at);
             // Strongest evidence wins; enum order lists strongest first.
             edge.evidence = edge.evidence.min(upd.evidence);
-            for (k, v) in upd.attrs {
-                edge.attrs.insert(
-                    k,
-                    AttrEntry {
-                        value: v,
-                        source: src,
-                    },
-                );
-            }
-            for (k, m) in upd.metrics {
-                edge.metrics.insert(
-                    k,
-                    MetricEntry {
-                        metric: m,
-                        source: src,
-                        observed_at: at,
-                    },
-                );
-            }
+            edge.observe((src, seq, at), upd.attrs, upd.metrics);
         }
 
         for scope in &patch.complete {
@@ -650,43 +680,25 @@ impl SystemGraph {
 
     /// Retracts `src`'s contributions to nodes (of `kind`, if given) that were
     /// not asserted by patch `keep_seq`.
+    /// Withdraws `src` from the nodes (of `kind`, or all) it contributed to
+    /// other than in its patch `keep`; removes those nobody contributes to.
     fn retract_nodes(
         &mut self,
         src: CollectorId,
         kind: Option<EntityKind>,
-        keep_seq: Option<u64>,
+        keep: Option<u64>,
     ) -> usize {
-        let candidates: Vec<EntityId> = match kind {
-            Some(k) => {
-                let prefix = EntityId::kind_prefix(k);
-                self.nodes
-                    .range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded))
-                    .take_while(|(id, _)| id.as_str().starts_with(&prefix))
-                    .filter(|(_, n)| {
-                        n.contributors
-                            .get(&src)
-                            .is_some_and(|s| Some(*s) != keep_seq)
-                    })
-                    .map(|(id, _)| id.clone())
-                    .collect()
-            }
-            None => self
-                .nodes
-                .iter()
-                .filter(|(_, n)| n.contributors.contains_key(&src))
-                .map(|(id, _)| id.clone())
-                .collect(),
-        };
+        let prefix = kind.map(EntityId::kind_prefix).unwrap_or_default();
+        let candidates: Vec<EntityId> = self
+            .nodes
+            .range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded))
+            .take_while(|(id, _)| id.as_str().starts_with(&prefix))
+            .filter(|(_, n)| contributed(&n.contributors, src, keep))
+            .map(|(id, _)| id.clone())
+            .collect();
         let mut removed = 0;
         for id in candidates {
-            let gone = {
-                let n = self.nodes.get_mut(&id).expect("candidate exists");
-                n.contributors.remove(&src);
-                n.metrics.retain(|_, m| m.source != src);
-                n.attrs.retain(|_, a| a.source != src);
-                n.contributors.is_empty()
-            };
-            if gone {
+            if self.nodes.get_mut(&id).is_some_and(|n| n.withdraw(src)) {
                 self.remove_node(&id);
                 removed += 1;
             }
@@ -694,48 +706,30 @@ impl SystemGraph {
         removed
     }
 
+    /// As [`Self::retract_nodes`], for edges.
     fn retract_edges(
         &mut self,
         src: CollectorId,
         kind: Option<EdgeKind>,
-        keep_seq: Option<u64>,
+        keep: Option<u64>,
     ) -> usize {
-        let stale = |e: &Edge| {
-            e.contributors
-                .get(&src)
-                .is_some_and(|s| Some(*s) != keep_seq)
+        let from = kind.map(|kind| EdgeKey {
+            kind,
+            source: EntityId::min(),
+            target: EntityId::min(),
+        });
+        let edges = match &from {
+            Some(lo) => self.edges.range(lo..),
+            None => self.edges.range(..),
         };
-        let candidates: Vec<EdgeKey> = match kind {
-            Some(k) => {
-                let lo = EdgeKey {
-                    kind: k,
-                    source: EntityId::min(),
-                    target: EntityId::min(),
-                };
-                self.edges
-                    .range(lo..)
-                    .take_while(|(key, _)| key.kind == k)
-                    .filter(|(_, e)| stale(e))
-                    .map(|(k, _)| k.clone())
-                    .collect()
-            }
-            None => self
-                .edges
-                .iter()
-                .filter(|(_, e)| e.contributors.contains_key(&src))
-                .map(|(k, _)| k.clone())
-                .collect(),
-        };
+        let candidates: Vec<EdgeKey> = edges
+            .take_while(|(key, _)| kind.is_none_or(|k| key.kind == k))
+            .filter(|(_, e)| contributed(&e.contributors, src, keep))
+            .map(|(k, _)| k.clone())
+            .collect();
         let mut removed = 0;
         for key in candidates {
-            let gone = {
-                let e = self.edges.get_mut(&key).expect("candidate exists");
-                e.contributors.remove(&src);
-                e.metrics.retain(|_, m| m.source != src);
-                e.attrs.retain(|_, a| a.source != src);
-                e.contributors.is_empty()
-            };
-            if gone {
+            if self.edges.get_mut(&key).is_some_and(|e| e.withdraw(src)) {
                 self.remove_edge(&key);
                 removed += 1;
             }
@@ -887,6 +881,36 @@ impl SystemGraph {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn nodes_and_edges_remember_when_they_were_first_and_last_seen() {
+        let mut g = SystemGraph::default();
+        let host = EntityId::host();
+        let cpu = EntityId::new(EntityKind::LogicalCpu, "0");
+        for (seq, ms) in [(1, 1_000), (2, 5_000), (3, 3_000)] {
+            let mut p = GraphPatch::new(CollectorId("c"), seq, Timestamp::from_millis(ms));
+            p.node(NodeUpdate::new(EntityKind::Host, host.clone()));
+            p.node(NodeUpdate::new(EntityKind::LogicalCpu, cpu.clone()));
+            p.edge(EdgeUpdate::new(
+                EdgeKind::Contains,
+                host.clone(),
+                cpu.clone(),
+                Evidence::KernelConfirmed,
+            ));
+            g.apply(p);
+        }
+        let n = g.node(&host).unwrap();
+        // An older observation never moves last_seen back.
+        assert_eq!(
+            (n.first_seen, n.last_seen),
+            (Timestamp::from_millis(1_000), Timestamp::from_millis(5_000))
+        );
+        let e = g.edges().next().unwrap();
+        assert_eq!(
+            (e.first_seen, e.last_seen),
+            (Timestamp::from_millis(1_000), Timestamp::from_millis(5_000))
+        );
+    }
 
     const PROC: CollectorId = CollectorId("processes");
     const SOCK: CollectorId = CollectorId("sockets");
