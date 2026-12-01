@@ -13,7 +13,6 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use rtop_app::state::{Mode, TableState};
 use rtop_app::view::{Panel, RowId, SortKey};
 use rtop_app::{AppState, Hit};
-use rtop_core::SystemGraph;
 use unicode_width::UnicodeWidthStr;
 
 use crate::fmt::truncate;
@@ -261,7 +260,6 @@ pub fn table(
     f: &mut Frame,
     area: Rect,
     s: &AppState,
-    _g: &SystemGraph,
     idx: usize,
     cols: &[Column<'_>],
     hits: &mut HitMap,
@@ -280,46 +278,7 @@ pub fn table(
         return;
     }
     let layout = fit(cols, inner.width);
-    // Header.
-    let mut x = inner.x;
-    let mut header = Vec::new();
-    for &(i, w) in &layout {
-        let c = &cols[i];
-        let active = c.sort.is_some_and(|k| k == t.sort);
-        let arrow = if active {
-            if t.descending { "↓" } else { "↑" }
-        } else {
-            ""
-        };
-        let label = format!("{}{arrow}", c.title);
-        let style = if active {
-            theme::accent()
-        } else {
-            theme::dim().add_modifier(Modifier::BOLD)
-        };
-        header.push(Span::styled(pad(&label, w as usize, c.right), style));
-        header.push(Span::raw(" "));
-        if let Some(k) = c.sort {
-            hits.push(
-                Rect {
-                    x,
-                    y: inner.y,
-                    width: w,
-                    height: 1,
-                },
-                Hit::Header {
-                    panel: t.panel,
-                    sort: k,
-                },
-            );
-        }
-        x += w + 1;
-    }
-    f.render_widget(
-        Paragraph::new(Line::from(header)),
-        Rect { height: 1, ..inner },
-    );
-
+    header(f, inner, t, cols, &layout, hits);
     let body = Rect {
         y: inner.y + 1,
         height: inner.height - 1,
@@ -336,17 +295,9 @@ pub fn table(
     }
     // Without a selection the view stays where the user left it.
     let selected_pos = t.selected.as_ref().and_then(|r| rows.position(r));
-    let cursor = selected_pos.unwrap_or(usize::MAX);
-    let mut offset = t.offset.get().min(rows.len().saturating_sub(1));
-    if let Some(cursor) = selected_pos {
-        if cursor < offset {
-            offset = cursor;
-        } else if cursor >= offset + visible {
-            offset = cursor + 1 - visible;
-        }
-    }
-    offset = offset.min(rows.len().saturating_sub(visible));
+    let offset = scroll_offset(t.offset.get(), selected_pos, visible, rows.len());
     t.offset.set(offset);
+    let cursor = selected_pos.unwrap_or(usize::MAX);
     let range = match (&s.mode, focused) {
         (Mode::Visual { anchor }, true) => rows
             .position(anchor)
@@ -355,23 +306,17 @@ pub fn table(
     };
     for (line, i) in (offset..rows.len().min(offset + visible)).enumerate() {
         let row = &rows.ids[i];
-        let y = body.y + line as u16;
         let selected = i == cursor;
-        let marked = s.selection.contains(row) || range.is_some_and(|(a, b)| i >= a && i <= b);
-        let bg = if selected && focused {
-            theme::SELECT_BG
-        } else if marked {
-            theme::MARK_BG
-        } else {
-            theme::PANEL
+        let marked = s.selection.contains(row) || range.is_some_and(|(a, b)| (a..=b).contains(&i));
+        let bg = match (selected && focused, marked) {
+            (true, _) => theme::SELECT_BG,
+            (false, true) => theme::MARK_BG,
+            (false, false) => theme::PANEL,
         };
+        let depth = rows.depth.get(i).copied().unwrap_or(0) as usize;
         let mut spans = Vec::new();
         for &(ci, w) in &layout {
-            let (text, style) = (cols[ci].cell)(
-                row,
-                rows.depth.get(i).copied().unwrap_or(0) as usize,
-                w as usize,
-            );
+            let (text, style) = (cols[ci].cell)(row, depth, w as usize);
             spans.push(Span::styled(
                 pad(&text, w as usize, cols[ci].right),
                 style.bg(bg),
@@ -379,7 +324,7 @@ pub fn table(
             spans.push(Span::styled(" ", Style::default().bg(bg)));
         }
         let r = Rect {
-            y,
+            y: body.y + line as u16,
             height: 1,
             ..body
         };
@@ -396,17 +341,8 @@ pub fn table(
             },
         );
     }
-    // Scroll position.
     if rows.len() > visible && inner.width > 10 {
-        let txt = match selected_pos {
-            Some(c) => format!(" {}/{} ", c + 1, rows.len()),
-            None => format!(
-                " {}-{}/{} ",
-                offset + 1,
-                (offset + visible).min(rows.len()),
-                rows.len()
-            ),
-        };
+        let txt = position(selected_pos, offset, visible, rows.len());
         let w = txt.len() as u16;
         let r = Rect {
             x: area.x + area.width.saturating_sub(w + 2),
@@ -415,6 +351,73 @@ pub fn table(
             height: 1,
         };
         f.render_widget(Paragraph::new(Span::styled(txt, theme::dim())), r);
+    }
+}
+
+/// The column titles, the active sort column marked with its direction;
+/// sortable titles are hit regions.
+fn header(
+    f: &mut Frame,
+    inner: Rect,
+    t: &TableState,
+    cols: &[Column<'_>],
+    layout: &[(usize, u16)],
+    hits: &mut HitMap,
+) {
+    let mut x = inner.x;
+    let mut header = Vec::new();
+    for &(i, w) in layout {
+        let c = &cols[i];
+        let active = c.sort.is_some_and(|k| k == t.sort);
+        let (arrow, style) = match (active, t.descending) {
+            (true, true) => ("↓", theme::accent()),
+            (true, false) => ("↑", theme::accent()),
+            (false, _) => ("", theme::dim().add_modifier(Modifier::BOLD)),
+        };
+        let label = format!("{}{arrow}", c.title);
+        header.push(Span::styled(pad(&label, w as usize, c.right), style));
+        header.push(Span::raw(" "));
+        if let Some(k) = c.sort {
+            let r = Rect {
+                x,
+                y: inner.y,
+                width: w,
+                height: 1,
+            };
+            hits.push(
+                r,
+                Hit::Header {
+                    panel: t.panel,
+                    sort: k,
+                },
+            );
+        }
+        x += w + 1;
+    }
+    f.render_widget(
+        Paragraph::new(Line::from(header)),
+        Rect { height: 1, ..inner },
+    );
+}
+
+/// The first visible row: where the view was, moved just enough to show
+/// the selected row, and never past the last screenful.
+fn scroll_offset(offset: usize, selected: Option<usize>, visible: usize, len: usize) -> usize {
+    let mut offset = offset.min(len.saturating_sub(1));
+    match selected {
+        Some(c) if c < offset => offset = c,
+        Some(c) if c >= offset + visible => offset = c + 1 - visible,
+        _ => {}
+    }
+    offset.min(len.saturating_sub(visible))
+}
+
+/// Where the view is among `len` rows: the selected row, or the visible
+/// range.
+fn position(selected: Option<usize>, offset: usize, visible: usize, len: usize) -> String {
+    match selected {
+        Some(c) => format!(" {}/{len} ", c + 1),
+        None => format!(" {}-{}/{len} ", offset + 1, (offset + visible).min(len)),
     }
 }
 
@@ -467,6 +470,30 @@ pub fn kv_line(pairs: Vec<(&str, Span<'static>)>) -> Line<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_view_follows_the_selection_and_stays_within_the_rows() {
+        // (offset, selected, visible, len) -> first visible row
+        for (offset, selected, want) in [
+            (0, None, 0),
+            (40, None, 40),
+            (95, None, 90), // never past the last screenful
+            (500, None, 90),
+            (20, Some(5), 5),   // selection above: scroll up to it
+            (20, Some(29), 20), // visible: stay
+            (20, Some(30), 21), // just below: scroll by one
+            (20, Some(99), 90),
+        ] {
+            assert_eq!(
+                scroll_offset(offset, selected, 10, 100),
+                want,
+                "{offset} {selected:?}"
+            );
+        }
+        assert_eq!(scroll_offset(7, None, 10, 3), 0, "fewer rows than fit");
+        assert_eq!(position(Some(4), 0, 10, 100), " 5/100 ");
+        assert_eq!(position(None, 95, 10, 100), " 96-100/100 ");
+    }
 
     /// The load scale: the lower half green, the next 30 % yellow, the top
     /// 20 % red.

@@ -78,16 +78,7 @@ pub fn panel_table(f: &mut Frame, area: Rect, c: &Ctx<'_>, idx: usize, hits: &mu
         return;
     };
     let cols = columns::for_panel(c.g, t.panel, c.ncpu, c.s.location.inspect.as_ref());
-    table(
-        f,
-        area,
-        c.s,
-        c.g,
-        idx,
-        &cols,
-        hits,
-        columns::empty_text(t.panel),
-    );
+    table(f, area, c.s, idx, &cols, hits, columns::empty_text(t.panel));
 }
 
 fn split(dir: Direction, area: Rect, c: impl IntoIterator<Item = Constraint>) -> Vec<Rect> {
