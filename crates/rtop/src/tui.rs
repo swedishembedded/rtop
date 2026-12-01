@@ -104,6 +104,39 @@ fn spawn_signals() -> Receiver<i32> {
     rx
 }
 
+/// Telemetry changes are coalesced into at most one view refresh and frame
+/// per FRAME (collectors sample at most once a second); input is drawn at
+/// once.
+const FRAME: Duration = Duration::from_millis(500);
+
+/// Whether a changed graph is turned into the view now.
+fn refresh_due(graph_dirty: bool, since_frame: Duration) -> bool {
+    graph_dirty && since_frame >= FRAME
+}
+
+/// Whether a changed view is drawn now: at once for input, else once a
+/// frame, and only when the terminal takes output (asked last).
+fn draw_due(
+    dirty: bool,
+    urgent: bool,
+    since_frame: Duration,
+    ready: impl FnOnce() -> bool,
+) -> bool {
+    dirty && (urgent || since_frame >= FRAME) && ready()
+}
+
+/// How long the loop may sleep: until the runtime's next deadline (5 ms to
+/// a second), and while something waits to be shown, no later than the
+/// next frame.
+fn sleep_for(deadline: Duration, waiting: bool, since_frame: Duration) -> Duration {
+    let min = Duration::from_millis(5);
+    let timeout = deadline.clamp(min, Duration::from_secs(1));
+    match waiting {
+        true => timeout.min(FRAME.saturating_sub(since_frame).max(min)),
+        false => timeout,
+    }
+}
+
 pub fn run(mut session: Session) -> std::io::Result<()> {
     // Interaction first: the event loop asks for the highest priority it is
     // allowed; refusal (no CAP_SYS_NICE / RLIMIT_NICE) is fine.
@@ -145,10 +178,6 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
         &mut effects,
     );
 
-    // Telemetry changes are coalesced into at most one table refresh and
-    // frame per FRAME (collectors sample at most once a second); input
-    // renders immediately.
-    const FRAME: Duration = Duration::from_millis(500);
     let mut last_frame = Instant::now() - FRAME;
     let mut graph_dirty = false;
     let mut urgent = true;
@@ -171,8 +200,8 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
             }
         }
         if events.is_empty() {
-            let frame_due = last_frame.elapsed() >= FRAME;
-            if graph_dirty && frame_due {
+            let since_frame = last_frame.elapsed();
+            if refresh_due(graph_dirty, since_frame) {
                 graph_dirty = false;
                 reduce(
                     &mut state,
@@ -182,7 +211,7 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
                     &mut effects,
                 );
             }
-            if state.dirty && (urgent || frame_due) && term.ready() {
+            if draw_due(state.dirty, urgent, since_frame, || term.ready()) {
                 if let Err(e) = term.draw(|f| rtop_tui::render(f, &state, &graph, &mut hits)) {
                     break Err(e);
                 }
@@ -190,13 +219,8 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
                 urgent = false;
                 last_frame = Instant::now();
             }
-            let mut timeout = rt
-                .next_deadline()
-                .clamp(Duration::from_millis(5), Duration::from_secs(1));
-            if graph_dirty || state.dirty {
-                let until_frame = FRAME.saturating_sub(last_frame.elapsed());
-                timeout = timeout.min(until_frame.max(Duration::from_millis(5)));
-            }
+            let waiting = graph_dirty || state.dirty;
+            let timeout = sleep_for(rt.next_deadline(), waiting, last_frame.elapsed());
             select! {
                 recv(input_rx) -> i => match i {
                     Ok(i) => {
@@ -320,5 +344,45 @@ fn input_event(
                 height: h,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn a_changed_graph_is_shown_at_most_once_a_frame() {
+        assert!(refresh_due(true, FRAME));
+        assert!(!refresh_due(true, FRAME - MS));
+        assert!(!refresh_due(false, FRAME * 2));
+    }
+
+    #[test]
+    fn a_view_is_drawn_for_input_at_once_else_once_a_frame_when_the_terminal_is_ready() {
+        let yes = || true;
+        assert!(draw_due(true, true, Duration::ZERO, yes));
+        assert!(draw_due(true, false, FRAME, yes));
+        assert!(!draw_due(true, false, FRAME - MS, yes));
+        assert!(!draw_due(false, true, FRAME, yes));
+        assert!(!draw_due(true, true, FRAME, || false));
+        // The terminal is asked only when there is something to draw.
+        assert!(!draw_due(false, true, FRAME, || panic!("asked")));
+    }
+
+    #[test]
+    fn the_loop_sleeps_to_the_next_deadline_or_frame_within_bounds() {
+        assert_eq!(sleep_for(Duration::ZERO, false, Duration::ZERO), MS * 5);
+        assert_eq!(
+            sleep_for(Duration::from_secs(9), false, Duration::ZERO),
+            Duration::from_secs(1)
+        );
+        assert_eq!(sleep_for(MS * 300, false, Duration::ZERO), MS * 300);
+        // Something to show: no later than the next frame, at least 5 ms.
+        assert_eq!(sleep_for(MS * 300, true, FRAME - MS * 100), MS * 100);
+        assert_eq!(sleep_for(MS * 300, true, FRAME * 3), MS * 5);
+        assert_eq!(sleep_for(MS * 50, true, Duration::ZERO), MS * 50);
     }
 }
