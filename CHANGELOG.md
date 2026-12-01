@@ -29,7 +29,6 @@ interfaces covered by semantic versioning are the command-line options, the
   (`xe`, ARM tilers), and clients of devices off the PCI bus are counted.
 - A memory value in an unknown unit is ignored instead of read as bytes; a
   client shared by several processes is always attributed to the lowest PID.
-
 - Power sensors cover every powercap provider and sub-domain (core, uncore,
   DRAM, platform), and keep their reading when an energy counter wraps.
 
