@@ -65,11 +65,11 @@ panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9007
-decisions = 378
-conditions = 451
-cyclomatic = 1147
-cognitive = 1246
+lines = 9089
+decisions = 383
+conditions = 457
+cyclomatic = 1159
+cognitive = 1254
 duplicate_tokens = 2415
 panics = 65
 unsafe_blocks = 0
@@ -301,7 +301,7 @@ id = "rtop_collectors::demo::DemoMachine::advance"
 cyclomatic = 14
 cognitive = 19
 nesting = 2
-statements = 51
+statements = 52
 conditions = 1
 params = 1
 

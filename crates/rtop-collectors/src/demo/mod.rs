@@ -29,6 +29,7 @@ use crate::{Collector, CollectorError, Env, Subscriptions};
 
 mod accel;
 mod clock;
+mod cluster;
 
 pub use accel::DemoNvidia;
 
@@ -683,180 +684,12 @@ struct State {
     fw: Vec<(f64, f64)>,
 }
 
-/// The demo machine's Slurm job: itself and two GPU nodes, whose agents
-/// stream four demo accelerators each and Slingshot traffic.
-#[derive(Debug)]
-pub struct DemoCluster {
-    state: Arc<Mutex<State>>,
-}
-
-const DEMO_GPU_NODES: [&str; 2] = ["demo-gpu1", "demo-gpu2"];
-
-const DEMO_NODES: &str = "\
-NodeName=demo-host CPUTot=16 CPUAlloc=8 CPULoad=4.02 Gres=gpu:demo:1 RealMemory=31744 AllocMem=16384 FreeMem=15700 State=MIXED Partitions=gpu AllocTRES=cpu=8,mem=16G,gres/gpu=1
-NodeName=demo-gpu1 CPUTot=288 CPUAlloc=288 CPULoad=61.30 Gres=gpu:demo:4(S:0-3) RealMemory=485854 AllocMem=420192 FreeMem=150123 State=ALLOCATED Partitions=gpu AllocTRES=cpu=288,mem=420192M,gres/gpu=4
-NodeName=demo-gpu2 CPUTot=288 CPUAlloc=288 CPULoad=58.75 Gres=gpu:demo:4(S:0-3) RealMemory=485854 AllocMem=420192 FreeMem=162410 State=ALLOCATED Partitions=gpu AllocTRES=cpu=288,mem=420192M,gres/gpu=4
-";
-
-impl crate::cluster::ClusterSource for DemoCluster {
-    fn job(&self) -> Result<String, String> {
-        Ok("4242".into())
-    }
-
-    fn scontrol(&self, args: &[&str]) -> Result<String, String> {
-        match args {
-            ["show", "job", ..] => {
-                Ok("JobId=4242 JobName=train NodeList=demo-host,demo-gpu[1-2]".into())
-            }
-            ["show", "node", ..] => Ok(DEMO_NODES.into()),
-            _ => Err("unsupported scontrol call in the demo".into()),
-        }
-    }
-
-    fn launch(
-        &self,
-        _job: &str,
-        node: &str,
-        _gpus: u64,
-    ) -> Result<crate::cluster::AgentProcess, String> {
-        let n = DEMO_GPU_NODES
-            .iter()
-            .position(|d| *d == node)
-            .ok_or_else(|| format!("srun: error: invalid node name {node}"))?;
-        Ok(crate::cluster::AgentProcess {
-            lines: Box::new(std::io::BufReader::new(DemoAgent {
-                state: Arc::downgrade(&self.state),
-                node: n,
-                lines: 0,
-                pending: Vec::new(),
-            })),
-            child: None,
-            errors: None,
-        })
-    }
-}
-
-/// An agent of a demo GPU node: one report per line, the first two at once
-/// (so rates are ready), then one every half second while the demo
-/// machine exists.
-struct DemoAgent {
-    state: std::sync::Weak<Mutex<State>>,
-    node: usize,
-    lines: u64,
-    pending: Vec<u8>,
-}
-
-impl DemoAgent {
-    fn report(&self, t: f64) -> String {
-        use rtop_core::{
-            CollectorId, EntityId, EntityKind, GraphPatch, Metric, NodeUpdate, Timestamp,
-        };
-        let n = self.node as f64;
-        let wave = |f: f64, ph: f64| (t * f + ph + n * 1.7).sin();
-        let mut g = rtop_core::SystemGraph::default();
-        let mut p = GraphPatch::new(CollectorId("demo-agent"), 1, Timestamp::from_millis(1));
-        p.node(
-            NodeUpdate::new(EntityKind::Host, EntityId::host())
-                .metric(
-                    "cpu_usage_percent",
-                    Metric::f64(21.0 + 6.0 * wave(0.3, 0.0)),
-                )
-                .metric("load_1", Metric::f64(60.0 + 3.0 * wave(0.1, 0.0)))
-                .metric("memory_total_bytes", Metric::u64(474 * GIB))
-                .metric(
-                    "memory_used_bytes",
-                    Metric::u64((301 + 12 * self.node as u64) * GIB),
-                )
-                .metric(
-                    "fabric_rx_bytes_per_second",
-                    Metric::f64(18.2e9 + 2.1e9 * wave(0.6, 0.0)),
-                )
-                .metric(
-                    "fabric_tx_bytes_per_second",
-                    Metric::f64(17.6e9 + 2.0e9 * wave(0.6, 1.0)),
-                ),
-        );
-        for i in 0..4u32 {
-            let k = f64::from(i);
-            let busy = (88.0 + 10.0 * wave(0.5, k)).clamp(0.0, 100.0).round();
-            p.node(
-                NodeUpdate::new(
-                    EntityKind::Gpu,
-                    EntityId::new(EntityKind::Gpu, format!("000{i}:01:00.0")),
-                )
-                .text("name", "Demo Accelerator 96GB")
-                .attr("vendor", "NVIDIA")
-                .attr("class", "gpu")
-                .attr("driver", "nvidia")
-                .attr("provider", "nvml")
-                .attr("index", i)
-                .attr("architecture", "Hopper")
-                .attr("performance_state", "P0")
-                .attr("clock_event_reasons", "sw_power_cap")
-                .attr("ecc_mode", true)
-                .metric("gpu_usage_percent", Metric::f64(busy))
-                .metric("memory_busy_percent", Metric::f64((busy * 0.4).round()))
-                .metric("vram_total_bytes", Metric::u64(96 * GIB))
-                .metric(
-                    "vram_used_bytes",
-                    Metric::u64((71 + 3 * u64::from(i)) * GIB),
-                )
-                .metric(
-                    "temperature_celsius",
-                    Metric::f64((52.0 + 3.0 * wave(0.2, k)).round()),
-                )
-                .metric("temperature_slowdown_celsius", Metric::f64(89.0))
-                .metric(
-                    "power_w",
-                    Metric::f64((480.0 + 40.0 * wave(0.4, k)).round()),
-                )
-                .metric("power_limit_w", Metric::f64(700.0))
-                .metric("frequency_mhz", Metric::f64(1755.0))
-                .metric("frequency_max_mhz", Metric::f64(1980.0))
-                .metric("nvlink_links", Metric::u64(18))
-                .metric("nvlink_links_active", Metric::u64(18))
-                .metric(
-                    "nvlink_tx_bytes_per_second",
-                    Metric::f64(112e9 + 9e9 * wave(0.7, k)),
-                )
-                .metric(
-                    "nvlink_rx_bytes_per_second",
-                    Metric::f64(109e9 + 9e9 * wave(0.7, k + 1.0)),
-                ),
-            );
-        }
-        g.apply(p);
-        crate::cluster::encode_report(&g, DEMO_GPU_NODES[self.node]) + "\n"
-    }
-}
-
-impl std::io::Read for DemoAgent {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.pending.is_empty() {
-            if self.lines >= 2 {
-                std::thread::sleep(std::time::Duration::from_millis(500));
-            }
-            // The stream ends with the demo machine.
-            let Some(state) = self.state.upgrade() else {
-                return Ok(0);
-            };
-            let t = state.lock().unwrap_or_else(|p| p.into_inner()).t;
-            drop(state);
-            self.lines += 1;
-            self.pending = self.report(t).into_bytes();
-        }
-        let n = buf.len().min(self.pending.len());
-        buf[..n].copy_from_slice(&self.pending[..n]);
-        self.pending.drain(..n);
-        Ok(n)
-    }
-}
-
 /// The simulated machine.
 #[derive(Debug, Clone)]
 pub struct DemoMachine {
     fs: Arc<MemoryKernelFs>,
     state: Arc<Mutex<State>>,
+    steps: Arc<cluster::Lockstep>,
 }
 
 /// Socket table of the demo machine with netlink-grade detail (Unix peers,
@@ -1131,6 +964,7 @@ impl DemoMachine {
         let m = DemoMachine {
             fs: Arc::new(MemoryKernelFs::new()),
             state: Arc::new(Mutex::new(state)),
+            steps: Arc::default(),
         };
         m.write_static();
         m.write_dynamic();
@@ -1150,8 +984,9 @@ impl DemoMachine {
         env.nvidia = Arc::new(DemoNvidia {
             state: self.state.clone(),
         });
-        env.cluster = Arc::new(DemoCluster {
+        env.cluster = Arc::new(cluster::DemoCluster {
             state: self.state.clone(),
+            steps: self.steps.clone(),
         });
         env.firewall = Arc::new(DemoFirewall {
             state: self.state.clone(),
@@ -1196,7 +1031,8 @@ impl DemoMachine {
         self.fs.remove(&format!("/proc/{pid}"));
     }
 
-    /// Advances simulated time by `dt` seconds and rewrites every counter.
+    /// Advances simulated time by `dt` seconds, rewrites every counter, and
+    /// returns once the cluster agents have reported the new state.
     pub fn advance(&self, dt: f64) {
         {
             let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -1274,6 +1110,7 @@ impl DemoMachine {
             }
         }
         self.write_dynamic();
+        self.steps.advance();
     }
 
     fn write_static(&self) {

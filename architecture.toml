@@ -99,7 +99,7 @@ only = ["rtop-core", "rtop-linux", "rtop-collectors", "rtop-runtime", "rtop-tui"
 why = "The reducer reads no clock: time arrives in events, so sessions replay."
 [[allow.large_file]]
 path = "crates/rtop-collectors/src/demo/mod.rs"
-lines = 1928
+lines = 1765
 [[allow.large_file]]
 path = "crates/rtop-linux/src/nvml.rs"
 lines = 1419
