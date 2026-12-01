@@ -63,12 +63,6 @@ pub fn diskstats(text: &str) -> Vec<DiskStat> {
         .collect()
 }
 
-/// Whether a block device name is a partition or virtual device that
-/// would double-count I/O if summed with its parent.
-pub fn is_aggregate_device(name: &str) -> bool {
-    !(name.starts_with("loop") || name.starts_with("ram") || name.starts_with("zram"))
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MountInfo {
     pub mount_id: u32,
@@ -314,21 +308,6 @@ mod tests {
         // Several lines: one bad line does not hide its neighbours.
         let t = format!("{}\nbroken\n{}\n", stats_line(14), stats_line(15));
         assert_eq!(diskstats(&t).len(), 2);
-    }
-
-    #[test]
-    fn aggregate_devices_exclude_virtual_block_devices() {
-        for name in [
-            "sda", "sda1", "nvme0n1", "vda", "dm-0", "md0", "xvdb", "", "lo", "ra",
-        ] {
-            assert!(is_aggregate_device(name), "{name:?}");
-        }
-        for name in ["loop0", "loop", "ram0", "ram", "zram0", "zram"] {
-            assert!(!is_aggregate_device(name), "{name:?}");
-        }
-        // Only a prefix counts.
-        assert!(is_aggregate_device("sloop0"));
-        assert!(is_aggregate_device("dram0"));
     }
 
     #[test]
