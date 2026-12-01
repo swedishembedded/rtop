@@ -204,6 +204,341 @@ fn gauge(pct: Option<f64>) -> Vec<Span<'static>> {
     widgets::bar(pct, BAR_W, Fill::Solid(color))
 }
 
+/// One row of a section: how a key (or a few) is shown.
+enum Row {
+    Metric(&'static str, &'static str),
+    Percent(&'static str, &'static str),
+    Text(&'static str, &'static str),
+    /// `cur / max` and whether to draw their ratio.
+    Of(&'static str, &'static str, &'static str, bool),
+    /// Rows that need more than one key or a computed label.
+    With(fn(&mut Detail<'_>)),
+}
+
+use Row::{Metric, Of, Percent, Text, With};
+
+/// The sections, in order, and their rows. Rows whose keys the node does
+/// not have are left out, and so are sections left without rows.
+const LAYOUT: &[(&str, &[Row])] = &[
+    (
+        "Load",
+        &[
+            Percent("busy", "gpu_usage_percent"),
+            Percent("memory bus", "memory_busy_percent"),
+            Percent("encoder", "encoder_usage_percent"),
+            Percent("decoder", "decoder_usage_percent"),
+            With(|d| d.other_usage()),
+            Percent("gt0 awake", "gt0_awake_percent"),
+            Percent("gt1 awake", "gt1_awake_percent"),
+            Percent("powered", "runtime_active_percent"),
+            Metric("busy time", "busy_time_seconds"),
+            Metric("clients", "client_processes"),
+            Text("seen", "client_scope"),
+            Text("P-state", "performance_state"),
+            With(|d| d.limited_by()),
+        ],
+    ),
+    (
+        "Memory",
+        &[
+            Of("used", "vram_used_bytes", "vram_total_bytes", true),
+            With(|d| d.vram_total()),
+            Metric("reserved", "vram_reserved_bytes"),
+            With(|d| d.vram_free()),
+            Of("GTT used", "gtt_used_bytes", "gtt_total_bytes", true),
+            With(|d| d.bus_width()),
+            Of("clock", "memory_clock_mhz", "memory_clock_max_mhz", false),
+            Of(
+                "temperature",
+                "memory_temperature_celsius",
+                "memory_temperature_max_celsius",
+                true,
+            ),
+            Metric("in use", "memory_used_bytes"),
+            Metric("system shared", "shared_memory_total_bytes"),
+            Metric("clients total", "client_memory_total_bytes"),
+            Metric("resident", "client_memory_resident_bytes"),
+            Metric("shared", "client_memory_shared_bytes"),
+            Metric("active", "client_memory_active_bytes"),
+            Metric("purgeable", "client_memory_purgeable_bytes"),
+        ],
+    ),
+    (
+        "Power",
+        &[
+            Of("draw", "power_w", "power_limit_w", true),
+            Metric("default limit", "power_limit_default_w"),
+            With(|d| d.power_range()),
+            With(|d| d.energy()),
+            Metric("package power", "package_power_w"),
+            Metric("voltage", "voltage_v"),
+        ],
+    ),
+    (
+        "Thermal",
+        &[
+            With(|d| d.temperature()),
+            Metric("max operating", "temperature_max_operating_celsius"),
+            Metric("slowdown", "temperature_slowdown_celsius"),
+            Metric("shutdown", "temperature_shutdown_celsius"),
+            Percent("fan", "fan_speed_percent"),
+            Metric("fan speed", "fan_speed_rpm"),
+            Of(
+                "package",
+                "package_temperature_celsius",
+                "package_temperature_max_celsius",
+                true,
+            ),
+        ],
+    ),
+    (
+        "Clocks",
+        &[
+            Of("current", "frequency_mhz", "frequency_max_mhz", false),
+            Metric("requested", "frequency_requested_mhz"),
+            Metric("min", "frequency_min_mhz"),
+            Metric("boost max", "frequency_boost_mhz"),
+            Of("SM", "sm_clock_mhz", "sm_clock_max_mhz", false),
+            Of("video", "video_clock_mhz", "video_clock_max_mhz", false),
+        ],
+    ),
+    ("GT 0", &[With(|d| d.gt_clocks("gt0"))]),
+    ("GT 1", &[With(|d| d.gt_clocks("gt1"))]),
+    (
+        "Engine counters",
+        &[
+            With(|d| d.engines()),
+            Metric("interrupts", "interrupts_per_second"),
+            Text("counters", "pmu"),
+        ],
+    ),
+    (
+        "Power management",
+        &[
+            Text("state", "power_state"),
+            Text("runtime", "runtime_status"),
+            Text("control", "runtime_control"),
+            Metric("active", "runtime_active_seconds"),
+            Metric("suspended", "runtime_suspended_seconds"),
+        ],
+    ),
+    (
+        "Links",
+        &[
+            Of(
+                "PCIe gen",
+                "pcie_link_generation",
+                "pcie_link_generation_max",
+                false,
+            ),
+            Of(
+                "PCIe width",
+                "pcie_link_width",
+                "pcie_link_width_max",
+                false,
+            ),
+            Text("link speed", "pcie_link_speed"),
+            Text("link max", "pcie_link_speed_max"),
+            Metric("PCIe replays", "pcie_replays_total"),
+            Metric("AER corrected", "pcie_correctable_errors_total"),
+            Metric("AER non-fatal", "pcie_nonfatal_errors_total"),
+            Metric("AER fatal", "pcie_fatal_errors_total"),
+            Text("IOMMU group", "iommu_group"),
+            Of("NVLinks up", "nvlink_links_active", "nvlink_links", false),
+            Metric("NVLink tx", "nvlink_tx_bytes_per_second"),
+            Metric("NVLink rx", "nvlink_rx_bytes_per_second"),
+            Metric("C2C links", "c2c_links"),
+            Metric("C2C per link", "c2c_link_bandwidth_bytes_per_second"),
+            Text("C2C active", "c2c_active"),
+        ],
+    ),
+    (
+        "Errors",
+        &[
+            Text("ECC", "ecc_mode"),
+            Metric("corrected", "ecc_corrected_volatile_total"),
+            Metric("uncorrected", "ecc_uncorrected_volatile_total"),
+            Metric("lifetime corr", "ecc_corrected_aggregate_total"),
+            Metric("lifetime unc", "ecc_uncorrected_aggregate_total"),
+            Metric("rows remap c", "remapped_rows_corrected_total"),
+            Metric("rows remap u", "remapped_rows_uncorrected_total"),
+            Text("remap pending", "remapping_pending"),
+            Text("remap failed", "remapping_failed"),
+        ],
+    ),
+    (
+        "Configuration",
+        &[
+            Text("persistence", "persistence_mode"),
+            Text("compute mode", "compute_mode"),
+            Text("MIG", "mig_mode"),
+            Text("scheduler", "scheduler_mode"),
+        ],
+    ),
+    (
+        "Identity",
+        &[
+            Text("node", "node"),
+            Text("class", "class"),
+            Text("index", "index"),
+            Text("brand", "brand"),
+            Text("architecture", "architecture"),
+            Text("compute cap", "compute_capability"),
+            Metric("CUDA cores", "cuda_cores"),
+            Text("PCI address", "pci_address"),
+            Text("PCI device", "pci_device_id"),
+            Text("PCI subsys", "pci_subsystem_id"),
+            Text("NUMA node", "numa_node"),
+            Text("card", "card"),
+            Text("accel", "accel_device"),
+            Text("PCI class", "pci_class"),
+            Text("PCI revision", "pci_revision"),
+            Text("IRQ", "irq"),
+            Text("local CPUs", "local_cpus"),
+            Text("board id", "board_id"),
+            Text("part", "board_part_number"),
+            Text("serial", "serial"),
+            Text("UUID", "uuid"),
+        ],
+    ),
+    (
+        "Engines",
+        &[
+            Text("engines", "engines"),
+            Text("capabilities", "engine_capabilities"),
+        ],
+    ),
+    (
+        "Driver and firmware",
+        &[
+            Text("driver", "driver"),
+            Text("version", "driver_version"),
+            Text("CUDA", "cuda_driver_version"),
+            Text("NVML", "nvml_version"),
+            Text("GSP firmware", "gsp_firmware_version"),
+            Text("VBIOS", "vbios_version"),
+            Text("InfoROM", "inforom_version"),
+            Text("source", "provider"),
+        ],
+    ),
+];
+
+impl Detail<'_> {
+    fn add(&mut self, row: &Row) {
+        match *row {
+            Metric(label, key) => self.metric(label, key),
+            Percent(label, key) => self.percent(label, key),
+            Text(label, key) => self.text(label, key),
+            Of(label, cur, max, bar) => self.of(label, cur, max, bar),
+            With(rows) => rows(self),
+        }
+    }
+
+    /// Engines' utilisation beyond the ones named in the layout.
+    fn other_usage(&mut self) {
+        for (key, name) in self.suffixed("_usage_percent") {
+            if !self.shown.contains(key) {
+                self.percent(&name.replace('_', " "), key);
+            }
+        }
+    }
+
+    fn limited_by(&mut self) {
+        let Some(r) = self.n.text("clock_event_reasons") else {
+            return;
+        };
+        self.shown.insert("clock_event_reasons");
+        let r = r.replace(',', ", ").replace('_', " ");
+        let st = if r == "none" || r == "gpu idle" {
+            theme::dim()
+        } else {
+            Style::default().fg(theme::WARN)
+        };
+        self.row("limited by", vec![Span::styled(r, st)]);
+    }
+
+    /// The total on its own when the used amount is unknown.
+    fn vram_total(&mut self) {
+        if !self.has("vram_used_bytes") {
+            self.metric("total", "vram_total_bytes");
+        }
+    }
+
+    fn vram_free(&mut self) {
+        let n = self.n;
+        if let (Some(t), Some(u)) = (n.f64("vram_total_bytes"), n.f64("vram_used_bytes")) {
+            let free = t - u - n.f64("vram_reserved_bytes").unwrap_or(0.0);
+            self.row("free", vec![Span::raw(format_bytes(free.max(0.0)))]);
+        }
+    }
+
+    fn bus_width(&mut self) {
+        if let Some(b) = self.n.f64("memory_bus_width_bits") {
+            self.shown.insert("memory_bus_width_bits");
+            self.row("bus width", vec![Span::raw(format!("{b:.0}-bit"))]);
+        }
+    }
+
+    fn power_range(&mut self) {
+        let n = self.n;
+        if let (Some(lo), Some(hi)) = (n.f64("power_limit_min_w"), n.f64("power_limit_max_w")) {
+            self.shown
+                .extend(["power_limit_min_w", "power_limit_max_w"]);
+            self.row(
+                "limit range",
+                vec![Span::raw(format!("{lo:.0} – {hi:.0} W"))],
+            );
+        }
+    }
+
+    fn energy(&mut self) {
+        let Some(wh) = self.n.f64("energy_consumed_wh") else {
+            return;
+        };
+        self.shown.insert("energy_consumed_wh");
+        let e = if wh >= 1000.0 {
+            format!("{:.2} kWh", wh / 1000.0)
+        } else {
+            format!("{wh:.1} Wh")
+        };
+        self.row(
+            "energy",
+            vec![
+                Span::raw(e),
+                Span::styled(" since driver load", theme::faint()),
+            ],
+        );
+    }
+
+    /// The GPU temperature against the first limit at which it slows down.
+    fn temperature(&mut self) {
+        let limit = if self.has("temperature_slowdown_celsius") {
+            "temperature_slowdown_celsius"
+        } else {
+            "temperature_max_operating_celsius"
+        };
+        self.of("GPU", "temperature_celsius", limit, true);
+    }
+
+    fn gt_clocks(&mut self, gt: &str) {
+        for (label, suffix) in GT_CLOCKS {
+            self.suffix_of(label, gt, suffix);
+        }
+    }
+
+    /// PMU counters, one row per engine.
+    fn engines(&mut self) {
+        for (key, engine) in self.suffixed("_busy_percent") {
+            if engine == "memory" {
+                continue;
+            }
+            self.percent(&format!("{engine} busy"), key);
+            self.suffix_of(&format!("{engine} sema"), &engine, "semaphore_percent");
+            self.suffix_of(&format!("{engine} wait"), &engine, "wait_percent");
+        }
+    }
+}
+
 /// Every section GPU `n` has data for, then everything else.
 pub(super) fn sections(g: &SystemGraph, n: &Node) -> Vec<Section> {
     let mut d = Detail {
@@ -213,227 +548,12 @@ pub(super) fn sections(g: &SystemGraph, n: &Node) -> Vec<Section> {
         sections: Vec::new(),
         rows: Vec::new(),
     };
-    d.percent("busy", "gpu_usage_percent");
-    d.percent("memory bus", "memory_busy_percent");
-    d.percent("encoder", "encoder_usage_percent");
-    d.percent("decoder", "decoder_usage_percent");
-    for (key, name) in d.suffixed("_usage_percent") {
-        if !d.shown.contains(key) {
-            d.percent(&name.replace('_', " "), key);
-        }
-    }
-    d.percent("gt0 awake", "gt0_awake_percent");
-    d.percent("gt1 awake", "gt1_awake_percent");
-    d.percent("powered", "runtime_active_percent");
-    d.metric("busy time", "busy_time_seconds");
-    d.metric("clients", "client_processes");
-    d.text("seen", "client_scope");
-    d.text("P-state", "performance_state");
-    if let Some(r) = n.text("clock_event_reasons") {
-        d.shown.insert("clock_event_reasons");
-        let r = r.replace(',', ", ").replace('_', " ");
-        let st = if r == "none" || r == "gpu idle" {
-            theme::dim()
-        } else {
-            Style::default().fg(theme::WARN)
-        };
-        d.row("limited by", vec![Span::styled(r, st)]);
-    }
-    d.section("Load");
-
-    d.of("used", "vram_used_bytes", "vram_total_bytes", true);
-    if !d.has("vram_used_bytes") {
-        d.metric("total", "vram_total_bytes");
-    }
-    d.metric("reserved", "vram_reserved_bytes");
-    if let (Some(t), Some(u)) = (n.f64("vram_total_bytes"), n.f64("vram_used_bytes")) {
-        let free = t - u - n.f64("vram_reserved_bytes").unwrap_or(0.0);
-        d.row("free", vec![Span::raw(format_bytes(free.max(0.0)))]);
-    }
-    d.of("GTT used", "gtt_used_bytes", "gtt_total_bytes", true);
-    if let Some(b) = n.f64("memory_bus_width_bits") {
-        d.shown.insert("memory_bus_width_bits");
-        d.row("bus width", vec![Span::raw(format!("{b:.0}-bit"))]);
-    }
-    d.of("clock", "memory_clock_mhz", "memory_clock_max_mhz", false);
-    d.of(
-        "temperature",
-        "memory_temperature_celsius",
-        "memory_temperature_max_celsius",
-        true,
-    );
-    d.metric("in use", "memory_used_bytes");
-    d.metric("system shared", "shared_memory_total_bytes");
-    d.metric("clients total", "client_memory_total_bytes");
-    d.metric("resident", "client_memory_resident_bytes");
-    d.metric("shared", "client_memory_shared_bytes");
-    d.metric("active", "client_memory_active_bytes");
-    d.metric("purgeable", "client_memory_purgeable_bytes");
-    d.section("Memory");
-
-    d.of("draw", "power_w", "power_limit_w", true);
-    d.metric("default limit", "power_limit_default_w");
-    if let (Some(lo), Some(hi)) = (n.f64("power_limit_min_w"), n.f64("power_limit_max_w")) {
-        d.shown.extend(["power_limit_min_w", "power_limit_max_w"]);
-        d.row(
-            "limit range",
-            vec![Span::raw(format!("{lo:.0} – {hi:.0} W"))],
-        );
-    }
-    if let Some(wh) = n.f64("energy_consumed_wh") {
-        d.shown.insert("energy_consumed_wh");
-        let e = if wh >= 1000.0 {
-            format!("{:.2} kWh", wh / 1000.0)
-        } else {
-            format!("{wh:.1} Wh")
-        };
-        d.row(
-            "energy",
-            vec![
-                Span::raw(e),
-                Span::styled(" since driver load", theme::faint()),
-            ],
-        );
-    }
-    d.metric("package power", "package_power_w");
-    d.metric("voltage", "voltage_v");
-    d.section("Power");
-
-    let limit = if d.has("temperature_slowdown_celsius") {
-        "temperature_slowdown_celsius"
-    } else {
-        "temperature_max_operating_celsius"
-    };
-    d.of("GPU", "temperature_celsius", limit, true);
-    d.metric("max operating", "temperature_max_operating_celsius");
-    d.metric("slowdown", "temperature_slowdown_celsius");
-    d.metric("shutdown", "temperature_shutdown_celsius");
-    d.percent("fan", "fan_speed_percent");
-    d.metric("fan speed", "fan_speed_rpm");
-    d.of(
-        "package",
-        "package_temperature_celsius",
-        "package_temperature_max_celsius",
-        true,
-    );
-    d.section("Thermal");
-
-    d.of("current", "frequency_mhz", "frequency_max_mhz", false);
-    d.metric("requested", "frequency_requested_mhz");
-    d.metric("min", "frequency_min_mhz");
-    d.metric("boost max", "frequency_boost_mhz");
-    d.of("SM", "sm_clock_mhz", "sm_clock_max_mhz", false);
-    d.of("video", "video_clock_mhz", "video_clock_max_mhz", false);
-    d.section("Clocks");
-
-    for (gt, title) in [("gt0", "GT 0"), ("gt1", "GT 1")] {
-        for (label, suffix) in GT_CLOCKS {
-            d.suffix_of(label, gt, suffix);
+    for (title, rows) in LAYOUT {
+        for row in *rows {
+            d.add(row);
         }
         d.section(title);
     }
-
-    // PMU counters, one row per engine.
-    for (key, engine) in d.suffixed("_busy_percent") {
-        if engine == "memory" {
-            continue;
-        }
-        d.percent(&format!("{engine} busy"), key);
-        d.suffix_of(&format!("{engine} sema"), &engine, "semaphore_percent");
-        d.suffix_of(&format!("{engine} wait"), &engine, "wait_percent");
-    }
-    d.metric("interrupts", "interrupts_per_second");
-    d.text("counters", "pmu");
-    d.section("Engine counters");
-
-    d.text("state", "power_state");
-    d.text("runtime", "runtime_status");
-    d.text("control", "runtime_control");
-    d.metric("active", "runtime_active_seconds");
-    d.metric("suspended", "runtime_suspended_seconds");
-    d.section("Power management");
-
-    d.of(
-        "PCIe gen",
-        "pcie_link_generation",
-        "pcie_link_generation_max",
-        false,
-    );
-    d.of(
-        "PCIe width",
-        "pcie_link_width",
-        "pcie_link_width_max",
-        false,
-    );
-    d.text("link speed", "pcie_link_speed");
-    d.text("link max", "pcie_link_speed_max");
-    d.metric("PCIe replays", "pcie_replays_total");
-    d.metric("AER corrected", "pcie_correctable_errors_total");
-    d.metric("AER non-fatal", "pcie_nonfatal_errors_total");
-    d.metric("AER fatal", "pcie_fatal_errors_total");
-    d.text("IOMMU group", "iommu_group");
-    d.of("NVLinks up", "nvlink_links_active", "nvlink_links", false);
-    d.metric("NVLink tx", "nvlink_tx_bytes_per_second");
-    d.metric("NVLink rx", "nvlink_rx_bytes_per_second");
-    d.metric("C2C links", "c2c_links");
-    d.metric("C2C per link", "c2c_link_bandwidth_bytes_per_second");
-    d.text("C2C active", "c2c_active");
-    d.section("Links");
-
-    d.text("ECC", "ecc_mode");
-    d.metric("corrected", "ecc_corrected_volatile_total");
-    d.metric("uncorrected", "ecc_uncorrected_volatile_total");
-    d.metric("lifetime corr", "ecc_corrected_aggregate_total");
-    d.metric("lifetime unc", "ecc_uncorrected_aggregate_total");
-    d.metric("rows remap c", "remapped_rows_corrected_total");
-    d.metric("rows remap u", "remapped_rows_uncorrected_total");
-    d.text("remap pending", "remapping_pending");
-    d.text("remap failed", "remapping_failed");
-    d.section("Errors");
-
-    d.text("persistence", "persistence_mode");
-    d.text("compute mode", "compute_mode");
-    d.text("MIG", "mig_mode");
-    d.text("scheduler", "scheduler_mode");
-    d.section("Configuration");
-
-    d.text("node", "node");
-    d.text("class", "class");
-    d.text("index", "index");
-    d.text("brand", "brand");
-    d.text("architecture", "architecture");
-    d.text("compute cap", "compute_capability");
-    d.metric("CUDA cores", "cuda_cores");
-    d.text("PCI address", "pci_address");
-    d.text("PCI device", "pci_device_id");
-    d.text("PCI subsys", "pci_subsystem_id");
-    d.text("NUMA node", "numa_node");
-    d.text("card", "card");
-    d.text("accel", "accel_device");
-    d.text("PCI class", "pci_class");
-    d.text("PCI revision", "pci_revision");
-    d.text("IRQ", "irq");
-    d.text("local CPUs", "local_cpus");
-    d.text("board id", "board_id");
-    d.text("part", "board_part_number");
-    d.text("serial", "serial");
-    d.text("UUID", "uuid");
-    d.section("Identity");
-
-    d.text("engines", "engines");
-    d.text("capabilities", "engine_capabilities");
-    d.section("Engines");
-
-    d.text("driver", "driver");
-    d.text("version", "driver_version");
-    d.text("CUDA", "cuda_driver_version");
-    d.text("NVML", "nvml_version");
-    d.text("GSP firmware", "gsp_firmware_version");
-    d.text("VBIOS", "vbios_version");
-    d.text("InfoROM", "inforom_version");
-    d.text("source", "provider");
-    d.section("Driver and firmware");
-
     d.other();
     d.sections
 }

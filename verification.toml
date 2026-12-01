@@ -115,12 +115,12 @@ panics = 1
 unsafe_blocks = 0
 
 [totals.rtop-tui]
-lines = 5739
-decisions = 213
-conditions = 264
-cyclomatic = 711
+lines = 5851
+decisions = 211
+conditions = 262
+cyclomatic = 727
 cognitive = 582
-duplicate_tokens = 4951
+duplicate_tokens = 4198
 panics = 105
 unsafe_blocks = 2
 
@@ -673,15 +673,6 @@ nesting = 3
 statements = 44
 conditions = 2
 params = 5
-
-[[allow.function]]
-id = "rtop_tui::views::gpu::sections::sections"
-cyclomatic = 17
-cognitive = 24
-nesting = 2
-statements = 162
-conditions = 2
-params = 2
 
 [[allow.function]]
 id = "rtop_tui::views::inspect::detail"
