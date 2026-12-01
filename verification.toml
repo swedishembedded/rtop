@@ -95,11 +95,11 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-linux]
-lines = 3708
-decisions = 150
-conditions = 204
-cyclomatic = 784
-cognitive = 401
+lines = 3711
+decisions = 142
+conditions = 187
+cyclomatic = 767
+cognitive = 384
 duplicate_tokens = 1474
 panics = 126
 unsafe_blocks = 46
@@ -537,15 +537,6 @@ cognitive = 2
 nesting = 2
 statements = 7
 conditions = 1
-params = 1
-
-[[allow.function]]
-id = "rtop_linux::parse::kmsg::classify"
-cyclomatic = 18
-cognitive = 17
-nesting = 1
-statements = 11
-conditions = 4
 params = 1
 
 [[allow.function]]

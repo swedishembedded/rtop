@@ -69,31 +69,37 @@ impl KernelEventKind {
     }
 }
 
+/// Which messages are which events: the first row whose every fragment the
+/// message contains decides.
+const RULES: &[(&[&str], KernelEventKind)] = {
+    use KernelEventKind::*;
+    &[
+        (&["apparmor=\"DENIED\""], AppArmorDenied),
+        (&["avc:  denied"], SelinuxDenied),
+        (&["avc: denied"], SelinuxDenied),
+        (&["type=1326"], SeccompViolation),
+        (&["audit", "seccomp"], SeccompViolation),
+        (&["Out of memory: Killed process"], OomKill),
+        (&["oom-kill:"], OomKill),
+        (&[" segfault at "], Segfault),
+        (&[" IN=", " OUT=", " PROTO="], FirewallLog),
+        (&["Machine check"], HardwareError),
+        (&["EDAC", "error"], HardwareError),
+        (&["AER:"], HardwareError),
+    ]
+};
+
 /// Classifies a kernel message; `None` for ordinary log noise.
 pub fn classify(message: &str) -> Option<KernelEventKind> {
-    let m = message;
-    if m.contains("apparmor=\"DENIED\"") {
-        Some(KernelEventKind::AppArmorDenied)
-    } else if m.contains("avc:  denied") || m.contains("avc: denied") {
-        Some(KernelEventKind::SelinuxDenied)
-    } else if m.contains("type=1326") || (m.contains("audit") && m.contains("seccomp")) {
-        Some(KernelEventKind::SeccompViolation)
-    } else if m.contains("Out of memory: Killed process") || m.contains("oom-kill:") {
-        Some(KernelEventKind::OomKill)
-    } else if m.contains(" segfault at ") {
-        Some(KernelEventKind::Segfault)
-    } else if m.contains(" IN=") && m.contains(" OUT=") && m.contains(" PROTO=") {
-        Some(KernelEventKind::FirewallLog)
-    } else if m.contains("Machine check")
-        || m.contains("EDAC") && m.contains("error")
-        || m.contains("AER:")
-    {
-        Some(KernelEventKind::HardwareError)
-    } else if m.starts_with("audit:") {
-        Some(KernelEventKind::AuditOther)
-    } else {
-        None
-    }
+    RULES
+        .iter()
+        .find(|(all, _)| all.iter().all(|f| message.contains(f)))
+        .map(|&(_, kind)| kind)
+        .or_else(|| {
+            message
+                .starts_with("audit:")
+                .then_some(KernelEventKind::AuditOther)
+        })
 }
 
 /// Extracts `pid=N` (audit records) or `Killed process N` (OOM).
