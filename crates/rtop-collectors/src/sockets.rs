@@ -550,3 +550,348 @@ impl SocketCollector {
         (owners, scanned)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rtop_core::{SystemGraph, Timestamp};
+    use rtop_linux::MemoryKernelFs;
+    use rtop_linux::sockdiag::{SockDiag, TcpCounters};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Debug, Default)]
+    struct FakeDiag {
+        tcp: Mutex<Option<Vec<InetSocket>>>,
+        udp: Mutex<Option<Vec<InetSocket>>>,
+        unix: Mutex<Option<Vec<UnixSocket>>>,
+    }
+
+    impl SockDiag for FakeDiag {
+        fn inet(&self, proto: InetProto) -> Result<Vec<InetSocket>, KernelError> {
+            let table = if proto == InetProto::Tcp {
+                &self.tcp
+            } else {
+                &self.udp
+            };
+            table
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or(KernelError::PermissionDenied)
+        }
+        fn unix(&self) -> Result<Vec<UnixSocket>, KernelError> {
+            self.unix
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or(KernelError::PermissionDenied)
+        }
+        fn backend(&self) -> &'static str {
+            "fake"
+        }
+    }
+
+    fn inet(proto: InetProto, local: &str, remote: &str, state: u8, inode: u64) -> InetSocket {
+        InetSocket {
+            proto,
+            local: local.parse().unwrap(),
+            remote: remote.parse().unwrap(),
+            state,
+            rx_queue: 3,
+            tx_queue: 4,
+            uid: 1000,
+            inode,
+            tcp: None,
+        }
+    }
+
+    fn tcp(local: &str, remote: &str, state: u8, inode: u64, bytes: u64) -> InetSocket {
+        InetSocket {
+            tcp: Some(TcpCounters {
+                bytes_acked: Some(bytes),
+                bytes_received: Some(bytes * 2),
+                total_retrans: Some(5),
+                rtt_us: Some(1500),
+            }),
+            ..inet(InetProto::Tcp, local, remote, state, inode)
+        }
+    }
+
+    fn unix(inode: u64, state: u8, peer: Option<u64>) -> UnixSocket {
+        UnixSocket {
+            inode,
+            sock_type: 1,
+            state,
+            listening: state == 10,
+            path: String::new(),
+            peer,
+            rx_queue: Some(0),
+            tx_queue: None,
+        }
+    }
+
+    /// A process `pid` (started at tick `pid`) holding sockets `inodes`.
+    fn process(fs: &MemoryKernelFs, pid: u32, inodes: &[u64]) {
+        let rest = vec!["0"; 49].join(" ");
+        let stat = format!("{pid} (p{pid}) S {rest}").replacen(
+            " 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0",
+            &format!(" 1 1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 {pid}"),
+            1,
+        );
+        fs.file(&format!("/proc/{pid}/stat"), stat);
+        fs.dir(&format!("/proc/{pid}/fd"));
+        for (fd, ino) in inodes.iter().enumerate() {
+            fs.link(&format!("/proc/{pid}/fd/{fd}"), &format!("socket:[{ino}]"));
+        }
+    }
+
+    fn collector(fs: MemoryKernelFs, diag: Arc<FakeDiag>, subscribed: bool) -> SocketCollector {
+        let subs = if subscribed {
+            Subscriptions::all()
+        } else {
+            Arc::default()
+        };
+        let mut env = Env::simulated(Arc::new(fs), subs);
+        env.diag = diag;
+        SocketCollector::new(env)
+    }
+
+    fn sample(
+        c: &mut SocketCollector,
+        secs: u64,
+    ) -> Result<(SystemGraph, Option<String>), CollectorError> {
+        let s = c.sample(&SampleContext {
+            now: Timestamp::from_millis(secs * 1000),
+            sequence: secs,
+        })?;
+        // The process collector creates the processes sockets augment.
+        let mut g = SystemGraph::default();
+        let mut procs = rtop_core::GraphPatch::new(CollectorId("processes"), secs, Timestamp::ZERO);
+        for pid in [100, 200, 300] {
+            let id = ProcessIdentity {
+                pid,
+                start_time_ticks: u64::from(pid),
+            };
+            procs.node(NodeUpdate::new(EntityKind::Process, id.entity_id()));
+        }
+        g.apply(procs);
+        g.apply(s.patch);
+        Ok((g, s.degraded))
+    }
+
+    fn from<'a>(g: &'a SystemGraph, s: &'a EntityId) -> impl Iterator<Item = &'a rtop_core::Edge> {
+        g.edges().filter(move |e| &e.key.source == s)
+    }
+
+    fn sock(g: &SystemGraph, inode: u64) -> &rtop_core::Node {
+        g.node(&socket_id("0", inode)).unwrap()
+    }
+
+    #[test]
+    fn unsubscribed_only_host_counts_are_collected() {
+        let fs = MemoryKernelFs::new();
+        fs.file(
+            "/proc/net/sockstat",
+            "sockets: used 9\nTCP: inuse 3 orphan 0 tw 7 alloc 4 mem 1\nUDP: inuse 2 mem 0\n",
+        );
+        let diag = Arc::new(FakeDiag::default());
+        *diag.tcp.lock().unwrap() =
+            Some(vec![inet(InetProto::Tcp, "0.0.0.0:22", "0.0.0.0:0", 10, 1)]);
+        let (g, _) = sample(&mut collector(fs, diag, false), 1).unwrap();
+        let h = g.node(&EntityId::host()).unwrap();
+        assert_eq!(
+            (h.f64("sockets_tcp_time_wait"), h.f64("sockets_udp")),
+            (Some(7.0), Some(2.0))
+        );
+        assert_eq!(h.f64("sockets_tcp_listening"), Some(1.0));
+        assert_eq!(
+            h.metric("sockets_unix").copied(),
+            Some(Metric::unavailable(Unavailable::NotCollected))
+        );
+        assert_eq!(g.nodes_of(EntityKind::Socket).count(), 0);
+        // Without sockstat the counts it holds are unsupported.
+        let (g, _) = sample(
+            &mut collector(MemoryKernelFs::new(), Arc::default(), false),
+            1,
+        )
+        .unwrap();
+        let h = g.node(&EntityId::host()).unwrap();
+        assert_eq!(
+            h.metric("sockets_udp").copied(),
+            Some(Metric::unavailable(Unavailable::Unsupported))
+        );
+    }
+
+    #[test]
+    fn a_failed_dump_degrades_and_no_dump_at_all_is_unsupported() {
+        let e = sample(
+            &mut collector(MemoryKernelFs::new(), Arc::default(), true),
+            1,
+        )
+        .unwrap_err();
+        assert_eq!(e.reason, Unavailable::Unsupported);
+        let diag = Arc::new(FakeDiag::default());
+        *diag.unix.lock().unwrap() = Some(vec![unix(7, 1, None)]);
+        let (_, degraded) = sample(&mut collector(MemoryKernelFs::new(), diag, true), 1).unwrap();
+        assert_eq!(
+            degraded.as_deref(),
+            Some("tcp sockets: permission denied; udp sockets: permission denied")
+        );
+    }
+
+    #[test]
+    fn sockets_endpoints_peers_and_owners_join_the_graph() {
+        let fs = MemoryKernelFs::new();
+        process(&fs, 100, &[1, 2, 20]);
+        process(&fs, 200, &[3, 21]);
+        process(&fs, 300, &[]);
+        fs.dir("/proc/400/fd");
+        fs.fail("/proc/400/fd", KernelError::PermissionDenied);
+        let diag = Arc::new(FakeDiag::default());
+        let tables = |bytes: u64| {
+            vec![
+                // 1 and 3 are the two ends of one local connection.
+                tcp("10.0.0.5:5000", "10.0.0.5:80", 1, 1, bytes),
+                tcp("10.0.0.5:80", "10.0.0.5:5000", 1, 3, bytes),
+                // 2 talks to a remote host; 4 and 5 to loopback and to us.
+                tcp("10.0.0.5:6000", "192.0.2.9:443", 1, 2, bytes),
+                tcp("127.0.0.1:7000", "127.0.0.1:8000", 1, 4, bytes),
+                inet(InetProto::Tcp, "10.0.0.5:22", "0.0.0.0:0", 10, 5),
+                // TIME_WAIT: no inode, no node.
+                inet(InetProto::Tcp, "10.0.0.5:9", "192.0.2.9:1", 6, 0),
+            ]
+        };
+        *diag.tcp.lock().unwrap() = Some(tables(1000));
+        *diag.udp.lock().unwrap() = Some(vec![
+            inet(InetProto::Udp, "10.0.0.5:53", "0.0.0.0:0", 7, 10),
+            inet(InetProto::Udp, "10.0.0.5:54", "192.0.2.1:53", 1, 11),
+        ]);
+        *diag.unix.lock().unwrap() = Some(vec![
+            unix(20, 3, Some(21)),
+            unix(21, 1, Some(20)),
+            UnixSocket {
+                path: "/run/x.sock".into(),
+                ..unix(22, 10, None)
+            },
+            UnixSocket {
+                sock_type: 2,
+                ..unix(23, 1, None)
+            },
+        ]);
+        let mut c = collector(fs, diag.clone(), true);
+        let (g, degraded) = sample(&mut c, 1).unwrap();
+        assert_eq!(
+            degraded.as_deref(),
+            Some("socket owners unknown for 1 processes of other users")
+        );
+        let s1 = sock(&g, 1);
+        assert_eq!(s1.text("name"), Some("tcp 10.0.0.5:5000 → 10.0.0.5:80"));
+        assert_eq!(
+            (s1.text("state"), s1.f64("rx_queue_bytes")),
+            (Some("established"), Some(3.0))
+        );
+        assert_eq!(
+            (s1.f64("retransmits_total"), s1.f64("rtt_ms")),
+            (Some(5.0), Some(1.5))
+        );
+        assert_eq!(
+            s1.metric("rx_bytes_per_second").copied(),
+            Some(Metric::unavailable(Unavailable::Pending))
+        );
+        assert_eq!(
+            sock(&g, 5).text("name"),
+            Some("tcp 10.0.0.5:22 (listening)")
+        );
+        assert_eq!(
+            sock(&g, 5).metric("rx_bytes_per_second").copied(),
+            Some(Metric::unavailable(Unavailable::Unsupported))
+        );
+        assert_eq!(
+            (sock(&g, 10).text("state"), sock(&g, 11).text("state")),
+            (Some("unconnected"), Some("connected"))
+        );
+        assert_eq!(
+            sock(&g, 11).metric("rx_bytes_per_second").copied(),
+            Some(Metric::unavailable(Unavailable::NotMeasurable))
+        );
+        assert!(g.node(&socket_id("0", 0)).is_none());
+        let states: Vec<_> = [20, 21, 22, 23]
+            .iter()
+            .map(|i| sock(&g, *i).text("state"))
+            .collect();
+        assert_eq!(
+            states,
+            [
+                Some("connected"),
+                Some("connected"),
+                Some("listen"),
+                Some("unconnected")
+            ]
+        );
+        assert_eq!(sock(&g, 22).text("name"), Some("unix /run/x.sock"));
+        assert_eq!(sock(&g, 20).text("name"), Some("unix [20]"));
+        // Only the remote host is an endpoint.
+        let remotes: Vec<_> = g
+            .nodes_of(EntityKind::RemoteEndpoint)
+            .map(|n| n.text("address").unwrap().to_owned())
+            .collect();
+        assert_eq!(remotes, ["192.0.2.9"]);
+        let connected = |a: u64, b: &EntityId| {
+            from(&g, &socket_id("0", a))
+                .any(|e| e.key.kind == EdgeKind::ConnectedTo && &e.key.target == b)
+        };
+        assert!(connected(1, &socket_id("0", 3)) && connected(3, &socket_id("0", 1)));
+        assert!(connected(20, &socket_id("0", 21)));
+        assert!(connected(
+            2,
+            &EntityId::new(EntityKind::RemoteEndpoint, "192.0.2.9")
+        ));
+        // Owners, per-process totals (zero for a process without traffic).
+        let p = |pid: u32| {
+            ProcessIdentity {
+                pid,
+                start_time_ticks: u64::from(pid),
+            }
+            .entity_id()
+        };
+        assert!(
+            from(&g, &p(100))
+                .any(|e| e.key.kind == EdgeKind::OwnsSocket && e.key.target == socket_id("0", 2))
+        );
+        assert_eq!(g.node(&p(100)).unwrap().f64("sockets_open"), Some(3.0));
+        assert_eq!(
+            g.node(&p(300)).unwrap().f64("tcp_rx_bytes_per_second"),
+            Some(0.0)
+        );
+        // Rates and their sums from the second sample on.
+        *diag.tcp.lock().unwrap() = Some(tables(3000));
+        let (g, _) = sample(&mut c, 3).unwrap();
+        assert_eq!(
+            (
+                sock(&g, 2).f64("tx_bytes_per_second"),
+                sock(&g, 2).f64("rx_bytes_per_second")
+            ),
+            (Some(1000.0), Some(2000.0))
+        );
+        let r = g
+            .node(&EntityId::new(EntityKind::RemoteEndpoint, "192.0.2.9"))
+            .unwrap();
+        assert_eq!(
+            (r.f64("connections"), r.f64("tx_bytes_per_second")),
+            (Some(1.0), Some(1000.0))
+        );
+        assert_eq!(
+            g.node(&p(100)).unwrap().f64("tcp_tx_bytes_per_second"),
+            Some(2000.0)
+        );
+        let h = g.node(&EntityId::host()).unwrap();
+        assert_eq!(
+            (
+                h.f64("sockets_tcp_established"),
+                h.f64("sockets_tcp_listening"),
+                h.f64("sockets_unix")
+            ),
+            (Some(4.0), Some(1.0), Some(4.0))
+        );
+    }
+}
