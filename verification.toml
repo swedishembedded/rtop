@@ -65,13 +65,13 @@ panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9180
-decisions = 374
-conditions = 445
-cyclomatic = 1167
-cognitive = 1152
+lines = 9183
+decisions = 372
+conditions = 443
+cyclomatic = 1168
+cognitive = 1143
 duplicate_tokens = 2351
-panics = 64
+panics = 61
 unsafe_blocks = 0
 
 [totals.rtop-core]
@@ -447,15 +447,6 @@ cognitive = 47
 nesting = 4
 statements = 95
 conditions = 2
-params = 1
-
-[[allow.function]]
-id = "rtop_collectors::security::<SecurityCollector as Collector>::sample"
-cyclomatic = 24
-cognitive = 33
-nesting = 3
-statements = 53
-conditions = 3
 params = 1
 
 [[allow.function]]

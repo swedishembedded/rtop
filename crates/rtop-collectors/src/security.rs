@@ -44,7 +44,7 @@ pub struct SecurityCollector {
     kmsg_error: Option<Unavailable>,
     boot_time: Option<u64>,
     recent: VecDeque<Timestamp>,
-    totals: [u64; 3],
+    totals: Totals,
     rates: RateTracker<&'static str>,
 }
 
@@ -61,7 +61,7 @@ impl SecurityCollector {
             kmsg_error: None,
             boot_time: None,
             recent: VecDeque::new(),
-            totals: [0; 3],
+            totals: Totals::default(),
             rates: RateTracker::new(),
         }
     }
@@ -96,111 +96,53 @@ impl SecurityCollector {
     }
 }
 
-impl Collector for SecurityCollector {
-    fn descriptor(&self) -> Descriptor {
-        Descriptor {
-            id: ID,
-            interval: Duration::from_secs(2),
-            timeout: Duration::from_secs(3),
-            isolation: Isolation::Fast,
-            essential: false,
-            nice: 5,
+impl SecurityCollector {
+    /// The event a classified kernel log record is: its severity and
+    /// category, wall time, and the process it names if that still exists.
+    fn event(
+        &self,
+        rec: &kmsg::KmsgRecord,
+        kind: kmsg::KernelEventKind,
+        now: Timestamp,
+    ) -> TelemetryEvent {
+        use kmsg::KernelEventKind as K;
+        let severity = match kind {
+            K::OomKill | K::HardwareError => Severity::Critical,
+            K::Segfault | K::FirewallLog | K::AuditOther => Severity::Info,
+            _ => Severity::Warning,
+        };
+        let category = match kind {
+            k if k.is_security() => EventCategory::Security,
+            K::OomKill => EventCategory::Oom,
+            _ => EventCategory::Kernel,
+        };
+        let text = format!("{}: {}", kind.describe(), rec.message);
+        let mut ev = TelemetryEvent::new(now, severity, category, ID, &text);
+        ev.wall_time = self
+            .boot_time
+            .map(|b| b as f64 + rec.timestamp_us as f64 / 1e6);
+        let mut buf = Vec::new();
+        if let Some(p) = kmsg::subject_pid(&rec.message)
+            && self
+                .env
+                .fs
+                .read(&format!("/proc/{p}/stat"), &mut buf, SMALL)
+                .is_ok()
+            && let Some(st) = pid::stat(&buf)
+        {
+            let subject = ProcessIdentity {
+                pid: p,
+                start_time_ticks: st.starttime,
+            };
+            ev.subjects.push(subject.entity_id());
         }
+        ev
     }
 
-    fn sample(&mut self, ctx: &SampleContext) -> Result<Sample, CollectorError> {
-        let fs = self.env.fs.clone();
-        if self.boot_time.is_none() {
-            self.boot_time = fs
-                .read_string("/proc/stat", SMALL)
-                .ok()
-                .and_then(|s| system::proc_stat(&s).boot_time);
-        }
-        let mut patch = ctx.patch(ID);
-        let mut buf = Vec::new();
-        for raw in self.read_records() {
-            let Some(rec) = kmsg::record(&raw) else {
-                continue;
-            };
-            let Some(kind) = kmsg::classify(&rec.message) else {
-                continue;
-            };
-            let severity = match kind {
-                kmsg::KernelEventKind::OomKill | kmsg::KernelEventKind::HardwareError => {
-                    Severity::Critical
-                }
-                kmsg::KernelEventKind::Segfault
-                | kmsg::KernelEventKind::FirewallLog
-                | kmsg::KernelEventKind::AuditOther => Severity::Info,
-                _ => Severity::Warning,
-            };
-            let category = if kind.is_security() {
-                EventCategory::Security
-            } else if kind == kmsg::KernelEventKind::OomKill {
-                EventCategory::Oom
-            } else {
-                EventCategory::Kernel
-            };
-            let mut ev = TelemetryEvent::new(
-                ctx.now,
-                severity,
-                category,
-                ID,
-                &format!("{}: {}", kind.describe(), rec.message),
-            );
-            ev.wall_time = self
-                .boot_time
-                .map(|b| b as f64 + rec.timestamp_us as f64 / 1e6);
-            if let Some(p) = kmsg::subject_pid(&rec.message)
-                && fs.read(&format!("/proc/{p}/stat"), &mut buf, SMALL).is_ok()
-                && let Some(st) = pid::stat(&buf)
-            {
-                ev.subjects.push(
-                    ProcessIdentity {
-                        pid: p,
-                        start_time_ticks: st.starttime,
-                    }
-                    .entity_id(),
-                );
-            }
-            self.totals[match category {
-                EventCategory::Security => 0,
-                EventCategory::Oom => 1,
-                _ => 2,
-            }] += 1;
-            if category == EventCategory::Security {
-                self.recent.push_back(ctx.now);
-            }
-            patch.events.push(ev);
-        }
-        while self
-            .recent
-            .front()
-            .is_some_and(|t| ctx.now.saturating_since(*t) > WINDOW)
-        {
-            self.recent.pop_front();
-        }
-
-        let mut h = NodeUpdate::new(EntityKind::Host, EntityId::host());
-        match self.kmsg_error {
-            Some(reason) => {
-                for k in [
-                    "security_events_total",
-                    "security_events_per_minute",
-                    "kernel_oom_events_total",
-                ] {
-                    h.push_metric(k, Metric::unavailable(reason));
-                }
-            }
-            None => {
-                h.push_metric("security_events_total", Metric::u64(self.totals[0]));
-                h.push_metric(
-                    "security_events_per_minute",
-                    Metric::u64(self.recent.len() as u64),
-                );
-                h.push_metric("kernel_oom_events_total", Metric::u64(self.totals[1]));
-            }
-        }
+    /// Connection tracking usage, and its per-CPU statistics summed into
+    /// rates (fields this kernel does not have are left out).
+    fn conntrack(&mut self, h: &mut NodeUpdate, now: Timestamp) {
+        let fs = self.env.fs.as_ref();
         self.rates.begin();
         match (
             fs.read_u64("/proc/sys/net/netfilter/nf_conntrack_count"),
@@ -231,14 +173,82 @@ impl Collector for SecurityCollector {
                 ("invalid", "conntrack_invalid_per_second"),
             ] {
                 if let Some(i) = header.iter().position(|h| *h == field) {
-                    let m = self
-                        .rates
-                        .metric(key, sums[i], ctx.now, CounterWidth::Bits64);
+                    let m = self.rates.metric(key, sums[i], now, CounterWidth::Bits64);
                     h.push_metric(key, m);
                 }
             }
         }
         self.rates.sweep();
+    }
+}
+
+/// Security and out-of-memory events counted since rtop started.
+#[derive(Debug, Default)]
+struct Totals {
+    security: u64,
+    oom: u64,
+}
+
+impl Collector for SecurityCollector {
+    fn descriptor(&self) -> Descriptor {
+        Descriptor {
+            id: ID,
+            interval: Duration::from_secs(2),
+            timeout: Duration::from_secs(3),
+            isolation: Isolation::Fast,
+            essential: false,
+            nice: 5,
+        }
+    }
+
+    fn sample(&mut self, ctx: &SampleContext) -> Result<Sample, CollectorError> {
+        if self.boot_time.is_none() {
+            self.boot_time = self
+                .env
+                .fs
+                .read_string("/proc/stat", SMALL)
+                .ok()
+                .and_then(|s| system::proc_stat(&s).boot_time);
+        }
+        let mut patch = ctx.patch(ID);
+        for raw in self.read_records() {
+            let Some(rec) = kmsg::record(&raw) else {
+                continue;
+            };
+            let Some(kind) = kmsg::classify(&rec.message) else {
+                continue;
+            };
+            let ev = self.event(&rec, kind, ctx.now);
+            match ev.category {
+                EventCategory::Security => {
+                    self.totals.security += 1;
+                    self.recent.push_back(ctx.now);
+                }
+                EventCategory::Oom => self.totals.oom += 1,
+                _ => {}
+            }
+            patch.events.push(ev);
+        }
+        while self
+            .recent
+            .front()
+            .is_some_and(|t| ctx.now.saturating_since(*t) > WINDOW)
+        {
+            self.recent.pop_front();
+        }
+        let mut h = NodeUpdate::new(EntityKind::Host, EntityId::host());
+        let counts = [
+            ("security_events_total", self.totals.security),
+            ("security_events_per_minute", self.recent.len() as u64),
+            ("kernel_oom_events_total", self.totals.oom),
+        ];
+        for (k, v) in counts {
+            h.push_metric(
+                k,
+                self.kmsg_error.map_or(Metric::u64(v), Metric::unavailable),
+            );
+        }
+        self.conntrack(&mut h, ctx.now);
         patch.node(h);
         let degraded = self.kmsg_error.map(|r| {
             format!("kernel log unavailable ({r}); needs CAP_SYSLOG when dmesg_restrict=1")
