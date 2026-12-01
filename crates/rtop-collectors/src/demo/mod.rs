@@ -51,7 +51,7 @@ struct Proc {
     rss_mib: u64,
     threads: u64,
     state: char,
-    cgroup: &'static str,
+    cgroup: String,
     io_read_bps: f64,
     io_write_bps: f64,
     // accumulated
@@ -70,30 +70,26 @@ fn scope(id: &str) -> String {
 }
 
 fn procs() -> Vec<Proc> {
-    let p =
-        |pid, ppid, name, cmdline, user, cpu, swing, rss_mib, threads, cgroup: &'static str| Proc {
-            pid,
-            ppid,
-            name,
-            cmdline,
-            user,
-            cpu,
-            swing,
-            rss_mib,
-            threads,
-            state: 'S',
-            cgroup,
-            io_read_bps: 0.0,
-            io_write_bps: 0.0,
-            ticks: 0.0,
-            read_bytes: 0.0,
-            write_bytes: 0.0,
-            faults: 0.0,
-        };
-    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-    let pg = leak(scope(DOCKER_PG));
-    let redis = leak(scope(DOCKER_REDIS));
-    let api = leak(scope(DOCKER_API));
+    let p = |pid, ppid, name, cmdline, user, cpu, swing, rss_mib, threads, cgroup: &str| Proc {
+        pid,
+        ppid,
+        name,
+        cmdline,
+        user,
+        cpu,
+        swing,
+        rss_mib,
+        threads,
+        state: 'S',
+        cgroup: cgroup.to_owned(),
+        io_read_bps: 0.0,
+        io_write_bps: 0.0,
+        ticks: 0.0,
+        read_bytes: 0.0,
+        write_bytes: 0.0,
+        faults: 0.0,
+    };
+    let (pg, redis, api) = (&scope(DOCKER_PG), &scope(DOCKER_REDIS), &scope(DOCKER_API));
     let user = "/user.slice/user-1000.slice/session-2.scope";
     let app = "/user.slice/user-1000.slice/user@1000.service/app.slice/browser.scope";
     // pid, ppid, name, command line, uid, CPU %, swing, RSS MiB, threads, cgroup
@@ -135,29 +131,16 @@ fn procs() -> Vec<Proc> {
         p(3100, 1, "pipewire", "/usr/bin/pipewire", 1000, 0.5, 0.3, 21, 3, user),
         p(3300, 2240, "backup-job", "/usr/local/bin/backup-job --target /mnt/archive", 0, 1.5, 1.0, 64, 2, user),
     ];
-    for (i, w) in [
-        (20u32, "kworker/u32:2-events_unbound"),
-        (21, "kworker/3:1-mm_percpu_wq"),
-        (22, "ksoftirqd/0"),
-        (23, "rcu_preempt"),
-        (24, "kswapd0"),
-        (25, "jbd2/nvme0n1p2-8"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        v.push(p(
-            w.0,
-            2,
-            w.1,
-            "",
-            0,
-            [0.2, 0.1, 0.3, 0.4, 0.0, 0.1][i],
-            0.2,
-            0,
-            1,
-            "/",
-        ));
+    // Kernel threads: pid, name, CPU %.
+    for (pid, name, cpu) in [
+        (20, "kworker/u32:2-events_unbound", 0.2),
+        (21, "kworker/3:1-mm_percpu_wq", 0.1),
+        (22, "ksoftirqd/0", 0.3),
+        (23, "rcu_preempt", 0.4),
+        (24, "kswapd0", 0.0),
+        (25, "jbd2/nvme0n1p2-8", 0.1),
+    ] {
+        v.push(p(pid, 2, name, "", 0, cpu, 0.2, 0, 1, "/"));
     }
     for x in &mut v {
         match x.pid {
@@ -1174,7 +1157,7 @@ impl DemoMachine {
             let members: String = s
                 .procs
                 .iter()
-                .filter(|p| p.cgroup == path)
+                .filter(|p| p.cgroup == *path)
                 .map(|p| format!("{}\n", p.pid))
                 .collect();
             fs.file(&format!("{base}/cgroup.procs"), members);
