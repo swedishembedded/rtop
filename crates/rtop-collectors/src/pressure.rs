@@ -160,3 +160,158 @@ impl PressureCollector {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::support_tests::{host, na, sample, try_sample};
+    use rtop_linux::{KernelError, MemoryKernelFs};
+    use std::sync::Arc;
+
+    fn line(kind: &str, avg: f64, total: u64) -> String {
+        format!("{kind} avg10={avg:.2} avg60=0.50 avg300=0.25 total={total}\n")
+    }
+
+    fn machine(total: u64) -> Arc<MemoryKernelFs> {
+        let fs = MemoryKernelFs::new();
+        fs.file("/proc/pressure/cpu", line("some", 1.5, total))
+            .file(
+                "/proc/pressure/memory",
+                line("some", 2.5, total) + &line("full", 3.5, total),
+            )
+            .file(
+                "/proc/pressure/io",
+                line("some", 4.5, total) + &line("full", 5.5, total),
+            );
+        Arc::new(fs)
+    }
+
+    fn collector(fs: &Arc<MemoryKernelFs>) -> PressureCollector {
+        PressureCollector::new(Env::simulated(fs.clone(), Arc::default()))
+    }
+
+    #[test]
+    fn averages_are_published_per_resource_and_kind() {
+        let fs = machine(0);
+        let g = sample(&mut collector(&fs), 1);
+        let h = host(&g);
+        assert_eq!(
+            [
+                "psi_cpu_some_avg10",
+                "psi_cpu_some_avg60",
+                "psi_cpu_some_avg300",
+                "psi_memory_some_avg10",
+                "psi_memory_full_avg10",
+                "psi_io_some_avg10",
+                "psi_io_full_avg10",
+            ]
+            .map(|k| h.f64(k)),
+            [
+                Some(1.5),
+                Some(0.5),
+                Some(0.25),
+                Some(2.5),
+                Some(3.5),
+                Some(4.5),
+                Some(5.5)
+            ]
+        );
+        // The first sample has no baseline for the stall rate.
+        assert_eq!(
+            h.metric("psi_io_full_stall_percent").copied(),
+            na(Unavailable::Pending)
+        );
+    }
+
+    #[test]
+    fn a_kernel_without_cpu_full_says_unsupported() {
+        let fs = machine(0);
+        let g = sample(&mut collector(&fs), 1);
+        for key in [
+            "psi_cpu_full_avg10",
+            "psi_cpu_full_avg60",
+            "psi_cpu_full_avg300",
+            "psi_cpu_full_stall_percent",
+        ] {
+            assert_eq!(
+                host(&g).metric(key).copied(),
+                na(Unavailable::Unsupported),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn stall_percent_is_stall_time_over_wall_time_capped_at_a_hundred() {
+        let fs = machine(1_000_000);
+        let mut c = collector(&fs);
+        sample(&mut c, 1);
+        // Over 2 s: cpu stalled 1 s (50 %), memory 4 s (more than all of it).
+        fs.file("/proc/pressure/cpu", line("some", 1.5, 2_000_000))
+            .file(
+                "/proc/pressure/memory",
+                line("some", 2.5, 5_000_000) + &line("full", 3.5, 1_000_000),
+            );
+        let g = sample(&mut c, 3);
+        let h = host(&g);
+        assert_eq!(h.f64("psi_cpu_some_stall_percent"), Some(50.0));
+        assert_eq!(h.f64("psi_memory_some_stall_percent"), Some(100.0));
+        assert_eq!(h.f64("psi_memory_full_stall_percent"), Some(0.0));
+        assert_eq!(h.f64("psi_io_some_stall_percent"), Some(0.0));
+        // The stall counter going backwards is a reset, not a negative rate.
+        fs.file("/proc/pressure/cpu", line("some", 1.5, 10));
+        let g = sample(&mut c, 4);
+        assert_eq!(
+            host(&g).metric("psi_cpu_some_stall_percent").copied(),
+            na(Unavailable::CounterReset)
+        );
+    }
+
+    #[test]
+    fn a_resource_that_cannot_be_read_is_marked_and_the_rest_published() {
+        for (broken, keys, intact) in [
+            (
+                "cpu",
+                ["psi_cpu_some_avg10", "psi_cpu_full_stall_percent"],
+                "psi_io_full_avg10",
+            ),
+            (
+                "memory",
+                ["psi_memory_some_avg60", "psi_memory_full_avg300"],
+                "psi_cpu_some_avg10",
+            ),
+            (
+                "io",
+                ["psi_io_some_avg10", "psi_io_full_stall_percent"],
+                "psi_memory_full_avg10",
+            ),
+        ] {
+            let fs = machine(0);
+            fs.fail(
+                &format!("/proc/pressure/{broken}"),
+                KernelError::PermissionDenied,
+            );
+            let g = sample(&mut collector(&fs), 1);
+            let h = host(&g);
+            for key in keys {
+                assert_eq!(
+                    h.metric(key).copied(),
+                    na(Unavailable::PermissionDenied),
+                    "{broken} {key}"
+                );
+            }
+            assert!(
+                matches!(h.metric(intact), Some(Metric::Valid(_))),
+                "{broken} unreadable, {intact} published"
+            );
+        }
+    }
+
+    #[test]
+    fn a_kernel_without_psi_is_unavailable_with_the_reason() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        let e = try_sample(&mut collector(&fs), 1).unwrap_err();
+        assert_eq!(e.reason, Unavailable::Unsupported);
+        assert!(e.detail.contains("CONFIG_PSI"), "{}", e.detail);
+    }
+}
