@@ -52,6 +52,8 @@ pub mod security;
 pub mod sensors;
 pub mod sockets;
 pub mod storage;
+#[cfg(test)]
+mod support_tests;
 mod totals;
 
 /// How a collector must be isolated from the rest of the runtime.
