@@ -42,8 +42,13 @@ pub fn accent() -> Style {
     Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
 }
 
+/// Bold background-coloured text on `bg`: logos, modes, keys and badges.
+pub fn badge(bg: Color) -> Style {
+    Style::default().fg(BG).bg(bg).add_modifier(Modifier::BOLD)
+}
+
 pub fn key() -> Style {
-    Style::default().fg(BG).bg(DIM).add_modifier(Modifier::BOLD)
+    badge(DIM)
 }
 
 /// The load scale for a share of capacity (0–100): green for the lower

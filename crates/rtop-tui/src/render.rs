@@ -6,7 +6,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use rtop_app::state::Mode;
@@ -53,13 +53,7 @@ pub fn render(f: &mut Frame, s: &AppState, g: &SystemGraph, hits: &mut HitMap) {
 fn header(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
     let s = c.s;
     let mut spans = vec![
-        Span::styled(
-            " rtop ",
-            Style::default()
-                .fg(theme::BG)
-                .bg(theme::ACCENT)
-                .add_modifier(Modifier::BOLD),
-        ),
+        Span::styled(" rtop ", theme::badge(theme::ACCENT)),
         Span::raw(" "),
     ];
     let host = c
@@ -67,117 +61,26 @@ fn header(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
         .and_then(|h| h.text("hostname"))
         .unwrap_or("?")
         .to_owned();
-    let mut x = area.x + 7;
-    // The Nodes tab exists only inside a Slurm job (or while it is open).
-    let cluster =
-        c.g.nodes_of(rtop_core::EntityKind::ClusterNode)
-            .next()
-            .is_some()
-            || s.location.view == View::Nodes;
-    let views: Vec<View> = View::ALL
-        .into_iter()
-        .chain(cluster.then_some(View::Nodes))
-        .collect();
-    let tabs_w: usize = views.iter().map(|v| v.title().len() + 4).sum();
-    // Host name, uptime and the LIVE/PAUSED/EMERGENCY badge must always
-    // stay visible: fall back to digit-only tabs when they would not fit.
-    let up_w = c
-        .h("uptime_seconds")
-        .map_or(0, |u| format_duration_secs(u).len() + 4);
-    let right_need = host.width() + 1 + up_w + 12;
-    let short_w: usize = views.iter().map(|v| v.short().len() + 4).sum();
-    let (full, short) = (
-        (area.width as usize) >= 7 + tabs_w + right_need,
-        (area.width as usize) >= 7 + short_w + right_need,
-    );
-    if s.location.inspect.is_some() {
-        let back = Span::styled(" ← back ", theme::key());
-        hits.push(
-            Rect {
-                x,
-                y: area.y,
-                width: 8,
-                height: 1,
-            },
-            Hit::Back,
-        );
-        x += 9;
-        spans.push(back);
-        spans.push(Span::raw(" "));
-        spans.push(Span::styled(
-            format!("{} › ", s.location.view.title()),
-            theme::dim(),
-        ));
-        let label = s
-            .location
-            .inspect
-            .as_ref()
-            .map(|id| rtop_app::project::label_of(c.g, id))
-            .unwrap_or_default();
-        spans.push(Span::styled(label, theme::title()));
-        let _ = x;
+    let up = c.h("uptime_seconds").map(format_duration_secs);
+    let x = area.x + 7;
+    if let Some(id) = &s.location.inspect {
+        hits.push(Rect::new(x, area.y, 8, 1), Hit::Back);
+        spans.extend([
+            Span::styled(" ← back ", theme::key()),
+            Span::raw(" "),
+            Span::styled(format!("{} › ", s.location.view.title()), theme::dim()),
+            Span::styled(rtop_app::project::label_of(c.g, id), theme::title()),
+        ]);
     } else {
-        for v in views {
-            let active = v == s.location.view;
-            let label = if full {
-                format!("{} {}", v.key(), v.title())
-            } else if short {
-                format!("{} {}", v.key(), v.short())
-            } else {
-                format!("{}", v.key())
-            };
-            let w = label.width() as u16 + 2;
-            let st = if active {
-                Style::default()
-                    .fg(theme::BG)
-                    .bg(theme::TEXT)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                theme::dim()
-            };
-            spans.push(Span::styled(format!(" {label} "), st));
-            hits.push(
-                Rect {
-                    x,
-                    y: area.y,
-                    width: w,
-                    height: 1,
-                },
-                Hit::Tab(v),
-            );
-            x += w;
-        }
+        // Host name, uptime and the state badge must always stay visible.
+        let right_need = host.width() + 1 + up.as_ref().map_or(0, |u| u.len() + 4) + 12;
+        let room = (area.width as usize).saturating_sub(7 + right_need);
+        spans.extend(tabs(c, Rect { x, ..area }, room, hits));
     }
-    let state = if s.emergency {
-        Span::styled(
-            " EMERGENCY ",
-            Style::default()
-                .fg(theme::BG)
-                .bg(theme::BAD)
-                .add_modifier(Modifier::BOLD),
-        )
-    } else if s.paused {
-        Span::styled(
-            " PAUSED ",
-            Style::default()
-                .fg(theme::BG)
-                .bg(theme::WARN)
-                .add_modifier(Modifier::BOLD),
-        )
-    } else {
-        Span::styled(
-            format!(" LIVE {}s ", s.interval_scale),
-            Style::default().fg(theme::GOOD),
-        )
-    };
-    let up = c
-        .h("uptime_seconds")
-        .map(format_duration_secs)
-        .unwrap_or_default();
-    let right = vec![
+    let right = [
         Span::styled(format!("{host} "), theme::title()),
-        Span::styled(format!("up {up} "), theme::dim()),
-        state,
+        Span::styled(format!("up {} ", up.unwrap_or_default()), theme::dim()),
+        state_badge(s),
     ];
     let used: usize = spans.iter().map(|s| s.content.width()).sum();
     let right_w: usize = right.iter().map(|s| s.content.width()).sum();
@@ -189,6 +92,64 @@ fn header(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
         Paragraph::new(Line::from(spans)).style(Style::default().bg(theme::PANEL)),
         area,
     );
+}
+
+/// One tab per view from `area.x`, titled in full, shortened or as the
+/// bare key, whichever fits `room` columns.
+fn tabs(c: &Ctx<'_>, area: Rect, room: usize, hits: &mut HitMap) -> Vec<Span<'static>> {
+    let s = c.s;
+    // The Nodes tab exists only inside a Slurm job (or while it is open).
+    let cluster =
+        c.g.nodes_of(rtop_core::EntityKind::ClusterNode)
+            .next()
+            .is_some()
+            || s.location.view == View::Nodes;
+    let views: Vec<View> = View::ALL
+        .into_iter()
+        .chain(cluster.then_some(View::Nodes))
+        .collect();
+    let width = |title: fn(View) -> &'static str| -> usize {
+        views.iter().map(|v| title(*v).len() + 4).sum()
+    };
+    let title: Option<fn(View) -> &'static str> = if width(View::title) <= room {
+        Some(View::title)
+    } else if width(View::short) <= room {
+        Some(View::short)
+    } else {
+        None
+    };
+    let mut x = area.x;
+    let mut spans = Vec::new();
+    for v in views {
+        let label = match title {
+            Some(t) => format!("{} {}", v.key(), t(v)),
+            None => format!("{}", v.key()),
+        };
+        let w = label.width() as u16 + 2;
+        let st = if v == s.location.view {
+            theme::badge(theme::TEXT)
+        } else {
+            theme::dim()
+        };
+        spans.push(Span::styled(format!(" {label} "), st));
+        hits.push(Rect::new(x, area.y, w, 1), Hit::Tab(v));
+        x += w;
+    }
+    spans
+}
+
+/// LIVE with the interval scale, PAUSED or EMERGENCY.
+fn state_badge(s: &AppState) -> Span<'static> {
+    if s.emergency {
+        Span::styled(" EMERGENCY ", theme::badge(theme::BAD))
+    } else if s.paused {
+        Span::styled(" PAUSED ", theme::badge(theme::WARN))
+    } else {
+        Span::styled(
+            format!(" LIVE {}s ", s.interval_scale),
+            Style::default().fg(theme::GOOD),
+        )
+    }
 }
 
 fn status(f: &mut Frame, area: Rect, c: &Ctx<'_>) {
@@ -204,16 +165,7 @@ fn status(f: &mut Frame, area: Rect, c: &Ctx<'_>) {
         Mode::Command { .. } => (" COMMAND ".into(), theme::MAGENTA),
         Mode::Visual { .. } => (" VISUAL ".into(), theme::WARN),
     };
-    let mut spans = vec![
-        Span::styled(
-            badge,
-            Style::default()
-                .fg(theme::BG)
-                .bg(color)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::raw(" "),
-    ];
+    let mut spans = vec![Span::styled(badge, theme::badge(color)), Span::raw(" ")];
     let prompt = match &s.mode {
         Mode::Search { backward, input } => {
             Some(format!("{}{input}", if *backward { '?' } else { '/' }))
