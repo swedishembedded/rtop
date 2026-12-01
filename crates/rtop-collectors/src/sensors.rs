@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use rtop_core::counter::RateTracker;
 use rtop_core::{
-    CollectorId, EdgeKind, EntityId, EntityKind, Metric, NodeUpdate, Scope, Unavailable,
+    CollectorId, EdgeKind, EntityId, EntityKind, GraphPatch, Metric, NodeUpdate, Scope, Timestamp,
+    Unavailable,
 };
 use rtop_linux::fs::{KernelFs, KernelFsExt};
 
@@ -158,208 +159,18 @@ impl Collector for SensorCollector {
     }
 
     fn sample(&mut self, ctx: &SampleContext) -> Result<Sample, CollectorError> {
-        let (fs, clock) = (self.env.fs.clone(), self.env.clock.clone());
-        let fs = fs.as_ref();
         let mut patch = ctx
             .patch(ID)
             .complete(Scope::Nodes(EntityKind::Sensor))
             .complete(Scope::Nodes(EntityKind::Battery))
             .complete(Scope::Nodes(EntityKind::PowerSupply))
             .complete(Scope::Edges(EdgeKind::Measures));
-        let mut hottest: Option<(f64, String)> = None;
         self.rates.begin();
-
-        // Sensor names, labels and thresholds are static: they are
-        // discovered every DISCOVERY_REFRESH passes; each sample then reads
-        // only the live `*_input` (and alarm) attributes.
-        if self.specs_age == 0 || self.specs_age >= DISCOVERY_REFRESH {
-            self.specs = discover_hwmon(fs);
-            self.specs_age = 0;
-        }
-        self.specs_age += 1;
-        let pass = self.specs_age;
-        for sp in &mut self.specs {
-            let mut n = NodeUpdate::new(EntityKind::Sensor, sp.id.clone())
-                .text("name", &format!("{} {}", sp.chip_key, sp.label))
-                .text("chip", &sp.chip_key)
-                .text("label", &sp.label)
-                .attr("sensor_kind", sp.kind)
-                .attr("unit", sp.unit);
-            let value = match (&sp.last, sp.slow && !pass.is_multiple_of(SLOW_EVERY)) {
-                (Some(last), true) => *last,
-                _ => {
-                    let started = clock.now();
-                    let v = fs
-                        .read_i64(&sp.input)
-                        .map(|v| v as f64 * sp.scale)
-                        .map_err(|e| crate::unavailable_from(&e));
-                    sp.slow = clock.now().saturating_since(started) > SLOW_READ;
-                    sp.last = Some(v);
-                    v
-                }
-            };
-            match &value {
-                Ok(v) => n.push_metric("value", Metric::f64(*v)),
-                Err(e) => n.push_metric("value", Metric::unavailable(*e)),
-            }
-            for (key, v) in [("max", sp.max), ("critical", sp.crit), ("min", sp.min)] {
-                if let Some(v) = v {
-                    n.push_metric(key, Metric::f64(v));
-                }
-            }
-            if let Some(path) = &sp.alarm
-                && let Ok(a) = fs.read_u64(path)
-            {
-                n = n.attr("alarm", a != 0);
-            }
-            if let (Ok(v), "temperature") = (value, sp.kind)
-                && hottest.as_ref().is_none_or(|(h, _)| v > *h)
-            {
-                hottest = Some((v, format!("{} {}", sp.chip_key, sp.label)));
-            }
-            patch.node(n);
-        }
-
-        for z in sorted_dir(fs, "/sys/class/thermal")
-            .into_iter()
-            .filter(|z| z.starts_with("thermal_zone"))
-        {
-            let base = format!("/sys/class/thermal/{z}");
-            // A zone with its own hwmon device is already a hwmon sensor;
-            // reading it twice doubles a slow ACPI/EC query.
-            if sorted_dir(fs, &base).iter().any(|e| e.starts_with("hwmon")) {
-                continue;
-            }
-            let ty = fs
-                .read_attr(&format!("{base}/type"))
-                .unwrap_or_else(|_| z.clone());
-            let mut n = NodeUpdate::new(
-                EntityKind::Sensor,
-                EntityId::new(EntityKind::Sensor, format_args!("thermal/{z}")),
-            )
-            .text("name", &ty)
-            .text("chip", "thermal")
-            .text("label", &ty)
-            .attr("sensor_kind", "temperature")
-            .attr("unit", "celsius");
-            match fs.read_i64(&format!("{base}/temp")) {
-                Ok(v) => n.push_metric("value", Metric::f64(v as f64 / 1000.0)),
-                Err(e) => n.push_metric("value", Metric::unavailable(crate::unavailable_from(&e))),
-            }
-            patch.node(n);
-        }
-
-        // RAPL: energy counters -> average power over the sample interval.
-        let mut package_power = None;
-        for domain in &rapl::domains(fs) {
-            let id = EntityId::new(EntityKind::Sensor, format_args!("rapl/{}", domain.zone));
-            let m = rapl::power(fs, domain, &mut self.rates, domain.zone.clone(), ctx.now);
-            if domain.is_primary_package() {
-                package_power = m.as_f64().map(|p| package_power.unwrap_or(0.0) + p);
-            }
-            let mut n = NodeUpdate::new(EntityKind::Sensor, id)
-                .text("name", &format!("RAPL {} ({})", domain.name, domain.zone))
-                .text("chip", "rapl")
-                .text("label", &domain.name)
-                .attr("sensor_kind", "power")
-                .attr("unit", "watts");
-            n.push_metric("value", m);
-            patch.node(n);
-        }
+        let hottest = self.hwmon(&mut patch);
+        thermal_zones(self.env.fs.as_ref(), &mut patch);
+        let package_power = self.rapl(&mut patch, ctx.now);
         self.rates.sweep();
-
-        let mut on_battery = None;
-        for ps in sorted_dir(fs, "/sys/class/power_supply") {
-            let base = format!("/sys/class/power_supply/{ps}");
-            let ty = fs.read_attr(&format!("{base}/type")).unwrap_or_default();
-            let num = |f: &str| fs.read_i64(&format!("{base}/{f}")).ok();
-            if ty == "Battery" {
-                let id = EntityId::new(EntityKind::Battery, &ps);
-                let mut n = NodeUpdate::new(EntityKind::Battery, id).text("name", &ps);
-                for (attr, key) in [
-                    ("status", "status"),
-                    ("manufacturer", "manufacturer"),
-                    ("model_name", "model"),
-                    ("technology", "technology"),
-                    ("capacity_level", "capacity_level"),
-                ] {
-                    if let Ok(v) = fs.read_attr(&format!("{base}/{attr}")) {
-                        n = n.text(key, v.trim());
-                    }
-                }
-                let status = fs.read_attr(&format!("{base}/status")).unwrap_or_default();
-                let opt = |v: Option<i64>, scale: f64| {
-                    v.map_or(Metric::unavailable(Unavailable::Unsupported), |v| {
-                        Metric::f64(v as f64 * scale)
-                    })
-                };
-                n.push_metric("capacity_percent", opt(num("capacity"), 1.0));
-                n.push_metric("energy_now_wh", opt(num("energy_now"), 1e-6));
-                n.push_metric("energy_full_wh", opt(num("energy_full"), 1e-6));
-                n.push_metric(
-                    "energy_full_design_wh",
-                    opt(num("energy_full_design"), 1e-6),
-                );
-                n.push_metric("charge_now_ah", opt(num("charge_now"), 1e-6));
-                n.push_metric("charge_full_ah", opt(num("charge_full"), 1e-6));
-                n.push_metric("voltage_v", opt(num("voltage_now"), 1e-6));
-                n.push_metric("current_a", opt(num("current_now"), 1e-6));
-                n.push_metric("cycle_count", opt(num("cycle_count"), 1.0));
-                // Power: reported directly, or V*I. Health: full / design.
-                let power = num("power_now").map(|p| p as f64 * 1e-6).or_else(|| {
-                    num("voltage_now")
-                        .zip(num("current_now"))
-                        .map(|(v, i)| (v as f64 * 1e-6) * (i as f64 * 1e-6).abs())
-                });
-                n.push_metric(
-                    "power_w",
-                    power.map_or(Metric::unavailable(Unavailable::Unsupported), Metric::f64),
-                );
-                let health = num("energy_full")
-                    .zip(num("energy_full_design"))
-                    .or_else(|| num("charge_full").zip(num("charge_full_design")))
-                    .filter(|(_, d)| *d > 0)
-                    .map(|(f, d)| 100.0 * f as f64 / d as f64);
-                n.push_metric(
-                    "health_percent",
-                    health.map_or(Metric::unavailable(Unavailable::Unsupported), Metric::f64),
-                );
-                // Remaining time from like quantities only (Wh / W or Ah / A).
-                let remaining = match status.as_str() {
-                    "Discharging" => num("energy_now")
-                        .zip(power.map(|p| p / 1e-6))
-                        .map(|(e, p)| e as f64 / p)
-                        .or_else(|| {
-                            num("charge_now")
-                                .zip(num("current_now"))
-                                .map(|(c, i)| c as f64 / (i as f64).abs())
-                        }),
-                    _ => None,
-                };
-                n.push_metric(
-                    "time_remaining_seconds",
-                    remaining
-                        .filter(|r| r.is_finite() && *r > 0.0)
-                        .map_or(Metric::unavailable(Unavailable::NotMeasurable), |h| {
-                            Metric::f64(h * 3600.0)
-                        }),
-                );
-                patch.node(n);
-                on_battery = Some(status == "Discharging");
-            } else if ty == "Mains" || ty == "USB" {
-                let online = num("online").map(|v| v == 1);
-                let mut n = NodeUpdate::new(
-                    EntityKind::PowerSupply,
-                    EntityId::new(EntityKind::PowerSupply, &ps),
-                )
-                .text("name", &ps)
-                .attr("supply_type", ty);
-                if let Some(o) = online {
-                    n = n.attr("online", o);
-                }
-                patch.node(n);
-            }
-        }
+        let on_battery = power_supplies(self.env.fs.as_ref(), &mut patch);
         let mut h = NodeUpdate::new(EntityKind::Host, EntityId::host());
         if let Some((t, label)) = hottest {
             h = h
@@ -378,6 +189,214 @@ impl Collector for SensorCollector {
             degraded: None,
         })
     }
+}
+
+impl SensorCollector {
+    /// Every hwmon sensor; the hottest temperature and its name.
+    ///
+    /// Sensor names, labels and thresholds are static: they are discovered
+    /// every DISCOVERY_REFRESH passes; each sample then reads only the live
+    /// `*_input` (and alarm) attributes.
+    fn hwmon(&mut self, patch: &mut GraphPatch) -> Option<(f64, String)> {
+        let (fs, clock) = (self.env.fs.clone(), self.env.clock.clone());
+        let fs = fs.as_ref();
+        if self.specs_age == 0 || self.specs_age >= DISCOVERY_REFRESH {
+            self.specs = discover_hwmon(fs);
+            self.specs_age = 0;
+        }
+        self.specs_age += 1;
+        let pass = self.specs_age;
+        let mut hottest: Option<(f64, String)> = None;
+        for sp in &mut self.specs {
+            let name = format!("{} {}", sp.chip_key, sp.label);
+            let mut n = NodeUpdate::new(EntityKind::Sensor, sp.id.clone())
+                .text("name", &name)
+                .text("chip", &sp.chip_key)
+                .text("label", &sp.label)
+                .attr("sensor_kind", sp.kind)
+                .attr("unit", sp.unit);
+            let value = match (&sp.last, sp.slow && !pass.is_multiple_of(SLOW_EVERY)) {
+                (Some(last), true) => *last,
+                _ => {
+                    let started = clock.now();
+                    let v = fs
+                        .read_i64(&sp.input)
+                        .map(|v| v as f64 * sp.scale)
+                        .map_err(|e| crate::unavailable_from(&e));
+                    sp.slow = clock.now().saturating_since(started) > SLOW_READ;
+                    sp.last = Some(v);
+                    v
+                }
+            };
+            n.push_metric("value", value.map_or_else(Metric::unavailable, Metric::f64));
+            for (key, v) in [("max", sp.max), ("critical", sp.crit), ("min", sp.min)] {
+                if let Some(v) = v {
+                    n.push_metric(key, Metric::f64(v));
+                }
+            }
+            if let Some(a) = sp.alarm.as_ref().and_then(|path| fs.read_u64(path).ok()) {
+                n = n.attr("alarm", a != 0);
+            }
+            if let (Ok(v), "temperature") = (value, sp.kind)
+                && hottest.as_ref().is_none_or(|(h, _)| v > *h)
+            {
+                hottest = Some((v, name));
+            }
+            patch.node(n);
+        }
+        hottest
+    }
+
+    /// RAPL energy counters as average power over the sample interval; the
+    /// processor's power, summed over its primary packages.
+    fn rapl(&mut self, patch: &mut GraphPatch, now: Timestamp) -> Option<f64> {
+        let fs = self.env.fs.as_ref();
+        let mut package_power = None;
+        for domain in &rapl::domains(fs) {
+            let id = EntityId::new(EntityKind::Sensor, format_args!("rapl/{}", domain.zone));
+            let m = rapl::power(fs, domain, &mut self.rates, domain.zone.clone(), now);
+            if domain.is_primary_package() {
+                package_power = m.as_f64().map(|p| package_power.unwrap_or(0.0) + p);
+            }
+            let mut n = NodeUpdate::new(EntityKind::Sensor, id)
+                .text("name", &format!("RAPL {} ({})", domain.name, domain.zone))
+                .text("chip", "rapl")
+                .text("label", &domain.name)
+                .attr("sensor_kind", "power")
+                .attr("unit", "watts");
+            n.push_metric("value", m);
+            patch.node(n);
+        }
+        package_power
+    }
+}
+
+/// Thermal zones without a hwmon device of their own (those are hwmon
+/// sensors already; reading them twice doubles a slow ACPI/EC query).
+fn thermal_zones(fs: &dyn KernelFs, patch: &mut GraphPatch) {
+    let zones = sorted_dir(fs, "/sys/class/thermal");
+    for z in zones.iter().filter(|z| z.starts_with("thermal_zone")) {
+        let base = format!("/sys/class/thermal/{z}");
+        if sorted_dir(fs, &base).iter().any(|e| e.starts_with("hwmon")) {
+            continue;
+        }
+        let ty = fs
+            .read_attr(&format!("{base}/type"))
+            .unwrap_or_else(|_| z.clone());
+        let id = EntityId::new(EntityKind::Sensor, format_args!("thermal/{z}"));
+        let mut n = NodeUpdate::new(EntityKind::Sensor, id)
+            .text("name", &ty)
+            .text("chip", "thermal")
+            .text("label", &ty)
+            .attr("sensor_kind", "temperature")
+            .attr("unit", "celsius");
+        let temp = fs.read_i64(&format!("{base}/temp"));
+        n.push_metric(
+            "value",
+            temp.map_or_else(
+                |e| Metric::unavailable(crate::unavailable_from(&e)),
+                |v| Metric::f64(v as f64 / 1000.0),
+            ),
+        );
+        patch.node(n);
+    }
+}
+
+/// Batteries and mains or USB supplies; whether the last battery seen is
+/// discharging.
+fn power_supplies(fs: &dyn KernelFs, patch: &mut GraphPatch) -> Option<bool> {
+    let mut on_battery = None;
+    for ps in sorted_dir(fs, "/sys/class/power_supply") {
+        let base = format!("/sys/class/power_supply/{ps}");
+        let ty = fs.read_attr(&format!("{base}/type")).unwrap_or_default();
+        if ty == "Battery" {
+            let (node, discharging) = battery(fs, &base, &ps);
+            patch.node(node);
+            on_battery = Some(discharging);
+        } else if ty == "Mains" || ty == "USB" {
+            let mut n = NodeUpdate::new(
+                EntityKind::PowerSupply,
+                EntityId::new(EntityKind::PowerSupply, &ps),
+            )
+            .text("name", &ps)
+            .attr("supply_type", ty);
+            if let Ok(o) = fs.read_i64(&format!("{base}/online")) {
+                n = n.attr("online", o == 1);
+            }
+            patch.node(n);
+        }
+    }
+    on_battery
+}
+
+/// A battery: charge, energy, power, health and time left; whether it is
+/// discharging.
+fn battery(fs: &dyn KernelFs, base: &str, ps: &str) -> (NodeUpdate, bool) {
+    let num = |f: &str| fs.read_i64(&format!("{base}/{f}")).ok();
+    let mut n = NodeUpdate::new(EntityKind::Battery, EntityId::new(EntityKind::Battery, ps))
+        .text("name", ps);
+    for (attr, key) in [
+        ("status", "status"),
+        ("manufacturer", "manufacturer"),
+        ("model_name", "model"),
+        ("technology", "technology"),
+        ("capacity_level", "capacity_level"),
+    ] {
+        if let Ok(v) = fs.read_attr(&format!("{base}/{attr}")) {
+            n = n.text(key, v.trim());
+        }
+    }
+    let status = fs.read_attr(&format!("{base}/status")).unwrap_or_default();
+    let opt = |v: Option<f64>| v.map_or(Metric::unavailable(Unavailable::Unsupported), Metric::f64);
+    for (key, file, scale) in [
+        ("capacity_percent", "capacity", 1.0),
+        ("energy_now_wh", "energy_now", 1e-6),
+        ("energy_full_wh", "energy_full", 1e-6),
+        ("energy_full_design_wh", "energy_full_design", 1e-6),
+        ("charge_now_ah", "charge_now", 1e-6),
+        ("charge_full_ah", "charge_full", 1e-6),
+        ("voltage_v", "voltage_now", 1e-6),
+        ("current_a", "current_now", 1e-6),
+        ("cycle_count", "cycle_count", 1.0),
+    ] {
+        n.push_metric(key, opt(num(file).map(|v| v as f64 * scale)));
+    }
+    // Power: reported directly, or V*I. Health: full / design.
+    let power = num("power_now").map(|p| p as f64 * 1e-6).or_else(|| {
+        num("voltage_now")
+            .zip(num("current_now"))
+            .map(|(v, i)| (v as f64 * 1e-6) * (i as f64 * 1e-6).abs())
+    });
+    n.push_metric("power_w", opt(power));
+    let health = num("energy_full")
+        .zip(num("energy_full_design"))
+        .or_else(|| num("charge_full").zip(num("charge_full_design")))
+        .filter(|(_, d)| *d > 0)
+        .map(|(f, d)| 100.0 * f as f64 / d as f64);
+    n.push_metric("health_percent", opt(health));
+    // Remaining time from like quantities only (Wh / W or Ah / A).
+    let discharging = status == "Discharging";
+    let remaining = discharging
+        .then(|| {
+            num("energy_now")
+                .zip(power.map(|p| p / 1e-6))
+                .map(|(e, p)| e as f64 / p)
+                .or_else(|| {
+                    num("charge_now")
+                        .zip(num("current_now"))
+                        .map(|(c, i)| c as f64 / (i as f64).abs())
+                })
+        })
+        .flatten();
+    n.push_metric(
+        "time_remaining_seconds",
+        remaining
+            .filter(|r| r.is_finite() && *r > 0.0)
+            .map_or(Metric::unavailable(Unavailable::NotMeasurable), |h| {
+                Metric::f64(h * 3600.0)
+            }),
+    );
+    (n, discharging)
 }
 
 #[cfg(test)]

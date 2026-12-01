@@ -65,12 +65,12 @@ panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9146
+lines = 9157
 decisions = 376
-conditions = 450
-cyclomatic = 1158
-cognitive = 1190
-duplicate_tokens = 2422
+conditions = 449
+cyclomatic = 1160
+cognitive = 1179
+duplicate_tokens = 2411
 panics = 65
 unsafe_blocks = 0
 
@@ -477,11 +477,11 @@ conditions = 3
 params = 1
 
 [[allow.function]]
-id = "rtop_collectors::sensors::<SensorCollector as Collector>::sample"
-cyclomatic = 30
-cognitive = 49
-nesting = 5
-statements = 94
+id = "rtop_collectors::sensors::SensorCollector::hwmon"
+cyclomatic = 11
+cognitive = 16
+nesting = 3
+statements = 27
 conditions = 2
 params = 1
 
