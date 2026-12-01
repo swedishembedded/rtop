@@ -6,10 +6,19 @@
 //! iproute2) on the live machine. Exact agreement where both read the same
 //! kernel value; metric-specific tolerances where the system moves between
 //! the two observations. A missing reference tool skips its comparison.
+//! The comparisons run one at a time: each spawns processes, which would
+//! move the counts its siblings observe.
 
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard};
 
 use serde_json::Value;
+
+/// Held for the whole of a comparison.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static LIVE: Mutex<()> = Mutex::new(());
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn stats() -> Value {
     let out = Command::new(env!("CARGO_BIN_EXE_rtop"))
@@ -38,6 +47,7 @@ fn host(doc: &Value) -> &Value {
 
 #[test]
 fn memory_total_matches_free_exactly() {
+    let _live = one_at_a_time();
     let Some(free) = tool("free", &["-b"]) else {
         return;
     };
@@ -55,6 +65,7 @@ fn memory_total_matches_free_exactly() {
 
 #[test]
 fn logical_cpus_match_nproc_all() {
+    let _live = one_at_a_time();
     let Some(n) = tool("nproc", &["--all"]) else {
         return;
     };
@@ -72,6 +83,7 @@ fn logical_cpus_match_nproc_all() {
 
 #[test]
 fn root_filesystem_capacity_matches_df() {
+    let _live = one_at_a_time();
     let Some(df) = tool("df", &["-B1", "--output=size,avail", "/"]) else {
         return;
     };
@@ -101,6 +113,7 @@ fn root_filesystem_capacity_matches_df() {
 
 #[test]
 fn listening_tcp_sockets_match_ss() {
+    let _live = one_at_a_time();
     let Some(ss) = tool("ss", &["-H", "-t", "-l", "-n"]) else {
         return;
     };
@@ -115,6 +128,7 @@ fn listening_tcp_sockets_match_ss() {
 
 #[test]
 fn process_count_matches_ps() {
+    let _live = one_at_a_time();
     let Some(ps) = tool("ps", &["-e", "-o", "pid="]) else {
         return;
     };
