@@ -178,6 +178,9 @@ pub(super) type Fn2<A, B> = unsafe extern "C" fn(Device, *mut A, *mut B) -> Ret;
 pub(super) type FnArg<A> = unsafe extern "C" fn(Device, c_int, *mut A) -> Ret;
 pub(super) type FnStr = unsafe extern "C" fn(Device, *mut c_char, c_uint) -> Ret;
 pub(super) type FnProcs = unsafe extern "C" fn(Device, *mut c_uint, *mut ProcessInfo) -> Ret;
+pub(super) type FnFields = unsafe extern "C" fn(Device, c_int, *mut FieldValue) -> Ret;
+pub(super) type FnProcessUtil =
+    unsafe extern "C" fn(Device, *mut ProcessUtilization, *mut c_uint, u64) -> Ret;
 
 /// Resolved entry points. Only identity is mandatory; everything else
 /// is optional so an older driver still yields what it supports.
@@ -223,7 +226,7 @@ pub(super) struct Fns {
     pub(super) decoder: Option<Fn2<c_uint, c_uint>>,
     pub(super) pcie_gen: Option<Fn0<c_uint>>,
     pub(super) pcie_width: Option<Fn0<c_uint>>,
-    pub(super) fields: Option<unsafe extern "C" fn(Device, c_int, *mut FieldValue) -> Ret>,
+    pub(super) fields: Option<FnFields>,
     pub(super) brand: Option<Fn0<c_uint>>,
     pub(super) numa_node: Option<Fn0<c_uint>>,
     pub(super) gsp_version: Option<unsafe extern "C" fn(Device, *mut c_char) -> Ret>,
@@ -233,8 +236,7 @@ pub(super) struct Fns {
     pub(super) energy: Option<Fn0<u64>>,
     pub(super) compute_procs: Option<FnProcs>,
     pub(super) graphics_procs: Option<FnProcs>,
-    pub(super) process_util:
-        Option<unsafe extern "C" fn(Device, *mut ProcessUtilization, *mut c_uint, u64) -> Ret>,
+    pub(super) process_util: Option<FnProcessUtil>,
 }
 
 /// Resolves `name` through `lookup` as a function pointer of type `T`.

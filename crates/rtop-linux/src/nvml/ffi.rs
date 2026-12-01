@@ -13,63 +13,66 @@
 use super::sys::*;
 use super::*;
 
-/// Live queries a device still answers; cleared on "not supported".
-#[derive(Debug, Clone, Copy)]
+/// The live queries a device still answers: the resolved entry points,
+/// each dropped for good when the device reports it unsupported.
+#[derive(Clone, Copy)]
 struct Caps {
-    util: bool,
-    memory_v2: bool,
-    memory: bool,
-    temperature: bool,
-    power: bool,
-    power_limit: bool,
-    fan: bool,
-    clocks: [bool; 4],
-    pstate: bool,
-    clock_events: bool,
-    encoder: bool,
-    decoder: bool,
-    pcie_gen: bool,
-    pcie_width: bool,
-    memory_temperature: bool,
-    compute_procs: bool,
-    graphics_procs: bool,
-    process_util: bool,
-    nvlink_traffic: bool,
+    util: Option<Fn0<Utilization>>,
+    memory_v2: Option<Fn0<MemoryV2>>,
+    memory: Option<Fn0<Memory>>,
+    temperature: Option<FnArg<c_uint>>,
+    power: Option<Fn0<c_uint>>,
+    power_limit: Option<Fn0<c_uint>>,
+    fan: Option<Fn0<c_uint>>,
+    /// Graphics, SM, memory and video clocks.
+    clocks: [Option<FnArg<c_uint>>; 4],
+    pstate: Option<Fn0<c_int>>,
+    clock_events: Option<Fn0<u64>>,
+    encoder: Option<Fn2<c_uint, c_uint>>,
+    decoder: Option<Fn2<c_uint, c_uint>>,
+    pcie_gen: Option<Fn0<c_uint>>,
+    pcie_width: Option<Fn0<c_uint>>,
+    memory_temperature: Option<FnFields>,
+    compute_procs: Option<FnProcs>,
+    graphics_procs: Option<FnProcs>,
+    process_util: Option<FnProcessUtil>,
+    nvlink_traffic: Option<FnFields>,
 }
 
 impl Caps {
+    /// Everything resolved; graphics processes only on a display GPU.
     fn from(f: &Fns, display: bool) -> Caps {
         Caps {
-            util: f.util.is_some(),
-            memory_v2: f.memory_v2.is_some(),
-            memory: f.memory.is_some(),
-            temperature: f.temperature.is_some(),
-            power: f.power.is_some(),
-            power_limit: f.power_limit.is_some(),
-            fan: f.fan.is_some(),
-            clocks: [f.clock.is_some(); 4],
-            pstate: f.pstate.is_some(),
-            clock_events: f.clock_events.is_some(),
-            encoder: f.encoder.is_some(),
-            decoder: f.decoder.is_some(),
-            pcie_gen: f.pcie_gen.is_some(),
-            pcie_width: f.pcie_width.is_some(),
-            memory_temperature: f.fields.is_some(),
-            compute_procs: f.compute_procs.is_some(),
-            graphics_procs: f.graphics_procs.is_some() && display,
-            process_util: f.process_util.is_some(),
-            nvlink_traffic: f.fields.is_some(),
+            util: f.util,
+            memory_v2: f.memory_v2,
+            memory: f.memory,
+            temperature: f.temperature,
+            power: f.power,
+            power_limit: f.power_limit,
+            fan: f.fan,
+            clocks: [f.clock; 4],
+            pstate: f.pstate,
+            clock_events: f.clock_events,
+            encoder: f.encoder,
+            decoder: f.decoder,
+            pcie_gen: f.pcie_gen,
+            pcie_width: f.pcie_width,
+            memory_temperature: f.fields,
+            compute_procs: f.compute_procs,
+            graphics_procs: f.graphics_procs.filter(|_| display),
+            process_util: f.process_util,
+            nvlink_traffic: f.fields,
         }
     }
 }
 
 /// Records the outcome of an optional query: success yields the value;
-/// "not supported" disables the query for good.
-fn keep<T>(cap: &mut bool, r: Ret, v: T) -> Option<T> {
+/// "not supported" drops the query for good.
+fn keep<T, F>(query: &mut Option<F>, r: Ret, v: T) -> Option<T> {
     match r {
         SUCCESS => Some(v),
         ERROR_NOT_SUPPORTED | ERROR_FUNCTION_NOT_FOUND => {
-            *cap = false;
+            *query = None;
             None
         }
         _ => None,
@@ -373,10 +376,10 @@ impl NvidiaSession for Session {
                     dev.health = health(f, dev);
                 }
                 dev.samples = dev.samples.wrapping_add(1);
-                let mut out = live(f, dev);
+                let mut out = live(dev);
                 if detail {
-                    list_processes(f, dev, &mut out.processes);
-                    nvlink_traffic(f, dev, &mut out);
+                    list_processes(dev, &mut out.processes);
+                    nvlink_traffic(dev, &mut out);
                 }
                 out
             })
@@ -492,13 +495,10 @@ fn health(f: &Fns, dev: &mut DeviceState) -> NvidiaHealth {
 }
 
 /// NVLink data counters summed over all links (one call, ~2 ms).
-fn nvlink_traffic(f: &Fns, dev: &mut DeviceState, out: &mut NvidiaDevice) {
-    let (Some(g), Some(n)) = (f.fields, dev.info.nvlink_links) else {
+fn nvlink_traffic(dev: &mut DeviceState, out: &mut NvidiaDevice) {
+    let (Some(g), Some(1..)) = (dev.caps.nvlink_traffic, dev.info.nvlink_links) else {
         return;
     };
-    if n == 0 || !dev.caps.nvlink_traffic {
-        return;
-    }
     let mut fv = [
         FieldValue::new(FI_NVLINK_THROUGHPUT_DATA_TX),
         FieldValue::new(FI_NVLINK_THROUGHPUT_DATA_RX),
@@ -519,20 +519,16 @@ fn nvlink_traffic(f: &Fns, dev: &mut DeviceState, out: &mut NvidiaDevice) {
 
 /// Compute and graphics processes with their SM utilisation; a PID in
 /// both lists is reported once, as compute, with memory summed.
-fn list_processes(f: &Fns, dev: &mut DeviceState, out: &mut Vec<NvidiaProcess>) {
+fn list_processes(dev: &mut DeviceState, out: &mut Vec<NvidiaProcess>) {
     let d = dev.handle;
     let c = &mut dev.caps;
     // SAFETY: valid handle; functions are called only when resolved and
     // write into the device's own buffers of the stated length.
     unsafe {
-        if c.compute_procs
-            && let Some(g) = f.compute_procs
-        {
+        if let Some(g) = c.compute_procs {
             processes(g, d, &mut dev.procs, &mut c.compute_procs, false, out);
         }
-        if c.graphics_procs
-            && let Some(g) = f.graphics_procs
-        {
+        if let Some(g) = c.graphics_procs {
             let first_graphics = out.len();
             processes(g, d, &mut dev.procs, &mut c.graphics_procs, true, out);
             let mut i = first_graphics;
@@ -549,10 +545,7 @@ fn list_processes(f: &Fns, dev: &mut DeviceState, out: &mut Vec<NvidiaProcess>) 
                 }
             }
         }
-        if out.is_empty() || !c.process_util {
-            return;
-        }
-        let Some(g) = f.process_util else {
+        let Some(g) = c.process_util.filter(|_| !out.is_empty()) else {
             return;
         };
         for _ in 0..2 {
@@ -598,7 +591,7 @@ unsafe fn processes(
     g: FnProcs,
     d: Device,
     buf: &mut Vec<ProcessInfo>,
-    cap: &mut bool,
+    query: &mut Option<FnProcs>,
     graphics: bool,
     out: &mut Vec<NvidiaProcess>,
 ) {
@@ -614,7 +607,7 @@ unsafe fn processes(
             buf.resize(want, ProcessInfo::default());
             continue;
         }
-        if keep(cap, r, ()).is_some() {
+        if keep(query, r, ()).is_some() {
             out.extend(
                 buf[..(n as usize).min(buf.len())]
                     .iter()
@@ -632,7 +625,7 @@ unsafe fn processes(
     }
 }
 
-fn live(f: &Fns, dev: &mut DeviceState) -> NvidiaDevice {
+fn live(dev: &mut DeviceState) -> NvidiaDevice {
     let d = dev.handle;
     let c = &mut dev.caps;
     let mut out = NvidiaDevice {
@@ -645,9 +638,7 @@ fn live(f: &Fns, dev: &mut DeviceState) -> NvidiaDevice {
     // only into properly sized locals or the device's own buffers; an
     // optional function is called only when resolved (`Some`).
     unsafe {
-        if c.util
-            && let Some(g) = f.util
-        {
+        if let Some(g) = c.util {
             let mut u = Utilization::default();
             let r = g(d, &mut u);
             if r != SUCCESS && r != ERROR_NOT_SUPPORTED {
@@ -659,9 +650,7 @@ fn live(f: &Fns, dev: &mut DeviceState) -> NvidiaDevice {
             }
         }
         let mut have_mem = false;
-        if c.memory_v2
-            && let Some(g) = f.memory_v2
-        {
+        if let Some(g) = c.memory_v2 {
             let mut m = MemoryV2 {
                 version: MEMORY_V2,
                 ..Default::default()
@@ -669,7 +658,7 @@ fn live(f: &Fns, dev: &mut DeviceState) -> NvidiaDevice {
             let r = g(d, &mut m);
             // An old driver rejects the struct version: use v1.
             if r == ERROR_ARGUMENT_VERSION_MISMATCH {
-                c.memory_v2 = false;
+                c.memory_v2 = None;
             }
             if let Some(m) = keep(&mut c.memory_v2, r, m) {
                 have_mem = true;
@@ -678,10 +667,7 @@ fn live(f: &Fns, dev: &mut DeviceState) -> NvidiaDevice {
                 out.vram_reserved_bytes = Some(m.reserved);
             }
         }
-        if !have_mem
-            && c.memory
-            && let Some(g) = f.memory
-        {
+        if !have_mem && let Some(g) = c.memory {
             let mut m = Memory::default();
             let r = g(d, &mut m);
             if let Some(m) = keep(&mut c.memory, r, m) {
@@ -690,79 +676,53 @@ fn live(f: &Fns, dev: &mut DeviceState) -> NvidiaDevice {
             }
         }
         let mut v: c_uint = 0;
-        if c.temperature
-            && let Some(g) = f.temperature
-        {
+        if let Some(g) = c.temperature {
             out.temperature_celsius = keep(&mut c.temperature, g(d, 0, &mut v), v).map(f64::from);
         }
-        if c.power
-            && let Some(g) = f.power
-        {
+        if let Some(g) = c.power {
             out.power_w = keep(&mut c.power, g(d, &mut v), v).map(mw_to_w);
         }
-        if c.power_limit
-            && let Some(g) = f.power_limit
-        {
+        if let Some(g) = c.power_limit {
             out.power_limit_w = keep(&mut c.power_limit, g(d, &mut v), v).map(mw_to_w);
         }
-        if c.fan
-            && let Some(g) = f.fan
-        {
+        if let Some(g) = c.fan {
             out.fan_speed_percent = keep(&mut c.fan, g(d, &mut v), v).map(f64::from);
         }
-        if let Some(g) = f.clock {
-            let mut clock = |i: usize, kind: c_int| {
-                if !c.clocks[i] {
-                    return None;
-                }
-                let mut v: c_uint = 0;
-                keep(&mut c.clocks[i], g(d, kind, &mut v), v)
-            };
-            out.graphics_clock_mhz = clock(0, CLOCK_GRAPHICS);
-            out.sm_clock_mhz = clock(1, CLOCK_SM);
-            out.memory_clock_mhz = clock(2, CLOCK_MEM);
-            out.video_clock_mhz = clock(3, CLOCK_VIDEO);
-        }
-        if c.pstate
-            && let Some(g) = f.pstate
-        {
+        let mut clock = |i: usize, kind: c_int| {
+            let g = c.clocks[i]?;
+            let mut v: c_uint = 0;
+            keep(&mut c.clocks[i], g(d, kind, &mut v), v)
+        };
+        out.graphics_clock_mhz = clock(0, CLOCK_GRAPHICS);
+        out.sm_clock_mhz = clock(1, CLOCK_SM);
+        out.memory_clock_mhz = clock(2, CLOCK_MEM);
+        out.video_clock_mhz = clock(3, CLOCK_VIDEO);
+        if let Some(g) = c.pstate {
             let mut p: c_int = 0;
             out.performance_state = keep(&mut c.pstate, g(d, &mut p), p)
                 .and_then(|p| u32::try_from(p).ok())
                 .filter(|p| *p <= 15);
         }
-        if c.clock_events
-            && let Some(g) = f.clock_events
-        {
+        if let Some(g) = c.clock_events {
             let mut bits = 0u64;
             out.clock_event_reasons = keep(&mut c.clock_events, g(d, &mut bits), bits);
         }
         let mut period: c_uint = 0;
-        if c.encoder
-            && let Some(g) = f.encoder
-        {
+        if let Some(g) = c.encoder {
             out.encoder_usage_percent =
                 keep(&mut c.encoder, g(d, &mut v, &mut period), v).map(f64::from);
         }
-        if c.decoder
-            && let Some(g) = f.decoder
-        {
+        if let Some(g) = c.decoder {
             out.decoder_usage_percent =
                 keep(&mut c.decoder, g(d, &mut v, &mut period), v).map(f64::from);
         }
-        if c.pcie_gen
-            && let Some(g) = f.pcie_gen
-        {
+        if let Some(g) = c.pcie_gen {
             out.pcie_generation = keep(&mut c.pcie_gen, g(d, &mut v), v);
         }
-        if c.pcie_width
-            && let Some(g) = f.pcie_width
-        {
+        if let Some(g) = c.pcie_width {
             out.pcie_width = keep(&mut c.pcie_width, g(d, &mut v), v);
         }
-        if c.memory_temperature
-            && let Some(g) = f.fields
-        {
+        if let Some(g) = c.memory_temperature {
             let mut fv = FieldValue::new(FI_MEMORY_TEMP);
             let r = g(d, 1, &mut fv);
             let r = if r == SUCCESS { fv.nvml_return } else { r };
@@ -1297,11 +1257,11 @@ mod tests {
 
     #[test]
     fn unsupported_queries_are_dropped_for_good() {
-        let mut cap = true;
-        assert_eq!(keep(&mut cap, 4, 1), None, "no permission is transient");
-        assert!(cap);
-        assert_eq!(keep(&mut cap, SUCCESS, 1), Some(1));
-        assert_eq!(keep(&mut cap, ERROR_NOT_SUPPORTED, 1), None);
-        assert!(!cap);
+        let mut query = Some(());
+        assert_eq!(keep(&mut query, 4, 1), None, "no permission is transient");
+        assert!(query.is_some());
+        assert_eq!(keep(&mut query, SUCCESS, 1), Some(1));
+        assert_eq!(keep(&mut query, ERROR_NOT_SUPPORTED, 1), None);
+        assert!(query.is_none());
     }
 }
