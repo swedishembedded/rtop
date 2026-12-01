@@ -226,11 +226,16 @@ impl NvidiaProvider for Nvml {
             .custom_flags(libc::O_NONBLOCK)
             .open(&path)
             .map(drop)
-            .map_err(|e| match e.raw_os_error() {
-                Some(libc::EPERM | libc::EACCES) => format!("{path}: permission denied"),
-                Some(libc::ENOENT) => format!("{path}: missing"),
-                _ => format!("{path}: {e}"),
-            })
+            .map_err(|e| access_error(&path, &e))
+    }
+}
+
+/// Why `path` could not be opened, in the words the GPU view shows.
+fn access_error(path: &str, e: &std::io::Error) -> String {
+    match e.raw_os_error() {
+        Some(libc::EPERM | libc::EACCES) => format!("{path}: permission denied"),
+        Some(libc::ENOENT) => format!("{path}: missing"),
+        _ => format!("{path}: {e}"),
     }
 }
 
@@ -372,6 +377,90 @@ mod tests {
             ["sw_power_cap", "hw_thermal_slowdown"]
         );
         assert_eq!(clock_event_reasons(1 << 40), ["other"]);
+    }
+
+    #[test]
+    fn device_access_explains_why_a_device_cannot_be_opened() {
+        assert_eq!(
+            Nvml.device_access(4_000_000),
+            Err("/dev/nvidia4000000: missing".into())
+        );
+        let e = |code| access_error("/dev/nvidia0", &std::io::Error::from_raw_os_error(code));
+        assert_eq!(e(libc::EACCES), "/dev/nvidia0: permission denied");
+        assert_eq!(e(libc::EPERM), "/dev/nvidia0: permission denied");
+        assert!(e(libc::EIO).starts_with("/dev/nvidia0: Input/output error"));
+        assert_eq!(NoNvidia.device_access(0), Ok(()));
+    }
+
+    #[test]
+    fn every_documented_code_has_its_name() {
+        let errors = [
+            (1, "NVML not initialised"),
+            (2, "invalid argument"),
+            (3, "not supported"),
+            (4, "no permission (no access to /dev/nvidia*?)"),
+            (6, "not found"),
+            (9, "NVIDIA driver not loaded"),
+            (10, "timeout"),
+            (12, "NVML library not found"),
+            (13, "function not found"),
+            (14, "corrupted infoROM"),
+            (15, "GPU fell off the bus"),
+            (16, "GPU reset required"),
+            (17, "blocked by the operating system or cgroups"),
+            (18, "driver/library version mismatch"),
+            (28, "no GPUs found"),
+            (999, "error"),
+        ];
+        for (code, name) in errors {
+            assert_eq!(error_name(code), name, "{code}");
+        }
+        let brands = [
+            "Quadro",
+            "Tesla",
+            "NVS",
+            "GRID",
+            "GeForce",
+            "Titan",
+            "NVIDIA Virtual Applications",
+            "NVIDIA Virtual PC",
+            "NVIDIA Virtual Compute Server",
+            "NVIDIA RTX Virtual Workstation",
+            "NVIDIA Cloud Gaming",
+            "Quadro RTX",
+            "NVIDIA RTX",
+            "NVIDIA",
+            "GeForce RTX",
+            "Titan RTX",
+        ];
+        for (i, name) in brands.iter().enumerate() {
+            assert_eq!(brand_name(i as u32 + 1), Some(*name), "{i}");
+        }
+        assert_eq!((brand_name(0), brand_name(17)), (None, None));
+        let modes = [
+            (0, "default"),
+            (1, "exclusive_thread"),
+            (2, "prohibited"),
+            (3, "exclusive_process"),
+        ];
+        for (mode, name) in modes {
+            assert_eq!(compute_mode_name(mode), Some(name));
+        }
+        let architectures = [
+            "Kepler",
+            "Maxwell",
+            "Pascal",
+            "Volta",
+            "Turing",
+            "Ampere",
+            "Ada",
+            "Hopper",
+            "Blackwell",
+        ];
+        for (i, name) in architectures.iter().enumerate() {
+            assert_eq!(architecture_name(i as u32 + 2), Some(*name), "{i}");
+        }
+        assert_eq!((architecture_name(1), architecture_name(11)), (None, None));
     }
 
     #[test]

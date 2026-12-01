@@ -35,6 +35,8 @@ pub(super) struct Gpu {
     pub fields: HashMap<u32, (Ret, u32, u64)>,
     /// Compute and graphics processes: pid and used memory.
     pub compute: Vec<(u32, u64)>,
+    /// Overrides what listing compute processes returns.
+    pub compute_call: Option<Ret>,
     pub graphics: Vec<(u32, u64)>,
     /// Process utilisation samples: pid, SM %, timestamp (us); `utils_call`
     /// overrides the return code (e.g. "not found": no new samples).
@@ -390,11 +392,11 @@ unsafe fn list(procs: &[(u32, u64)], n: *mut c_uint, out: *mut ProcessInfo) -> R
 }
 
 unsafe extern "C" fn compute_procs(h: Device, n: *mut c_uint, out: *mut ProcessInfo) -> Ret {
-    let procs = gpu(h, "nvmlDeviceGetComputeRunningProcesses_v3", |g| {
-        g.compute.clone()
+    let (procs, call) = gpu(h, "nvmlDeviceGetComputeRunningProcesses_v3", |g| {
+        (g.compute.clone(), g.compute_call)
     });
     // SAFETY: forwarded from the session.
-    unsafe { list(&procs, n, out) }
+    call.unwrap_or_else(|| unsafe { list(&procs, n, out) })
 }
 
 unsafe extern "C" fn graphics_procs(h: Device, n: *mut c_uint, out: *mut ProcessInfo) -> Ret {

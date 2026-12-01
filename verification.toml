@@ -95,11 +95,11 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-linux]
-lines = 3676
-decisions = 136
-conditions = 162
-cyclomatic = 747
-cognitive = 358
+lines = 3671
+decisions = 135
+conditions = 160
+cyclomatic = 746
+cognitive = 347
 duplicate_tokens = 1384
 panics = 128
 unsafe_blocks = 47
@@ -505,11 +505,11 @@ params = 2
 
 [[allow.function]]
 id = "rtop_linux::nvml::ffi::list_processes"
-cyclomatic = 16
-cognitive = 32
+cyclomatic = 14
+cognitive = 28
 nesting = 4
-statements = 41
-conditions = 2
+statements = 37
+conditions = 1
 params = 2
 
 [[allow.function]]

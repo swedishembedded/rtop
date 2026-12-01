@@ -18,4 +18,20 @@ exclude_re = [
     # A dump of exactly the bound's size cannot be arranged with the live
     # kernel; one byte more is refused (a_dump_larger_than_its_bound_is_abandoned).
     'replace > with >= in Socket::dump',
+    # The trait's default already is Ok(()).
+    'replace NvidiaProvider::device_access -> Result<\(\), String> with Ok\(\(\)\)',
+    # Loading libnvidia-ml (flags, the first handle that opened) differs
+    # only with the driver library installed; everything after dlopen runs
+    # through Session::with against the scripted stand-in.
+    'in Session::open$',
+    # nvmlMemory_v2's version stamp: the size and version bits are disjoint,
+    # so | and ^ agree.
+    'replace \| with \^$',
+    # How much room a process list gets beyond what the driver reported
+    # only saves a call when processes start between two calls; any room
+    # lists the same processes.
+    'replace \+ with \* in grow',
+    # The target equals the buffer only at MAX_PROCESSES, where growing
+    # changes nothing and the bounded retry ends the same way.
+    'replace > with >= in grow',
 ]

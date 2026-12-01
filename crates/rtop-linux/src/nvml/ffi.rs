@@ -116,10 +116,15 @@ impl std::fmt::Debug for Session {
     }
 }
 
+/// Bytes for any string NVML returns; at least the 64 the GSP firmware
+/// version may take.
+const STRING_BUFFER: usize = 96;
+const _: () = assert!(STRING_BUFFER >= 64);
+
 /// Reads a NUL-terminated string through `f`; `None` unless it succeeds
 /// with a non-empty result.
 fn string(f: impl FnOnce(*mut c_char, c_uint) -> Ret) -> Option<String> {
-    let mut buf = [0 as c_char; 96];
+    let mut buf = [0 as c_char; STRING_BUFFER];
     if f(buf.as_mut_ptr(), buf.len() as c_uint) != SUCCESS {
         return None;
     }
@@ -336,15 +341,9 @@ impl Session {
                 nvlink_links,
                 brand: u32_of(f.brand).and_then(brand_name),
                 numa_node: u32_of(f.numa_node),
-                gsp_firmware_version: f.gsp_version.and_then(|g| {
-                    string(|p, n| {
-                        if n >= 64 {
-                            g(d, p)
-                        } else {
-                            ERROR_INSUFFICIENT_SIZE
-                        }
-                    })
-                }),
+                // The entry point takes no length: it writes at most 64
+                // bytes, and `string`'s buffer holds more.
+                gsp_firmware_version: f.gsp_version.and_then(|g| string(|p, _| g(d, p))),
                 inforom_version: text(f.inforom),
                 board_id: u32_of(f.board_id),
                 pci_device_id,
@@ -551,12 +550,7 @@ fn list_processes(dev: &mut DeviceState, out: &mut Vec<NvidiaProcess>) {
         for _ in 0..2 {
             let mut n = dev.utils.len() as c_uint;
             let r = g(d, dev.utils.as_mut_ptr(), &mut n, dev.util_seen_us);
-            if r == ERROR_INSUFFICIENT_SIZE && (n as usize) > dev.utils.len() {
-                let want = (n as usize + 16).min(MAX_PROCESSES);
-                if want <= dev.utils.len() {
-                    return;
-                }
-                dev.utils.resize(want, ProcessUtilization::default());
+            if grow(&mut dev.utils, r, n) {
                 continue;
             }
             // NOT_FOUND: no samples since the last call, so nothing ran.
@@ -585,6 +579,18 @@ fn list_processes(dev: &mut DeviceState, out: &mut Vec<NvidiaProcess>) {
     }
 }
 
+/// Grows a list buffer the driver found too small for its `n` entries,
+/// with room for a few more by the next call, up to `MAX_PROCESSES`;
+/// `true` means call again.
+fn grow<T: Default + Clone>(buf: &mut Vec<T>, r: Ret, n: c_uint) -> bool {
+    let want = (n as usize + 16).min(MAX_PROCESSES);
+    let more = r == ERROR_INSUFFICIENT_SIZE && want > buf.len();
+    if more {
+        buf.resize(want, T::default());
+    }
+    more
+}
+
 /// Lists processes through `g`, growing the reused buffer when the
 /// driver reports more than it holds (bounded by `MAX_PROCESSES`).
 unsafe fn processes(
@@ -599,12 +605,7 @@ unsafe fn processes(
         let mut n = buf.len() as c_uint;
         // SAFETY: `buf` holds `n` writable entries.
         let r = unsafe { g(d, &mut n, buf.as_mut_ptr()) };
-        if r == ERROR_INSUFFICIENT_SIZE && (n as usize) > buf.len() {
-            let want = (n as usize + 16).min(MAX_PROCESSES);
-            if want <= buf.len() {
-                return;
-            }
-            buf.resize(want, ProcessInfo::default());
+        if grow(buf, r, n) {
             continue;
         }
         if keep(query, r, ()).is_some() {
@@ -1090,6 +1091,79 @@ mod tests {
     }
 
     #[test]
+    fn every_health_field_lands_in_its_place() {
+        let mut gpu = full_gpu();
+        for (i, id) in [
+            FI_ECC_SBE_VOL_TOTAL,
+            FI_ECC_DBE_VOL_TOTAL,
+            FI_ECC_SBE_AGG_TOTAL,
+            FI_ECC_DBE_AGG_TOTAL,
+            FI_REMAPPED_COR,
+            FI_REMAPPED_UNC,
+            FI_PCIE_REPLAY_COUNTER,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            gpu = gpu.field(id, SUCCESS, 3, 10 + i as u64);
+        }
+        let gpu =
+            gpu.field(FI_REMAPPED_PENDING, SUCCESS, 1, 1)
+                .field(FI_REMAPPED_FAILURE, SUCCESS, 1, 0);
+        let h = session(driver(vec![gpu]))
+            .sample(false)
+            .unwrap()
+            .devices
+            .remove(0)
+            .health;
+        assert_eq!(
+            [
+                h.ecc_corrected_volatile_total,
+                h.ecc_uncorrected_volatile_total,
+                h.ecc_corrected_aggregate_total,
+                h.ecc_uncorrected_aggregate_total,
+                h.remapped_rows_corrected_total,
+                h.remapped_rows_uncorrected_total,
+                h.pcie_replays_total,
+            ],
+            [10, 11, 12, 13, 14, 15, 16].map(Some)
+        );
+        assert_eq!(
+            (h.remapping_pending, h.remapping_failed),
+            (Some(true), Some(false))
+        );
+    }
+
+    #[test]
+    fn identity_needs_both_the_call_and_the_field_to_succeed() {
+        let gpu = Gpu::default().field(FI_C2C_LINK_COUNT, 4, 1, 10).field(
+            FI_NVLINK_LINK_COUNT,
+            SUCCESS,
+            1,
+            6,
+        );
+        let info = session(driver(vec![gpu])).sample(false).unwrap().devices[0]
+            .info
+            .clone();
+        assert_eq!((info.c2c_links, info.nvlink_links), (None, Some(6)));
+        let gpu = Gpu {
+            fields_call: 999,
+            ..Gpu::default().field(FI_NVLINK_LINK_COUNT, SUCCESS, 1, 6)
+        };
+        let info = session(driver(vec![gpu])).sample(false).unwrap().devices[0]
+            .info
+            .clone();
+        assert_eq!(info.nvlink_links, None);
+    }
+
+    #[test]
+    fn a_session_shows_its_device_count() {
+        let mut s = session(driver(vec![full_gpu(), full_gpu()]));
+        s.sample(false).unwrap();
+        assert_eq!(format!("{s:?}"), "NvmlSession { devices: 2 }");
+    }
+
+    #[test]
     fn ecc_counters_are_hidden_while_ecc_is_off() {
         let gpu = full_gpu().ok2("nvmlDeviceGetEccMode", 0, 1);
         let d = session(driver(vec![gpu]))
@@ -1211,6 +1285,159 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_query_is_not_asked_again() {
+        let mut s = session(driver(vec![Gpu::default()]));
+        for _ in 0..2 {
+            let d = s.sample(true).unwrap().devices.remove(0);
+            assert_eq!(d.temperature_celsius, None);
+            assert_eq!(d.memory_temperature_celsius, None);
+        }
+        for q in [
+            "nvmlDeviceGetTemperature/0",
+            "nvmlDeviceGetPowerUsage",
+            "nvmlDeviceGetEnforcedPowerLimit",
+            "nvmlDeviceGetPerformanceState",
+            "nvmlDeviceGetCurrentClocksEventReasons",
+            "nvmlDeviceGetEncoderUtilization",
+            "nvmlDeviceGetCurrPcieLinkGeneration",
+            "nvmlDeviceGetCurrPcieLinkWidth",
+            "nvmlDeviceGetMemoryInfo",
+        ] {
+            assert_eq!(fake::calls(q), 1, "{q}");
+        }
+        // Memory temperature and the health fields share one entry point:
+        // once the device declined every field, a refresh asks nothing.
+        let calls = fake::calls("nvmlDeviceGetFieldValues");
+        for _ in 0..PERIODIC_REFRESH_SAMPLES {
+            s.sample(false).unwrap();
+        }
+        assert_eq!(fake::calls("nvmlDeviceGetFieldValues"), calls);
+    }
+
+    #[test]
+    fn energy_and_nvlink_traffic_need_their_entry_points() {
+        let mut d = driver(vec![full_gpu()]);
+        d.missing = vec!["nvmlDeviceGetTotalEnergyConsumption"];
+        let out = session(d).sample(true).unwrap().devices.remove(0);
+        assert_eq!(out.health.energy_mj_total, None);
+        assert_eq!(out.health.pcie_replays_total, Some(5));
+        // Traffic unsupported: dropped for good.
+        let gpu = full_gpu().field(FI_NVLINK_THROUGHPUT_DATA_TX, ERROR_NOT_SUPPORTED, 0, 0);
+        let mut s = session(driver(vec![gpu]));
+        let out = s.sample(true).unwrap().devices.remove(0);
+        assert_eq!(
+            (out.nvlink_tx_kib_total, out.nvlink_rx_kib_total),
+            (None, None)
+        );
+        let calls = fake::calls("nvmlDeviceGetFieldValues");
+        s.sample(true).unwrap();
+        // The second sample reads only the memory temperature.
+        assert_eq!(fake::calls("nvmlDeviceGetFieldValues"), calls + 1);
+        // One direction failing leaves the other.
+        let gpu = full_gpu().field(FI_NVLINK_THROUGHPUT_DATA_RX, 4, 0, 0);
+        let out = session(driver(vec![gpu]))
+            .sample(true)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(
+            (out.nvlink_tx_kib_total, out.nvlink_rx_kib_total),
+            (Some(1000), None)
+        );
+        // A failed call reports nothing.
+        let gpu = Gpu {
+            fields_call: 999,
+            ..full_gpu()
+        };
+        let out = session(driver(vec![gpu]))
+            .sample(true)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(out.nvlink_tx_kib_total, None);
+    }
+
+    #[test]
+    fn a_list_that_fits_takes_one_call() {
+        let mut gpu = full_gpu();
+        gpu.compute = (1..=60).map(|pid| (pid, GIB)).collect();
+        gpu.utils = (1..=60).map(|pid| (pid, 10, 1)).collect();
+        let d = session(driver(vec![gpu]))
+            .sample(true)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(d.processes.len(), 60);
+        assert_eq!(fake::calls("nvmlDeviceGetComputeRunningProcesses_v3"), 1);
+        assert_eq!(fake::calls("nvmlDeviceGetProcessUtilization"), 1);
+    }
+
+    #[test]
+    fn process_lists_stop_at_their_bound_and_only_unsupported_drops_them() {
+        let mut gpu = full_gpu();
+        gpu.compute = (1..=5000).map(|pid| (pid, GIB)).collect();
+        let d = session(driver(vec![gpu]))
+            .sample(true)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert!(d.processes.is_empty());
+        assert_eq!(fake::calls("nvmlDeviceGetComputeRunningProcesses_v3"), 2);
+        let mut gpu = full_gpu();
+        gpu.compute = vec![(100, GIB)];
+        gpu.utils = (1..=5000).map(|pid| (pid, 10, 1)).collect();
+        let d = session(driver(vec![gpu]))
+            .sample(true)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(d.processes[0].sm_usage_percent, None);
+        // A failed listing is transient: nothing now, asked again later.
+        let mut gpu = full_gpu();
+        gpu.compute = vec![(100, GIB)];
+        gpu.compute_call = Some(999);
+        let mut s = session(driver(vec![gpu]));
+        assert!(s.sample(true).unwrap().devices[0].processes.is_empty());
+        s.sample(true).unwrap();
+        assert_eq!(fake::calls("nvmlDeviceGetComputeRunningProcesses_v3"), 2);
+        let mut gpu = full_gpu();
+        gpu.compute_call = Some(ERROR_NOT_SUPPORTED);
+        let mut s = session(driver(vec![gpu]));
+        s.sample(true).unwrap();
+        s.sample(true).unwrap();
+        assert_eq!(fake::calls("nvmlDeviceGetComputeRunningProcesses_v3"), 1);
+    }
+
+    #[test]
+    fn utilisation_without_samples_or_with_a_short_answer() {
+        let mut gpu = full_gpu();
+        gpu.compute = vec![(100, GIB)];
+        let d = session(driver(vec![gpu.clone()]))
+            .sample(true)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(d.processes[0].sm_usage_percent, Some(0.0));
+        // "Insufficient size" without a larger count is a failure.
+        gpu.utils_call = Some(ERROR_INSUFFICIENT_SIZE);
+        let d = session(driver(vec![gpu]))
+            .sample(true)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(d.processes[0].sm_usage_percent, None);
+    }
+
+    #[test]
+    fn memory_has_no_value_when_both_versions_fail() {
+        let gpu = full_gpu().answer("nvmlDeviceGetMemoryInfo_v2", 999, 0, 0);
+        let mut d = driver(vec![gpu]);
+        d.missing = vec!["nvmlDeviceGetMemoryInfo"];
+        let out = session(d).sample(false).unwrap().devices.remove(0);
+        assert_eq!((out.vram_total_bytes, out.vram_used_bytes), (None, None));
+    }
+
+    #[test]
     fn no_new_utilisation_samples_means_idle_and_unsupported_means_unknown() {
         let mut gpu = full_gpu();
         gpu.compute = vec![(100, GIB)];
@@ -1251,7 +1478,16 @@ mod tests {
         assert_eq!(fv(1, 0xdead_beef_0000_0007).as_u64(), Some(7));
         assert_eq!(fv(3, u64::MAX - 1).as_u64(), Some(u64::MAX - 1));
         assert_eq!(fv(0, 42.0f64.to_bits()).as_u64(), Some(42));
+        assert_eq!(fv(0, 42.9f64.to_bits()).as_u64(), Some(42));
+        assert_eq!(fv(0, f64::NAN.to_bits()).as_u64(), None);
+        assert_eq!(fv(0, (-1.0f64).to_bits()).as_u64(), None);
         assert_eq!(fv(4, (-1i64) as u64).as_u64(), None);
+        assert_eq!(fv(4, 1 << 40).as_u64(), Some(1 << 40));
+        // A signed int lives in the low 32 bits.
+        assert_eq!(fv(5, 0xffff_ffff_0000_0007).as_u64(), Some(7));
+        assert_eq!(fv(5, 0x8000_0000).as_u64(), None);
+        assert_eq!(fv(6, 0xffff_1234).as_u64(), Some(0x1234));
+        assert_eq!(fv(2, 1 << 40).as_u64(), Some(1 << 40));
         assert_eq!(fv(9, 1).as_u64(), None);
     }
 
