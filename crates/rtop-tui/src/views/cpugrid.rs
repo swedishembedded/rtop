@@ -137,18 +137,8 @@ pub fn render(f: &mut Frame, area: Rect, c: &Ctx<'_>, idx: usize, hits: &mut Hit
     // Column-major order keeps neighbouring CPU numbers in one column.
     let per_col = g.rows as usize;
     let visible_rows = inner.height as usize;
-    let mut offset = t.offset.get();
-    let cursor_row = if cursor == usize::MAX {
-        offset
-    } else {
-        cursor % per_col
-    };
-    if cursor_row < offset {
-        offset = cursor_row;
-    } else if cursor_row >= offset + visible_rows {
-        offset = cursor_row + 1 - visible_rows;
-    }
-    offset = offset.min(per_col.saturating_sub(visible_rows));
+    let cursor_row = (cursor != usize::MAX).then(|| cursor % per_col);
+    let offset = crate::widgets::scroll_offset(t.offset.get(), cursor_row, visible_rows, per_col);
     t.offset.set(offset);
     t.viewport.set(visible_rows.min(per_col));
     let max_label = rows.len().saturating_sub(1).to_string().len();
@@ -171,77 +161,16 @@ pub fn render(f: &mut Frame, area: Rect, c: &Ctx<'_>, idx: usize, hits: &mut Hit
             .and_then(|a| a.as_u64())
             .map_or_else(|| "?".into(), |v| v.to_string());
         let pct = node.and_then(|n| n.f64("cpu_usage_percent"));
-        let color = pct.map_or(theme::FAINT, theme::level);
         let selected = i == cursor && focused;
         let bg = if selected {
             theme::SELECT_BG
         } else {
             theme::PANEL
         };
-        let pct_text = match pct {
-            Some(p) if g.mode == Mode::Compact => format!("{:>3.0}", p.min(999.0)),
-            Some(p) => format!("{:>5.1}%", p),
-            None => {
-                if g.mode == Mode::Compact {
-                    "  …".into()
-                } else {
-                    "     …".into()
-                }
-            }
+        let spans = match g.mode {
+            Mode::Compact => compact(&idx_label, max_label, pct, g.cell_width),
+            _ => full(node, &idx_label, max_label, pct, g.cell_width),
         };
-        let mut spans = Vec::new();
-        let used;
-        if g.mode == Mode::Compact {
-            let label = format!("{idx_label:>w$} ", w = max_label);
-            used = label.chars().count() + pct_text.chars().count() + 1;
-            spans.push(Span::styled(label, theme::dim()));
-        } else {
-            let label = format!("cpu{idx_label:<w$} ", w = max_label);
-            let kind = match node.and_then(|n| n.text("core_type")) {
-                Some("performance") => "P ",
-                Some("efficiency") => "E ",
-                _ => "  ",
-            };
-            let freq = if g.cell_width >= FULL_MIN + 7 {
-                node.and_then(|n| n.f64("frequency_mhz"))
-                    .map_or(String::new(), |m| format!(" {:.2}G", m / 1000.0))
-            } else {
-                String::new()
-            };
-            used = label.chars().count() + 2 + pct_text.chars().count() + 1 + freq.chars().count();
-            spans.push(Span::styled(label, theme::dim()));
-            spans.push(Span::styled(kind, Style::default().fg(theme::MAGENTA)));
-            let w = (g.cell_width as usize).saturating_sub(used).max(1);
-            spans.extend(bar(pct, w, Fill::Lanes));
-            spans.push(Span::raw(" "));
-            spans.push(Span::styled(
-                pct_text,
-                Style::default()
-                    .fg(color)
-                    .add_modifier(if pct.unwrap_or(0.0) >= 99.0 {
-                        Modifier::BOLD
-                    } else {
-                        Modifier::empty()
-                    }),
-            ));
-            spans.push(Span::styled(freq, theme::dim()));
-            f.render_widget(
-                Paragraph::new(Line::from(spans)).style(Style::default().bg(bg)),
-                cell,
-            );
-            hits.push(
-                cell,
-                Hit::Row {
-                    panel: t.panel,
-                    row: row.clone(),
-                },
-            );
-            continue;
-        }
-        let w = (g.cell_width as usize).saturating_sub(used).max(1);
-        spans.extend(bar(pct, w, Fill::Lanes));
-        spans.push(Span::raw(" "));
-        spans.push(Span::styled(pct_text, Style::default().fg(color)));
         f.render_widget(
             Paragraph::new(Line::from(spans)).style(Style::default().bg(bg)),
             cell,
@@ -270,6 +199,68 @@ pub fn render(f: &mut Frame, area: Rect, c: &Ctx<'_>, idx: usize, hits: &mut Hit
         };
         f.render_widget(Paragraph::new(Span::styled(txt, theme::dim())), r);
     }
+}
+
+/// A compact cell: the CPU number, a bar and a whole percentage.
+fn compact(idx_label: &str, max_label: usize, pct: Option<f64>, width: u16) -> Vec<Span<'static>> {
+    let label = format!("{idx_label:>max_label$} ");
+    let pct_text = pct.map_or_else(|| "  …".into(), |p| format!("{:>3.0}", p.min(999.0)));
+    let used = label.chars().count() + pct_text.chars().count() + 1;
+    let mut spans = vec![Span::styled(label, theme::dim())];
+    spans.extend(bar(
+        pct,
+        (width as usize).saturating_sub(used).max(1),
+        Fill::Lanes,
+    ));
+    spans.push(Span::raw(" "));
+    let color = pct.map_or(theme::FAINT, theme::level);
+    spans.push(Span::styled(pct_text, Style::default().fg(color)));
+    spans
+}
+
+/// A full cell: `cpuN`, the core type, a bar, the percentage (bold when
+/// saturated) and, when it fits, the frequency.
+fn full(
+    node: Option<&rtop_core::Node>,
+    idx_label: &str,
+    max_label: usize,
+    pct: Option<f64>,
+    width: u16,
+) -> Vec<Span<'static>> {
+    let label = format!("cpu{idx_label:<max_label$} ");
+    let kind = match node.and_then(|n| n.text("core_type")) {
+        Some("performance") => "P ",
+        Some("efficiency") => "E ",
+        _ => "  ",
+    };
+    let pct_text = pct.map_or_else(|| "     …".into(), |p| format!("{p:>5.1}%"));
+    let freq = node
+        .and_then(|n| n.f64("frequency_mhz"))
+        .filter(|_| width >= FULL_MIN + 7)
+        .map_or(String::new(), |m| format!(" {:.2}G", m / 1000.0));
+    let used = label.chars().count() + 2 + pct_text.chars().count() + 1 + freq.chars().count();
+    let mut spans = vec![
+        Span::styled(label, theme::dim()),
+        Span::styled(kind, Style::default().fg(theme::MAGENTA)),
+    ];
+    spans.extend(bar(
+        pct,
+        (width as usize).saturating_sub(used).max(1),
+        Fill::Lanes,
+    ));
+    spans.push(Span::raw(" "));
+    let bold = if pct.unwrap_or(0.0) >= 99.0 {
+        Modifier::BOLD
+    } else {
+        Modifier::empty()
+    };
+    let color = pct.map_or(theme::FAINT, theme::level);
+    spans.push(Span::styled(
+        pct_text,
+        Style::default().fg(color).add_modifier(bold),
+    ));
+    spans.push(Span::styled(freq, theme::dim()));
+    spans
 }
 
 /// Heat strip: one cell per CPU, row-major, rows labelled by first index.

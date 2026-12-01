@@ -402,7 +402,12 @@ fn header(
 
 /// The first visible row: where the view was, moved just enough to show
 /// the selected row, and never past the last screenful.
-fn scroll_offset(offset: usize, selected: Option<usize>, visible: usize, len: usize) -> usize {
+pub(crate) fn scroll_offset(
+    offset: usize,
+    selected: Option<usize>,
+    visible: usize,
+    len: usize,
+) -> usize {
     let mut offset = offset.min(len.saturating_sub(1));
     match selected {
         Some(c) if c < offset => offset = c,
