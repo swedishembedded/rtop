@@ -75,12 +75,12 @@ panics = 64
 unsafe_blocks = 0
 
 [totals.rtop-core]
-lines = 1543
+lines = 1552
 decisions = 39
-conditions = 50
-cyclomatic = 280
-cognitive = 94
-duplicate_tokens = 400
+conditions = 47
+cyclomatic = 284
+cognitive = 88
+duplicate_tokens = 481
 panics = 1
 unsafe_blocks = 0
 
@@ -448,15 +448,6 @@ nesting = 3
 statements = 29
 conditions = 4
 params = 2
-
-[[allow.function]]
-id = "rtop_core::graph::SystemGraph::apply"
-cyclomatic = 15
-cognitive = 20
-nesting = 2
-statements = 40
-conditions = 2
-params = 1
 
 [[allow.function]]
 id = "rtop_export::document"

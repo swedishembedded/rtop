@@ -409,6 +409,16 @@ impl GraphPatch {
     }
 }
 
+/// What one node update did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Admitted {
+    Added,
+    Updated,
+    /// An update of a node that does not exist and was not to be created.
+    Ignored,
+    Rejected,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApplyOutcome {
     Applied {
@@ -588,65 +598,16 @@ impl SystemGraph {
         self.last_sequence.insert(src, seq);
         let at = patch.observed_at;
         let (mut added, mut removed, mut rejected) = (0, 0, 0);
-
+        let stamp = (src, seq, at);
         for upd in patch.nodes {
-            if upd.id.kind() != Some(upd.kind) {
-                rejected += 1;
-                continue;
+            match self.put_node(upd, stamp) {
+                Admitted::Added => added += 1,
+                Admitted::Rejected => rejected += 1,
+                Admitted::Updated | Admitted::Ignored => {}
             }
-            let is_new = !self.nodes.contains_key(&upd.id);
-            if is_new && !upd.create {
-                continue;
-            }
-            if is_new && self.nodes.len() >= self.limits.max_nodes {
-                rejected += 1;
-                continue;
-            }
-            let node = self.nodes.entry(upd.id.clone()).or_insert_with(|| {
-                added += 1;
-                Node {
-                    id: upd.id.clone(),
-                    kind: upd.kind,
-                    attrs: BTreeMap::new(),
-                    metrics: BTreeMap::new(),
-                    first_seen: at,
-                    last_seen: at,
-                    contributors: BTreeMap::new(),
-                }
-            });
-            node.observe((src, seq, at), upd.attrs, upd.metrics);
         }
-
         for upd in patch.edges {
-            let is_new = !self.edges.contains_key(&upd.key);
-            if is_new && self.edges.len() >= self.limits.max_edges {
-                rejected += 1;
-                continue;
-            }
-            if is_new {
-                self.outgoing.insert((
-                    upd.key.source.clone(),
-                    upd.key.kind,
-                    upd.key.target.clone(),
-                ));
-                self.incoming.insert((
-                    upd.key.target.clone(),
-                    upd.key.kind,
-                    upd.key.source.clone(),
-                ));
-            }
-            let edge = self.edges.entry(upd.key.clone()).or_insert_with(|| Edge {
-                key: upd.key.clone(),
-                evidence: upd.evidence,
-                attrs: BTreeMap::new(),
-                metrics: BTreeMap::new(),
-                first_seen: at,
-                last_seen: at,
-                contributors: BTreeMap::new(),
-            });
-            // Strongest evidence wins; enum order lists strongest first.
-            edge.evidence = edge.evidence.min(upd.evidence);
-            edge.observe((src, seq, at), upd.attrs, upd.metrics);
+            rejected += usize::from(!self.put_edge(upd, stamp));
         }
 
         for scope in &patch.complete {
@@ -670,6 +631,62 @@ impl SystemGraph {
         }
     }
 
+    /// Adds or updates the node of `upd`. A node is created only when the
+    /// update asks for it and the graph has room; an id of another kind is
+    /// rejected.
+    fn put_node(&mut self, upd: NodeUpdate, stamp: (CollectorId, u64, Timestamp)) -> Admitted {
+        let at = stamp.2;
+        if upd.id.kind() != Some(upd.kind) {
+            return Admitted::Rejected;
+        }
+        let admitted = match self.nodes.contains_key(&upd.id) {
+            true => Admitted::Updated,
+            false if !upd.create => return Admitted::Ignored,
+            false if self.nodes.len() >= self.limits.max_nodes => return Admitted::Rejected,
+            false => Admitted::Added,
+        };
+        let node = self.nodes.entry(upd.id.clone()).or_insert_with(|| Node {
+            id: upd.id.clone(),
+            kind: upd.kind,
+            attrs: BTreeMap::new(),
+            metrics: BTreeMap::new(),
+            first_seen: at,
+            last_seen: at,
+            contributors: BTreeMap::new(),
+        });
+        node.observe(stamp, upd.attrs, upd.metrics);
+        admitted
+    }
+
+    /// Adds or updates the edge of `upd`, indexing a new one both ways;
+    /// `false` when the graph has no room for a new edge.
+    fn put_edge(&mut self, upd: EdgeUpdate, stamp: (CollectorId, u64, Timestamp)) -> bool {
+        let at = stamp.2;
+        let k = &upd.key;
+        if !self.edges.contains_key(k) {
+            if self.edges.len() >= self.limits.max_edges {
+                return false;
+            }
+            self.outgoing
+                .insert((k.source.clone(), k.kind, k.target.clone()));
+            self.incoming
+                .insert((k.target.clone(), k.kind, k.source.clone()));
+        }
+        let edge = self.edges.entry(upd.key.clone()).or_insert_with(|| Edge {
+            key: upd.key.clone(),
+            evidence: upd.evidence,
+            attrs: BTreeMap::new(),
+            metrics: BTreeMap::new(),
+            first_seen: at,
+            last_seen: at,
+            contributors: BTreeMap::new(),
+        });
+        // Strongest evidence wins; enum order lists strongest first.
+        edge.evidence = edge.evidence.min(upd.evidence);
+        edge.observe(stamp, upd.attrs, upd.metrics);
+        true
+    }
+
     /// Removes every contribution of `src` (e.g. a permanently failed
     /// provider). Returns how many entities and edges disappeared.
     pub fn retire_collector(&mut self, src: CollectorId) -> usize {
@@ -678,8 +695,6 @@ impl SystemGraph {
         n
     }
 
-    /// Retracts `src`'s contributions to nodes (of `kind`, if given) that were
-    /// not asserted by patch `keep_seq`.
     /// Withdraws `src` from the nodes (of `kind`, or all) it contributed to
     /// other than in its patch `keep`; removes those nobody contributes to.
     fn retract_nodes(
