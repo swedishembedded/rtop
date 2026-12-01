@@ -105,7 +105,7 @@ path = "crates/rtop-linux/src/nvml.rs"
 lines = 1419
 [[allow.large_file]]
 path = "crates/rtop-app/src/reducer/mod.rs"
-lines = 1400
+lines = 1388
 [[allow.large_file]]
 path = "crates/rtop-core/src/graph.rs"
 lines = 885
