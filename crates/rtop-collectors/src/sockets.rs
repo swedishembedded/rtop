@@ -26,8 +26,8 @@ use std::time::Duration;
 
 use rtop_core::counter::{CounterWidth, RateTracker};
 use rtop_core::{
-    CollectorId, EdgeKind, EdgeUpdate, EntityId, EntityKind, Evidence, Metric, NodeUpdate,
-    ProcessIdentity, Scope, Unavailable,
+    CollectorId, EdgeKind, EdgeUpdate, EntityId, EntityKind, Evidence, GraphPatch, Metric,
+    NodeUpdate, ProcessIdentity, Scope, Timestamp, Unavailable,
 };
 use rtop_linux::KernelError;
 use rtop_linux::fs::KernelFsExt;
@@ -106,8 +106,6 @@ impl Collector for SocketCollector {
     }
 
     fn sample(&mut self, ctx: &SampleContext) -> Result<Sample, CollectorError> {
-        let ns = self.netns();
-        let now = ctx.now;
         let mut patch = ctx
             .patch(ID)
             .complete(Scope::Nodes(EntityKind::Socket))
@@ -116,7 +114,6 @@ impl Collector for SocketCollector {
             .complete(Scope::Edges(EdgeKind::OwnsSocket))
             .complete(Scope::Edges(EdgeKind::ConnectedTo))
             .complete(Scope::Edges(EdgeKind::CommunicatesWith));
-        let mut degraded = Vec::new();
 
         // Without a view that shows individual sockets, only cheap host
         // counts are collected: full sock_diag dumps walk socket tables that
@@ -129,130 +126,37 @@ impl Collector for SocketCollector {
                 degraded: None,
             });
         }
-
-        let mut inet = Vec::new();
-        for proto in [InetProto::Tcp, InetProto::Udp] {
-            match self.env.diag.inet(proto) {
-                Ok(v) => inet.extend(v),
-                Err(KernelError::NotFound) => {}
-                Err(e) => degraded.push(format!("{} sockets: {e}", proto.as_str())),
-            }
-        }
-        let unix = match self.env.diag.unix() {
-            Ok(v) => v,
-            Err(e) => {
-                degraded.push(format!("unix sockets: {e}"));
-                Vec::new()
-            }
-        };
-        if inet.is_empty() && unix.is_empty() && !degraded.is_empty() {
-            return Err(CollectorError::new(
-                Unavailable::Unsupported,
-                degraded.join("; "),
-            ));
-        }
-
+        let Tables {
+            inet,
+            unix,
+            mut degraded,
+        } = self.dumps()?;
+        let ns = self.netns();
         let mut traffic: HashMap<u64, Traffic> = HashMap::new();
         let mut ids: HashMap<u64, EntityId> = HashMap::new();
-        self.rates.begin();
-        let local_ips: HashSet<IpAddr> = inet
-            .iter()
-            .map(|s| s.local.ip())
-            .filter(|ip| !ip.is_unspecified())
-            .collect();
         let mut by_tuple: HashMap<(SocketAddr, SocketAddr), u64> = HashMap::new();
-        let mut remotes: BTreeMap<IpAddr, (Traffic, u64)> = BTreeMap::new();
-        let mut remote_edges = Vec::new();
-
-        for s in inet.iter().take(MAX_SOCKETS) {
-            if s.inode == 0 {
-                continue; // TIME_WAIT and orphaned sockets have no owner.
-            }
+        let mut remotes = Remotes::new(&inet);
+        self.rates.begin();
+        // TIME_WAIT and orphaned sockets (inode 0) have no owner.
+        for s in inet.iter().take(MAX_SOCKETS).filter(|s| s.inode != 0) {
             let id = socket_id(&ns, s.inode);
-            let state = match s.proto {
-                InetProto::Tcp => net::tcp_state_name(s.state),
-                InetProto::Udp if s.remote.port() != 0 => "connected",
-                InetProto::Udp => "unconnected",
-            };
-            let name = if s.remote.port() == 0 {
-                format!("{} {} (listening)", proto_name(s), s.local)
-            } else {
-                format!("{} {} → {}", proto_name(s), s.local, s.remote)
-            };
-            let mut n = NodeUpdate::new(EntityKind::Socket, id.clone())
-                .attr("name", name)
-                .attr("protocol", proto_name(s))
-                .attr("inode", s.inode)
-                .attr("local_address", s.local.to_string())
-                .attr("remote_address", s.remote.to_string())
-                .attr("state", state)
-                .attr("uid", s.uid)
-                .metric("rx_queue_bytes", Metric::u64(s.rx_queue))
-                .metric("tx_queue_bytes", Metric::u64(s.tx_queue));
-            let mut t = Traffic::default();
-            match s.tcp {
-                Some(tcp) => {
-                    let mut rate = |v: Option<u64>, dir: bool| match v {
-                        Some(v) => self.rates.metric(
-                            (s.inode, s.local, s.remote, dir),
-                            v,
-                            now,
-                            CounterWidth::Bits64,
-                        ),
-                        None => Metric::unavailable(Unavailable::Unsupported),
-                    };
-                    let rx = rate(tcp.bytes_received, false);
-                    let tx = rate(tcp.bytes_acked, true);
-                    t = Traffic {
-                        rx: rx.as_f64(),
-                        tx: tx.as_f64(),
-                    };
-                    n.push_metric("rx_bytes_per_second", rx);
-                    n.push_metric("tx_bytes_per_second", tx);
-                    if let Some(r) = tcp.total_retrans {
-                        n.push_metric("retransmits_total", Metric::u64(u64::from(r)));
-                    }
-                    if let Some(rtt) = tcp.rtt_us {
-                        n.push_metric("rtt_ms", Metric::f64(f64::from(rtt) / 1000.0));
-                    }
-                }
-                None => {
-                    let reason = if s.proto == InetProto::Tcp {
-                        Unavailable::Unsupported
-                    } else {
-                        Unavailable::NotMeasurable
-                    };
-                    n.push_metric("rx_bytes_per_second", Metric::unavailable(reason));
-                    n.push_metric("tx_bytes_per_second", Metric::unavailable(reason));
-                }
-            }
-            patch.node(n);
+            let (node, t) = self.inet_node(&id, s, ctx.now);
+            patch.node(node);
             traffic.insert(s.inode, t);
             ids.insert(s.inode, id.clone());
             if s.proto == InetProto::Tcp && s.state == 1 {
                 by_tuple.insert((s.local, s.remote), s.inode);
-                let rip = s.remote.ip();
-                if !rip.is_loopback()
-                    && !local_ips.contains(&rip)
-                    && (remotes.len() < MAX_REMOTES || remotes.contains_key(&rip))
-                {
-                    let e = remotes.entry(rip).or_default();
-                    e.0.rx = Some(e.0.rx.unwrap_or(0.0) + t.rx.unwrap_or(0.0));
-                    e.0.tx = Some(e.0.tx.unwrap_or(0.0) + t.tx.unwrap_or(0.0));
-                    e.1 += 1;
-                    remote_edges.push((id, EntityId::new(EntityKind::RemoteEndpoint, rip)));
-                }
+                remotes.add(id, s.remote.ip(), t);
             }
         }
         self.rates.sweep();
 
         // TCP peers inside this namespace: mirrored 4-tuples.
-        let mut peers: Vec<(u64, u64, Evidence, &'static str)> = Vec::new();
-        for (&(l, r), &ino) in &by_tuple {
-            if let Some(&peer) = by_tuple.get(&(r, l)) {
-                peers.push((ino, peer, Evidence::EndpointMatched, "tcp"));
-            }
-        }
+        let mut peers: Vec<Peer> = by_tuple
+            .iter()
+            .filter_map(|(&(l, r), &ino)| by_tuple.get(&(r, l)).map(|&p| (ino, p)))
+            .map(|(a, b)| (a, b, Evidence::EndpointMatched, "tcp"))
+            .collect();
         for u in unix.iter().take(MAX_SOCKETS) {
             let id = socket_id(&ns, u.inode);
             patch.node(unix_node(&id, u));
@@ -269,95 +173,239 @@ impl Collector for SocketCollector {
                 );
             }
         }
-        for (ip, (t, count)) in &remotes {
-            let id = EntityId::new(EntityKind::RemoteEndpoint, ip);
-            let opt = |v: Option<f64>| {
-                v.map_or(Metric::unavailable(Unavailable::Unsupported), Metric::f64)
-            };
+        remotes.publish(&mut patch);
+        self.attribute(&mut patch, &ids, &traffic, &peers, &mut degraded);
+        patch.node(host_counts(&inet, &unix));
+        let degraded = (!degraded.is_empty()).then(|| degraded.join("; "));
+        Ok(Sample { patch, degraded })
+    }
+}
+
+/// The socket tables of one sample, and why any is missing.
+#[derive(Debug)]
+struct Tables {
+    inet: Vec<InetSocket>,
+    unix: Vec<UnixSocket>,
+    degraded: Vec<String>,
+}
+
+/// Two connected sockets: (inode, peer inode, evidence, protocol).
+type Peer = (u64, u64, Evidence, &'static str);
+
+/// The remote hosts of established TCP connections (not loopback, not one
+/// of this host's addresses), at most [`MAX_REMOTES`] of them.
+#[derive(Debug)]
+struct Remotes {
+    local: HashSet<IpAddr>,
+    hosts: BTreeMap<IpAddr, (Traffic, u64)>,
+    edges: Vec<(EntityId, EntityId)>,
+}
+
+impl Remotes {
+    fn new(inet: &[InetSocket]) -> Remotes {
+        Remotes {
+            local: inet
+                .iter()
+                .map(|s| s.local.ip())
+                .filter(|ip| !ip.is_unspecified())
+                .collect(),
+            hosts: BTreeMap::new(),
+            edges: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, socket: EntityId, ip: IpAddr, t: Traffic) {
+        let full = self.hosts.len() >= MAX_REMOTES && !self.hosts.contains_key(&ip);
+        if ip.is_loopback() || self.local.contains(&ip) || full {
+            return;
+        }
+        let e = self.hosts.entry(ip).or_default();
+        e.0.rx = Some(e.0.rx.unwrap_or(0.0) + t.rx.unwrap_or(0.0));
+        e.0.tx = Some(e.0.tx.unwrap_or(0.0) + t.tx.unwrap_or(0.0));
+        e.1 += 1;
+        self.edges
+            .push((socket, EntityId::new(EntityKind::RemoteEndpoint, ip)));
+    }
+
+    fn publish(self, patch: &mut GraphPatch) {
+        let opt =
+            |v: Option<f64>| v.map_or(Metric::unavailable(Unavailable::Unsupported), Metric::f64);
+        for (ip, (t, count)) in &self.hosts {
             patch.node(
-                NodeUpdate::new(EntityKind::RemoteEndpoint, id)
-                    .attr("name", ip.to_string())
-                    .attr("address", ip.to_string())
-                    .metric("connections", Metric::u64(*count))
-                    .metric("rx_bytes_per_second", opt(t.rx))
-                    .metric("tx_bytes_per_second", opt(t.tx)),
+                NodeUpdate::new(
+                    EntityKind::RemoteEndpoint,
+                    EntityId::new(EntityKind::RemoteEndpoint, ip),
+                )
+                .attr("name", ip.to_string())
+                .attr("address", ip.to_string())
+                .metric("connections", Metric::u64(*count))
+                .metric("rx_bytes_per_second", opt(t.rx))
+                .metric("tx_bytes_per_second", opt(t.tx)),
             );
         }
-        for (s, r) in remote_edges {
+        for (s, r) in self.edges {
             patch.edge(
                 EdgeUpdate::new(EdgeKind::ConnectedTo, s, r, Evidence::KernelConfirmed)
                     .attr("protocol", "tcp"),
             );
         }
+    }
+}
 
-        {
-            let (owners, scanned) = self.scan_owners(&ids, &mut degraded);
-            // Every process whose descriptors were readable gets a measured
-            // value, zero when it holds no TCP traffic.
-            let mut per_proc: HashMap<ProcessIdentity, (Traffic, u64)> = scanned
-                .into_iter()
-                .map(|p| {
-                    (
-                        p,
-                        (
-                            Traffic {
-                                rx: Some(0.0),
-                                tx: Some(0.0),
-                            },
-                            0,
-                        ),
-                    )
-                })
-                .collect();
-            for (ino, procs) in &owners {
-                let t = traffic.get(ino).copied().unwrap_or_default();
-                for p in procs {
-                    patch.edge(EdgeUpdate::new(
-                        EdgeKind::OwnsSocket,
-                        p.entity_id(),
-                        ids[ino].clone(),
-                        Evidence::KernelConfirmed,
-                    ));
-                    let e = per_proc.entry(*p).or_default();
-                    e.0.rx = sum(e.0.rx, t.rx);
-                    e.0.tx = sum(e.0.tx, t.tx);
-                    e.1 += 1;
-                }
-            }
-            for (p, (t, count)) in per_proc {
-                let m = |v: Option<f64>| {
-                    v.map_or(Metric::unavailable(Unavailable::NotMeasurable), Metric::f64)
-                };
-                patch.node(
-                    NodeUpdate::augment(EntityKind::Process, p.entity_id())
-                        .metric("sockets_open", Metric::u64(count))
-                        .metric("tcp_rx_bytes_per_second", m(t.rx))
-                        .metric("tcp_tx_bytes_per_second", m(t.tx)),
-                );
-            }
-            // Process-level communication from socket peers: one edge per
-            // pair of processes, whatever protocols they share.
-            let mut comm: BTreeMap<(ProcessIdentity, ProcessIdentity), Talk> = BTreeMap::new();
-            for (a, b, ev, proto) in &peers {
-                let (Some(oa), Some(ob)) = (owners.get(a), owners.get(b)) else {
-                    continue;
-                };
-                let tx = traffic.get(a).and_then(|t| t.tx).unwrap_or(0.0);
-                for pa in oa {
-                    for pb in ob.iter().filter(|pb| *pb != pa) {
-                        let talk = comm.entry((*pa, *pb)).or_insert_with(|| Talk::new(*ev));
-                        talk.add(proto, *ev, tx);
-                    }
-                }
-            }
-            for ((a, b), talk) in comm {
-                patch.edge(talk.edge(a, b));
+impl SocketCollector {
+    /// Every socket table this host gives; a table that fails is reported,
+    /// and when no table is readable the collector is unsupported.
+    fn dumps(&self) -> Result<Tables, CollectorError> {
+        let mut degraded = Vec::new();
+        let mut inet = Vec::new();
+        for proto in [InetProto::Tcp, InetProto::Udp] {
+            match self.env.diag.inet(proto) {
+                Ok(v) => inet.extend(v),
+                Err(KernelError::NotFound) => {}
+                Err(e) => degraded.push(format!("{} sockets: {e}", proto.as_str())),
             }
         }
+        let unix = self.env.diag.unix().unwrap_or_else(|e| {
+            degraded.push(format!("unix sockets: {e}"));
+            Vec::new()
+        });
+        if inet.is_empty() && unix.is_empty() && !degraded.is_empty() {
+            return Err(CollectorError::new(
+                Unavailable::Unsupported,
+                degraded.join("; "),
+            ));
+        }
+        Ok(Tables {
+            inet,
+            unix,
+            degraded,
+        })
+    }
 
-        patch.node(host_counts(&inet, &unix));
-        let degraded = (!degraded.is_empty()).then(|| degraded.join("; "));
-        Ok(Sample { patch, degraded })
+    /// An internet socket and the traffic it carries.
+    fn inet_node(
+        &mut self,
+        id: &EntityId,
+        s: &InetSocket,
+        now: Timestamp,
+    ) -> (NodeUpdate, Traffic) {
+        let state = match s.proto {
+            InetProto::Tcp => net::tcp_state_name(s.state),
+            InetProto::Udp if s.remote.port() != 0 => "connected",
+            InetProto::Udp => "unconnected",
+        };
+        let name = if s.remote.port() == 0 {
+            format!("{} {} (listening)", proto_name(s), s.local)
+        } else {
+            format!("{} {} → {}", proto_name(s), s.local, s.remote)
+        };
+        let mut n = NodeUpdate::new(EntityKind::Socket, id.clone())
+            .attr("name", name)
+            .attr("protocol", proto_name(s))
+            .attr("inode", s.inode)
+            .attr("local_address", s.local.to_string())
+            .attr("remote_address", s.remote.to_string())
+            .attr("state", state)
+            .attr("uid", s.uid)
+            .metric("rx_queue_bytes", Metric::u64(s.rx_queue))
+            .metric("tx_queue_bytes", Metric::u64(s.tx_queue));
+        let Some(tcp) = s.tcp else {
+            let reason = if s.proto == InetProto::Tcp {
+                Unavailable::Unsupported
+            } else {
+                Unavailable::NotMeasurable
+            };
+            n.push_metric("rx_bytes_per_second", Metric::unavailable(reason));
+            n.push_metric("tx_bytes_per_second", Metric::unavailable(reason));
+            return (n, Traffic::default());
+        };
+        let mut rate = |v: Option<u64>, dir: bool| match v {
+            Some(v) => self.rates.metric(
+                (s.inode, s.local, s.remote, dir),
+                v,
+                now,
+                CounterWidth::Bits64,
+            ),
+            None => Metric::unavailable(Unavailable::Unsupported),
+        };
+        let (rx, tx) = (rate(tcp.bytes_received, false), rate(tcp.bytes_acked, true));
+        n.push_metric("rx_bytes_per_second", rx);
+        n.push_metric("tx_bytes_per_second", tx);
+        if let Some(r) = tcp.total_retrans {
+            n.push_metric("retransmits_total", Metric::u64(u64::from(r)));
+        }
+        if let Some(rtt) = tcp.rtt_us {
+            n.push_metric("rtt_ms", Metric::f64(f64::from(rtt) / 1000.0));
+        }
+        let t = Traffic {
+            rx: rx.as_f64(),
+            tx: tx.as_f64(),
+        };
+        (n, t)
+    }
+
+    /// The processes that own the sockets, their socket counts and TCP
+    /// traffic, and which of them communicate through socket pairs.
+    fn attribute(
+        &mut self,
+        patch: &mut GraphPatch,
+        ids: &HashMap<u64, EntityId>,
+        traffic: &HashMap<u64, Traffic>,
+        peers: &[Peer],
+        degraded: &mut Vec<String>,
+    ) {
+        let (owners, scanned) = self.scan_owners(ids, degraded);
+        // Every process whose descriptors were readable gets a measured
+        // value, zero when it holds no TCP traffic.
+        let zero = Traffic {
+            rx: Some(0.0),
+            tx: Some(0.0),
+        };
+        let mut per_proc: HashMap<ProcessIdentity, (Traffic, u64)> =
+            scanned.into_iter().map(|p| (p, (zero, 0))).collect();
+        for (ino, procs) in &owners {
+            let t = traffic.get(ino).copied().unwrap_or_default();
+            for p in procs {
+                patch.edge(EdgeUpdate::new(
+                    EdgeKind::OwnsSocket,
+                    p.entity_id(),
+                    ids[ino].clone(),
+                    Evidence::KernelConfirmed,
+                ));
+                let e = per_proc.entry(*p).or_default();
+                e.0.rx = sum(e.0.rx, t.rx);
+                e.0.tx = sum(e.0.tx, t.tx);
+                e.1 += 1;
+            }
+        }
+        let m =
+            |v: Option<f64>| v.map_or(Metric::unavailable(Unavailable::NotMeasurable), Metric::f64);
+        for (p, (t, count)) in per_proc {
+            patch.node(
+                NodeUpdate::augment(EntityKind::Process, p.entity_id())
+                    .metric("sockets_open", Metric::u64(count))
+                    .metric("tcp_rx_bytes_per_second", m(t.rx))
+                    .metric("tcp_tx_bytes_per_second", m(t.tx)),
+            );
+        }
+        // Process-level communication from socket peers: one edge per
+        // pair of processes, whatever protocols they share.
+        let mut comm: BTreeMap<(ProcessIdentity, ProcessIdentity), Talk> = BTreeMap::new();
+        for (a, b, ev, proto) in peers {
+            let (Some(oa), Some(ob)) = (owners.get(a), owners.get(b)) else {
+                continue;
+            };
+            let tx = traffic.get(a).and_then(|t| t.tx).unwrap_or(0.0);
+            for pa in oa {
+                for pb in ob.iter().filter(|pb| *pb != pa) {
+                    let talk = comm.entry((*pa, *pb)).or_insert_with(|| Talk::new(*ev));
+                    talk.add(proto, *ev, tx);
+                }
+            }
+        }
+        for ((a, b), talk) in comm {
+            patch.edge(talk.edge(a, b));
+        }
     }
 }
 
@@ -434,15 +482,14 @@ fn sum(a: Option<f64>, b: Option<f64>) -> Option<f64> {
 }
 
 fn unix_node(id: &EntityId, u: &UnixSocket) -> NodeUpdate {
+    // State 3 is SS_CONNECTED; an unconnected (1) socket with a peer is a
+    // connected datagram socket.
     let state = if u.listening {
         "listen"
+    } else if u.state == 3 || (u.state == 1 && u.peer.is_some()) {
+        "connected"
     } else {
-        match u.state {
-            3 | 1 if u.peer.is_some() => "connected",
-            3 => "connected",
-            1 if u.sock_type == 2 => "unconnected",
-            _ => "unconnected",
-        }
+        "unconnected"
     };
     let name = if u.path.is_empty() {
         format!("unix [{}]", u.inode)

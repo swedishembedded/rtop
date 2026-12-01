@@ -65,12 +65,12 @@ panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9115
-decisions = 378
+lines = 9146
+decisions = 376
 conditions = 450
-cyclomatic = 1157
-cognitive = 1207
-duplicate_tokens = 2471
+cyclomatic = 1158
+cognitive = 1190
+duplicate_tokens = 2422
 panics = 65
 unsafe_blocks = 0
 
@@ -492,15 +492,6 @@ cognitive = 17
 nesting = 5
 statements = 26
 conditions = 1
-params = 1
-
-[[allow.function]]
-id = "rtop_collectors::sockets::<SocketCollector as Collector>::sample"
-cyclomatic = 42
-cognitive = 62
-nesting = 4
-statements = 111
-conditions = 4
 params = 1
 
 [[allow.function]]
