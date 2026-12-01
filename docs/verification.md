@@ -53,6 +53,13 @@ MC/DC by decision tracing (`make verify/mcdc`):
    MC/DC: a short-circuited condition does not count against a pair).
    Evaluations repeated in loops and closures are separate vectors.
 
+A condition no test on a supported host can show (hardware the host lacks,
+a host failure tests must not provoke, a proven infeasible vector, a
+defensive check kept on purpose) is an entry in
+`verification/exceptions.toml` with its category, reason and the evidence
+that stands in. Excepted conditions are reported in their own column, never
+as covered; an exception whose decision is covered or gone fails the run.
+
 `make verify/mcdc/conformance` first measures `verification/conformance`,
 one function per construct (`&&`, `||`, compound and infeasible decisions,
 coupled conditions, `if let`, let chains, guards, `?`, closures, loops,

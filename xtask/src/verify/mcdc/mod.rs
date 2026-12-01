@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::analyze;
 use super::decisions::Kind;
@@ -49,6 +49,72 @@ pub struct Outcome {
     pub vectors: usize,
     /// Per condition: its independent effect is shown.
     pub covered: Vec<bool>,
+    /// Its uncovered conditions are a reviewed exception
+    /// (`verification/exceptions.toml`).
+    pub excepted: bool,
+}
+
+/// A decision whose uncovered conditions cannot be shown by any test on a
+/// supported host, with the evidence that stands in for MC/DC.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Exception {
+    decision: String,
+    #[allow(dead_code)] // validated by parsing: one of the known categories
+    category: Category,
+    #[allow(dead_code)] // read by reviewers; required so every entry has one
+    reason: String,
+    #[allow(dead_code)] // as above
+    evidence: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Category {
+    /// Needs hardware or a kernel feature a test host does not have.
+    Hardware,
+    /// Needs the host to fail (thread creation, memory) in a way tests
+    /// cannot provoke without harming it.
+    Environment,
+    /// Shown infeasible: no input reaches the missing vector.
+    Infeasible,
+    /// A defensive check kept on purpose; the evidence names its review.
+    Defensive,
+}
+
+const EXCEPTIONS: &str = "verification/exceptions.toml";
+
+#[derive(Debug, Default, Deserialize)]
+struct Exceptions {
+    #[serde(default)]
+    exception: Vec<Exception>,
+}
+
+/// Marks the excepted decisions; returns the stale exceptions: a decision
+/// now fully covered, or gone from a crate that was measured.
+fn apply_exceptions(root: &Path, outcomes: &mut [Outcome]) -> Result<Vec<String>> {
+    let path = root.join(EXCEPTIONS);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let list: Exceptions = toml::from_str(&text).map_err(|e| format!("{EXCEPTIONS}: {e}"))?;
+    let mut stale = Vec::new();
+    for x in &list.exception {
+        match outcomes.iter_mut().find(|o| o.id == x.decision) {
+            Some(o) if o.covered.iter().any(|c| !c) => o.excepted = true,
+            Some(_) => stale.push(format!("stale exception: {} is fully covered", x.decision)),
+            None => {
+                let krate = x
+                    .decision
+                    .split("::")
+                    .next()
+                    .unwrap_or("")
+                    .replace('_', "-");
+                if outcomes.iter().any(|o| o.crate_name == krate) {
+                    stale.push(format!("stale exception: {} no longer exists", x.decision));
+                }
+            }
+        }
+    }
+    Ok(stale)
 }
 
 /// Instruments a copy of the workspace at `root` under `work`, runs `test`
@@ -140,6 +206,7 @@ pub fn run(root: &Path, work: &Path, test: &[&str]) -> Result<Vec<Outcome>> {
                 instrumented: d.instrumentable,
                 vectors: vs.len(),
                 covered: evidence::independence(&lets, vs),
+                excepted: false,
             }
         })
         .collect())
@@ -175,6 +242,8 @@ pub struct Summary {
     pub evaluated: usize,
     pub conditions: usize,
     pub covered: usize,
+    /// Uncovered conditions of excepted decisions.
+    pub excepted: usize,
     pub uninstrumentable: usize,
 }
 
@@ -188,7 +257,11 @@ pub fn summarize<'a>(outcomes: impl IntoIterator<Item = &'a Outcome>) -> Summary
         }
         s.evaluated += usize::from(o.vectors > 0);
         s.conditions += o.covered.len();
-        s.covered += o.covered.iter().filter(|c| **c).count();
+        let covered = o.covered.iter().filter(|c| **c).count();
+        s.covered += covered;
+        if o.excepted {
+            s.excepted += o.covered.len() - covered;
+        }
     }
     s
 }
@@ -203,17 +276,18 @@ pub fn workspace(root: &Path, package: Option<&str>) -> Result<bool> {
         Some(p) => test.extend(["-p", p]),
         None => test.push("--workspace"),
     }
-    let outcomes: Vec<Outcome> = run(root, &work, &test)?
+    let mut outcomes: Vec<Outcome> = run(root, &work, &test)?
         .into_iter()
         .filter(|o| package.is_none_or(|p| o.crate_name == p))
         .collect();
+    let stale = apply_exceptions(root, &mut outcomes)?;
     let mut by_crate: BTreeMap<&str, Vec<&Outcome>> = BTreeMap::new();
     for o in &outcomes {
         by_crate.entry(o.crate_name.as_str()).or_default().push(o);
     }
     println!(
-        "{:<18} {:>10} {:>10} {:>11} {:>9} {:>8}",
-        "crate", "decisions", "evaluated", "conditions", "covered", "MC/DC"
+        "{:<18} {:>10} {:>10} {:>11} {:>9} {:>9} {:>6} {:>8}",
+        "crate", "decisions", "evaluated", "conditions", "covered", "excepted", "open", "MC/DC"
     );
     let rows = by_crate
         .iter()
@@ -221,19 +295,24 @@ pub fn workspace(root: &Path, package: Option<&str>) -> Result<bool> {
         .chain([("all", summarize(&outcomes))]);
     for (name, s) in rows {
         println!(
-            "{name:<18} {:>10} {:>10} {:>11} {:>9} {:>7.1}%",
+            "{name:<18} {:>10} {:>10} {:>11} {:>9} {:>9} {:>6} {:>7.1}%",
             s.decisions,
             s.evaluated,
             s.conditions,
             s.covered,
+            s.excepted,
+            s.conditions - s.covered - s.excepted,
             s.covered as f64 * 100.0 / s.conditions.max(1) as f64
         );
+    }
+    for s in &stale {
+        eprintln!("{s}");
     }
     let path = root.join(REPORT);
     let text = serde_json::to_string_pretty(&outcomes).map_err(|e| e.to_string())?;
     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
     println!("\nreport: {}", path.display());
-    Ok(true)
+    Ok(stale.is_empty())
 }
 
 /// `make verify/mcdc/conformance`: the backend against constructs whose
