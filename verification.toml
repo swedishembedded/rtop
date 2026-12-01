@@ -95,14 +95,14 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-linux]
-lines = 3711
-decisions = 142
-conditions = 187
-cyclomatic = 767
-cognitive = 384
+lines = 3717
+decisions = 141
+conditions = 186
+cyclomatic = 769
+cognitive = 382
 duplicate_tokens = 1474
 panics = 128
-unsafe_blocks = 46
+unsafe_blocks = 47
 
 [totals.rtop-runtime]
 lines = 282
