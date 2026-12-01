@@ -19,10 +19,10 @@ use std::time::Duration;
 
 use rtop_core::counter::{CounterWidth, RateTracker};
 use rtop_core::{
-    CollectorId, EdgeKind, EdgeUpdate, EntityId, EntityKind, Evidence, Metric, NodeUpdate, Scope,
-    Unavailable, Value,
+    CollectorId, EdgeKind, EdgeUpdate, EntityId, EntityKind, Evidence, GraphPatch, Metric,
+    NodeUpdate, Scope, Timestamp, Unavailable, Value,
 };
-use rtop_linux::fs::KernelFsExt;
+use rtop_linux::fs::{KernelFs, KernelFsExt};
 use rtop_linux::parse::{cgroup, find_key, system};
 
 use crate::{Collector, CollectorError, Descriptor, Env, Isolation, SMALL, Sample, SampleContext};
@@ -55,6 +55,169 @@ pub fn container_id(id: &str) -> EntityId {
     EntityId::new(EntityKind::Container, &id[..id.len().min(12)])
 }
 
+/// The child groups among the `entries` of the group at `path`:
+/// directories with plain names or systemd unit names (interface files
+/// contain a '.', and so may a few directories that are not groups).
+fn children(fs: &dyn KernelFs, path: &str, entries: Vec<String>) -> Vec<String> {
+    let base = path.trim_end_matches('/');
+    let unit = |e: &str| {
+        [".slice", ".scope", ".service", ".mount", ".socket"]
+            .iter()
+            .any(|s| e.ends_with(s))
+    };
+    entries
+        .into_iter()
+        .filter(|e| !e.contains('.') || unit(e))
+        .map(|e| format!("{base}/{e}"))
+        .filter(|child| fs.read_dir(&format!("{ROOT}{child}")).is_ok())
+        .collect()
+}
+
+/// CPU counters of `cpu.stat`: (key, metric, scale). Microseconds per
+/// second scaled by 1e-4 are percent of one CPU.
+const CPU_COUNTERS: [(&str, &str, f64); 3] = [
+    ("usage_usec", "cpu_usage_percent", 1e-4),
+    ("throttled_usec", "cpu_throttled_percent", 1e-4),
+    ("nr_throttled", "cpu_throttle_events_per_second", 1.0),
+];
+
+impl CgroupCollector {
+    /// What the interface files of the group at `path` account for.
+    fn account(&mut self, path: &str, now: Timestamp) -> Vec<(&'static str, Metric)> {
+        let fs = self.env.fs.clone();
+        let dir = format!("{ROOT}{}", path.trim_end_matches('/'));
+        let read = |f: &str| fs.read_string(&format!("{dir}/{f}"), SMALL).ok();
+        let read_u64 = |f: &str| read(f).and_then(|s| s.trim().parse::<u64>().ok());
+        let mut rate = |k: &'static str, v: u64, scale: f64| {
+            self.rates
+                .scaled((path.to_owned(), k), v, now, CounterWidth::Bits64, scale)
+        };
+        let mut metrics: Vec<(&'static str, Metric)> = Vec::new();
+        if let Some(cpu) = read("cpu.stat") {
+            for (key, metric, scale) in CPU_COUNTERS {
+                if let Some(v) = find_key(&cpu, key) {
+                    metrics.push((metric, rate(metric, v, scale)));
+                    if key == "usage_usec" {
+                        metrics.push(("cpu_time_seconds", Metric::f64(v as f64 / 1e6)));
+                    }
+                }
+            }
+        }
+        if let Some(max) = read("cpu.max").and_then(|s| cgroup::cpu_max(&s)) {
+            metrics.push((
+                "cpu_quota_cpus",
+                max.map_or(Metric::unavailable(Unavailable::NotMeasurable), Metric::f64),
+            ));
+        }
+        if let Some(cur) = read_u64("memory.current") {
+            metrics.push(("memory_current_bytes", Metric::u64(cur)));
+            if let Some(stat) = read("memory.stat") {
+                let g = |k| find_key(&stat, k);
+                for (k, f) in [
+                    ("memory_anon_bytes", "anon"),
+                    ("memory_file_bytes", "file"),
+                    ("memory_kernel_bytes", "kernel"),
+                    ("memory_shmem_bytes", "shmem"),
+                ] {
+                    metrics.extend(g(f).map(|v| (k, Metric::u64(v))));
+                }
+                if let Some(inactive) = g("inactive_file") {
+                    metrics.push((
+                        "memory_working_set_bytes",
+                        Metric::Estimated(Value::U64(cur.saturating_sub(inactive))),
+                    ));
+                }
+            }
+        }
+        for (k, f) in [
+            ("memory_peak_bytes", "memory.peak"),
+            ("swap_current_bytes", "memory.swap.current"),
+            ("pids_current", "pids.current"),
+        ] {
+            metrics.extend(read_u64(f).map(|v| (k, Metric::u64(v))));
+        }
+        if let Some(l) = read("memory.max").and_then(|s| cgroup::limit(&s)) {
+            metrics.push((
+                "memory_limit_bytes",
+                match l {
+                    cgroup::Limit::Bytes(b) => Metric::u64(b),
+                    cgroup::Limit::Unlimited => Metric::unavailable(Unavailable::NotMeasurable),
+                },
+            ));
+        }
+        if let Some(v) = read("memory.events").and_then(|ev| find_key(&ev, "oom_kill")) {
+            metrics.push(("oom_kills_total", Metric::u64(v)));
+        }
+        if let Some(io) = read("io.stat") {
+            let (r, w) = cgroup::io_stat(&io).iter().fold((0u64, 0u64), |(r, w), s| {
+                (r.saturating_add(s.rbytes), w.saturating_add(s.wbytes))
+            });
+            for (k, v) in [
+                ("io_read_bytes_per_second", r),
+                ("io_write_bytes_per_second", w),
+            ] {
+                metrics.push((k, rate(k, v, 1.0)));
+            }
+        }
+        for (k, f) in [
+            ("psi_cpu_some_avg10", "cpu.pressure"),
+            ("psi_memory_some_avg10", "memory.pressure"),
+            ("psi_io_some_avg10", "io.pressure"),
+        ] {
+            if let Some(p) = read(f).and_then(|s| system::pressure(&s).some) {
+                metrics.push((k, Metric::f64(p.avg10)));
+            }
+        }
+        if let Some(procs) = read("cgroup.procs") {
+            let n = procs.lines().filter(|l| !l.is_empty()).count();
+            metrics.push(("processes", Metric::u64(n as u64)));
+        }
+        metrics
+    }
+}
+
+/// The workload a group accounts for, if any: the container whose group it
+/// is (once, however many of its groups there are), or the systemd service.
+fn workload(
+    patch: &mut GraphPatch,
+    group: &EntityId,
+    path: &str,
+    metrics: &[(&'static str, Metric)],
+    containers: &mut HashSet<EntityId>,
+) {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let node = if let Some((runtime, cid)) = cgroup::container_from_path(path) {
+        let c = container_id(&cid);
+        if !containers.insert(c.clone()) {
+            return;
+        }
+        NodeUpdate::new(EntityKind::Container, c)
+            .attr("runtime", runtime)
+            .attr("container_id", cid)
+    } else if let Some(unit) = name.strip_suffix(".service") {
+        NodeUpdate::new(
+            EntityKind::Service,
+            EntityId::new(EntityKind::Service, name),
+        )
+        .text("name", unit)
+        .text("unit", name)
+    } else {
+        return;
+    };
+    let mut node = node.attr("cgroup", path.to_owned());
+    for (k, m) in metrics {
+        node.push_metric(k, *m);
+    }
+    let workload = node.id.clone();
+    patch.node(node);
+    patch.edge(EdgeUpdate::new(
+        EdgeKind::AccountedTo,
+        workload,
+        group.clone(),
+        Evidence::KernelConfirmed,
+    ));
+}
+
 impl Collector for CgroupCollector {
     fn descriptor(&self) -> Descriptor {
         Descriptor {
@@ -68,8 +231,12 @@ impl Collector for CgroupCollector {
     }
 
     fn sample(&mut self, ctx: &SampleContext) -> Result<Sample, CollectorError> {
-        let fs = self.env.fs.clone();
-        if fs.read_attr(&format!("{ROOT}/cgroup.controllers")).is_err() {
+        if self
+            .env
+            .fs
+            .read_attr(&format!("{ROOT}/cgroup.controllers"))
+            .is_err()
+        {
             return Err(CollectorError::new(
                 Unavailable::Unsupported,
                 "cgroup v2 unified hierarchy not mounted at /sys/fs/cgroup",
@@ -81,43 +248,23 @@ impl Collector for CgroupCollector {
             .complete(Scope::Nodes(EntityKind::Container))
             .complete(Scope::Nodes(EntityKind::Service))
             .complete(Scope::Edges(EdgeKind::AccountedTo));
-        let now = ctx.now;
         self.rates.begin();
         let mut stack = vec![(String::from("/"), 0usize)];
-        let mut visited = 0usize;
-        let mut seen_containers = HashSet::new();
+        let (mut visited, mut containers) = (0usize, HashSet::new());
         while let Some((path, depth)) = stack.pop() {
             if visited >= MAX_GROUPS {
                 break;
             }
             visited += 1;
-            let dir = if path == "/" {
-                ROOT.to_owned()
-            } else {
-                format!("{ROOT}{path}")
-            };
-            let Ok(entries) = fs.read_dir(&dir) else {
+            let dir = format!("{ROOT}{}", path.trim_end_matches('/'));
+            let Ok(entries) = self.env.fs.read_dir(&dir) else {
                 continue;
             };
             if depth < MAX_DEPTH {
-                for e in &entries {
-                    // Child groups are directories; interface files contain '.'
-                    // except for a few names that never are directories.
-                    let unit_like = [".slice", ".scope", ".service", ".mount", ".socket"]
-                        .iter()
-                        .any(|s| e.ends_with(s));
-                    if (!e.contains('.') || unit_like) && fs.read_dir(&format!("{dir}/{e}")).is_ok()
-                    {
-                        let child = if path == "/" {
-                            format!("/{e}")
-                        } else {
-                            format!("{path}/{e}")
-                        };
-                        stack.push((child, depth + 1));
-                    }
-                }
+                let found = children(self.env.fs.as_ref(), &path, entries);
+                stack.extend(found.into_iter().map(|c| (c, depth + 1)));
             }
-            let read = |f: &str| fs.read_string(&format!("{dir}/{f}"), SMALL).ok();
+            let metrics = self.account(&path, ctx.now);
             let id = cgroup_id(&path);
             let name = path
                 .rsplit('/')
@@ -128,151 +275,11 @@ impl Collector for CgroupCollector {
                 .text("name", name)
                 .text("path", &path)
                 .attr("depth", depth as u64);
-            let key = path.clone();
-            let mut rate = |k: &'static str, v: u64, scale: f64| {
-                self.rates
-                    .scaled((key.clone(), k), v, now, CounterWidth::Bits64, scale)
-            };
-            let mut metrics: Vec<(&'static str, Metric)> = Vec::new();
-            if let Some(cpu) = read("cpu.stat") {
-                if let Some(u) = find_key(&cpu, "usage_usec") {
-                    // usec per second / 10_000 = percent of one CPU.
-                    metrics.push(("cpu_usage_percent", rate("cpu_usage_percent", u, 1e-4)));
-                    metrics.push(("cpu_time_seconds", Metric::f64(u as f64 / 1e6)));
-                }
-                if let Some(t) = find_key(&cpu, "throttled_usec") {
-                    metrics.push((
-                        "cpu_throttled_percent",
-                        rate("cpu_throttled_percent", t, 1e-4),
-                    ));
-                }
-                if let Some(t) = find_key(&cpu, "nr_throttled") {
-                    metrics.push((
-                        "cpu_throttle_events_per_second",
-                        rate("cpu_throttle_events_per_second", t, 1.0),
-                    ));
-                }
-            }
-            if let Some(max) = read("cpu.max").and_then(|s| cgroup::cpu_max(&s)) {
-                metrics.push((
-                    "cpu_quota_cpus",
-                    max.map_or(Metric::unavailable(Unavailable::NotMeasurable), Metric::f64),
-                ));
-            }
-            let current = read("memory.current").and_then(|s| s.trim().parse::<u64>().ok());
-            if let Some(cur) = current {
-                metrics.push(("memory_current_bytes", Metric::u64(cur)));
-                if let Some(stat) = read("memory.stat") {
-                    let g = |k| find_key(&stat, k);
-                    for (k, f) in [
-                        ("memory_anon_bytes", "anon"),
-                        ("memory_file_bytes", "file"),
-                        ("memory_kernel_bytes", "kernel"),
-                        ("memory_shmem_bytes", "shmem"),
-                    ] {
-                        if let Some(v) = g(f) {
-                            metrics.push((k, Metric::u64(v)));
-                        }
-                    }
-                    if let Some(inactive) = g("inactive_file") {
-                        metrics.push((
-                            "memory_working_set_bytes",
-                            Metric::Estimated(Value::U64(cur.saturating_sub(inactive))),
-                        ));
-                    }
-                }
-            }
-            for (k, f) in [
-                ("memory_peak_bytes", "memory.peak"),
-                ("swap_current_bytes", "memory.swap.current"),
-                ("pids_current", "pids.current"),
-            ] {
-                if let Some(v) = read(f).and_then(|s| s.trim().parse::<u64>().ok()) {
-                    metrics.push((k, Metric::u64(v)));
-                }
-            }
-            if let Some(l) = read("memory.max").and_then(|s| cgroup::limit(&s)) {
-                metrics.push((
-                    "memory_limit_bytes",
-                    match l {
-                        cgroup::Limit::Bytes(b) => Metric::u64(b),
-                        cgroup::Limit::Unlimited => Metric::unavailable(Unavailable::NotMeasurable),
-                    },
-                ));
-            }
-            if let Some(ev) = read("memory.events")
-                && let Some(v) = find_key(&ev, "oom_kill")
-            {
-                metrics.push(("oom_kills_total", Metric::u64(v)));
-            }
-            if let Some(io) = read("io.stat") {
-                let (r, w) = cgroup::io_stat(&io).iter().fold((0u64, 0u64), |(r, w), s| {
-                    (r.saturating_add(s.rbytes), w.saturating_add(s.wbytes))
-                });
-                metrics.push((
-                    "io_read_bytes_per_second",
-                    rate("io_read_bytes_per_second", r, 1.0),
-                ));
-                metrics.push((
-                    "io_write_bytes_per_second",
-                    rate("io_write_bytes_per_second", w, 1.0),
-                ));
-            }
-            for (k, f) in [
-                ("psi_cpu_some_avg10", "cpu.pressure"),
-                ("psi_memory_some_avg10", "memory.pressure"),
-                ("psi_io_some_avg10", "io.pressure"),
-            ] {
-                if let Some(p) = read(f).map(|s| system::pressure(&s)).and_then(|p| p.some) {
-                    metrics.push((k, Metric::f64(p.avg10)));
-                }
-            }
-            if let Some(procs) = read("cgroup.procs") {
-                metrics.push((
-                    "processes",
-                    Metric::u64(procs.lines().filter(|l| !l.is_empty()).count() as u64),
-                ));
-            }
             for (k, m) in &metrics {
                 n.push_metric(k, *m);
             }
             patch.node(n);
-
-            if let Some((runtime, cid)) = cgroup::container_from_path(&path) {
-                let c = container_id(&cid);
-                if seen_containers.insert(c.clone()) {
-                    let mut cn = NodeUpdate::new(EntityKind::Container, c.clone())
-                        .attr("runtime", runtime)
-                        .attr("container_id", cid.clone())
-                        .attr("cgroup", path.clone());
-                    for (k, m) in &metrics {
-                        cn.push_metric(k, *m);
-                    }
-                    patch.node(cn);
-                    patch.edge(EdgeUpdate::new(
-                        EdgeKind::AccountedTo,
-                        c,
-                        id.clone(),
-                        Evidence::KernelConfirmed,
-                    ));
-                }
-            } else if let Some(unit) = name.strip_suffix(".service") {
-                let s = EntityId::new(EntityKind::Service, name);
-                let mut sn = NodeUpdate::new(EntityKind::Service, s.clone())
-                    .text("name", unit)
-                    .text("unit", name)
-                    .attr("cgroup", path.clone());
-                for (k, m) in &metrics {
-                    sn.push_metric(k, *m);
-                }
-                patch.node(sn);
-                patch.edge(EdgeUpdate::new(
-                    EdgeKind::AccountedTo,
-                    s,
-                    id,
-                    Evidence::KernelConfirmed,
-                ));
-            }
+            workload(&mut patch, &id, &path, &metrics, &mut containers);
         }
         self.rates.sweep();
         let degraded = (visited >= MAX_GROUPS)

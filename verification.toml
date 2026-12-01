@@ -65,12 +65,12 @@ panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9089
-decisions = 383
-conditions = 457
-cyclomatic = 1159
-cognitive = 1254
-duplicate_tokens = 2415
+lines = 9088
+decisions = 378
+conditions = 450
+cyclomatic = 1154
+cognitive = 1209
+duplicate_tokens = 2471
 panics = 65
 unsafe_blocks = 0
 
@@ -252,13 +252,13 @@ conditions = 0
 params = 0
 
 [[allow.function]]
-id = "rtop_collectors::cgroups::<CgroupCollector as Collector>::sample"
-cyclomatic = 38
-cognitive = 93
-nesting = 5
-statements = 91
-conditions = 3
-params = 1
+id = "rtop_collectors::cgroups::CgroupCollector::account"
+cyclomatic = 19
+cognitive = 32
+nesting = 4
+statements = 41
+conditions = 1
+params = 2
 
 [[allow.function]]
 id = "rtop_collectors::cluster::add_report"
