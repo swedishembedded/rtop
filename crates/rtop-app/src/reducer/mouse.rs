@@ -16,15 +16,7 @@ pub(super) fn mouse(s: &mut AppState, g: &SystemGraph, m: MouseAction, fx: &mut 
             }
             (Modal::Signals { targets, query, .. }, MouseAction::Click(Hit::MenuItem(i))) => {
                 if let Some(sig) = filtered_signals(&query).get(i) {
-                    if targets.len() > 1 {
-                        s.modal = Some(Modal::Confirm {
-                            targets,
-                            signal: sig.number,
-                            signal_name: sig.name,
-                        });
-                    } else {
-                        send(s, targets, sig.number, sig.name, fx);
-                    }
+                    choose(s, targets, *sig, fx);
                 }
             }
             (Modal::SortMenu { .. }, MouseAction::Click(Hit::MenuItem(i))) => {
@@ -34,7 +26,7 @@ pub(super) fn mouse(s: &mut AppState, g: &SystemGraph, m: MouseAction, fx: &mut 
             }
             (Modal::Help { scroll }, MouseAction::Scroll { lines, .. }) => {
                 s.modal = Some(Modal::Help {
-                    scroll: (scroll as i64 + i64::from(lines)).max(0) as usize,
+                    scroll: scroll.saturating_add_signed(lines as isize),
                 })
             }
             (
@@ -48,7 +40,7 @@ pub(super) fn mouse(s: &mut AppState, g: &SystemGraph, m: MouseAction, fx: &mut 
             (
                 Modal::Confirm { signal_name, .. },
                 MouseAction::Click(Hit::MenuItem(_)) | MouseAction::Dismiss,
-            ) => s.notice(format!("{signal_name} cancelled; nothing was sent"), false),
+            ) => cancelled(s, signal_name),
             (_, MouseAction::Dismiss | MouseAction::Click(_) | MouseAction::RightClick { .. }) => {}
             (modal, _) => s.modal = Some(modal),
         }

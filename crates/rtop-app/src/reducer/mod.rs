@@ -1096,160 +1096,110 @@ fn key(s: &mut AppState, g: &SystemGraph, k: Key, fx: &mut Vec<Effect>) {
 }
 
 fn modal_key(s: &mut AppState, g: &SystemGraph, modal: Modal, k: Key, fx: &mut Vec<Effect>) {
-    let down = matches!(k.code, KeyCode::Down | KeyCode::Char('j')) && !k.ctrl;
-    let up = matches!(k.code, KeyCode::Up | KeyCode::Char('k')) && !k.ctrl;
-    match modal {
-        Modal::Help { scroll } => match k.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::F(1) => {}
-            _ if down => s.modal = Some(Modal::Help { scroll: scroll + 1 }),
-            _ if up => {
-                s.modal = Some(Modal::Help {
-                    scroll: scroll.saturating_sub(1),
-                })
-            }
-            KeyCode::PageDown | KeyCode::Char(' ') => {
-                s.modal = Some(Modal::Help {
-                    scroll: scroll + 10,
-                })
-            }
-            KeyCode::PageUp => {
-                s.modal = Some(Modal::Help {
-                    scroll: scroll.saturating_sub(10),
-                })
-            }
-            _ => s.modal = Some(Modal::Help { scroll }),
-        },
-        Modal::SortMenu { cursor } => {
-            let keys = s.location.table().panel.sort_keys();
-            match k.code {
-                KeyCode::Esc | KeyCode::Char('q') => {}
-                KeyCode::Enter => sort(s, g, keys[cursor.min(keys.len() - 1)], true),
-                _ if down => {
-                    s.modal = Some(Modal::SortMenu {
-                        cursor: (cursor + 1).min(keys.len() - 1),
-                    })
-                }
-                _ if up => {
-                    s.modal = Some(Modal::SortMenu {
-                        cursor: cursor.saturating_sub(1),
-                    })
-                }
-                _ => s.modal = Some(Modal::SortMenu { cursor }),
-            }
-        }
+    use KeyCode::{Char, Enter, Esc, F, PageDown, PageUp};
+    // Answers that close the modal.
+    let mut modal = match modal {
         Modal::Confirm {
             targets,
             signal,
             signal_name,
-        } => match k.code {
-            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
-                send(s, targets, signal, signal_name, fx)
-            }
-            KeyCode::Char('n') | KeyCode::Esc | KeyCode::Char('q') => {
-                s.notice(format!("{signal_name} cancelled; nothing was sent"), false)
-            }
-            _ => {
-                s.modal = Some(Modal::Confirm {
-                    targets,
-                    signal,
-                    signal_name,
-                })
-            }
-        },
+        } if matches!(k.code, Char('y' | 'Y') | Enter) => {
+            return send(s, targets, signal, signal_name, fx);
+        }
+        Modal::Confirm { signal_name, .. } if matches!(k.code, Char('n' | 'q') | Esc) => {
+            return cancelled(s, signal_name);
+        }
         Modal::Signals {
             targets,
-            mut query,
+            query,
             cursor,
-        } => {
-            let list = filtered_signals(&query);
-            match k.code {
-                KeyCode::Esc => {}
-                KeyCode::Enter => match list.get(cursor) {
-                    Some(sig) if targets.len() > 1 => {
-                        s.modal = Some(Modal::Confirm {
-                            targets,
-                            signal: sig.number,
-                            signal_name: sig.name,
-                        })
-                    }
-                    Some(sig) => send(s, targets, sig.number, sig.name, fx),
-                    None => {
-                        s.modal = Some(Modal::Signals {
-                            targets,
-                            query,
-                            cursor,
-                        })
-                    }
-                },
-                KeyCode::Down => {
-                    s.modal = Some(Modal::Signals {
-                        targets,
-                        query,
-                        cursor: (cursor + 1).min(list.len().saturating_sub(1)),
-                    })
-                }
-                KeyCode::Up => {
-                    s.modal = Some(Modal::Signals {
-                        targets,
-                        query,
-                        cursor: cursor.saturating_sub(1),
-                    })
-                }
-                _ => {
-                    text_edit(&mut query, k);
-                    s.modal = Some(Modal::Signals {
-                        targets,
-                        query,
-                        cursor: 0,
-                    });
-                }
-            }
+        } if k.code == Enter && cursor < filtered_signals(&query).len() => {
+            return choose(s, targets, filtered_signals(&query)[cursor], fx);
         }
         Modal::Context {
             targets,
-            title,
             items,
             cursor,
-            x,
-            y,
-        } => match k.code {
-            KeyCode::Esc | KeyCode::Char('q') => {}
-            KeyCode::Enter => {
-                let a = items[cursor.min(items.len() - 1)].action.clone();
-                run_menu(s, g, a, targets, fx);
+            ..
+        } if k.code == Enter => {
+            let a = items[cursor.min(items.len() - 1)].action.clone();
+            return run_menu(s, g, a, targets, fx);
+        }
+        Modal::SortMenu { cursor } if k.code == Enter => {
+            let keys = s.location.table().panel.sort_keys();
+            let key = keys[cursor.min(keys.len() - 1)];
+            return sort(s, g, key, true);
+        }
+        modal => modal,
+    };
+    // Closing, and moving within the modal, which stays open.
+    let vertical = !k.ctrl && matches!(k.code, KeyCode::Up | KeyCode::Down | Char('j' | 'k'));
+    let by: i64 = if matches!(k.code, KeyCode::Down | Char('j')) {
+        1
+    } else {
+        -1
+    };
+    match &mut modal {
+        Modal::Help { .. } if matches!(k.code, Esc | Char('q') | F(1)) => return,
+        Modal::SortMenu { .. } | Modal::Context { .. } if matches!(k.code, Esc | Char('q')) => {
+            return;
+        }
+        Modal::Signals { .. } if k.code == Esc => return,
+        Modal::Help { scroll } => match k.code {
+            _ if vertical => *scroll = scroll.saturating_add_signed(by as isize),
+            PageDown | Char(' ') => *scroll += 10,
+            PageUp => *scroll = scroll.saturating_sub(10),
+            _ => {}
+        },
+        Modal::SortMenu { cursor } if vertical => {
+            *cursor = moved(*cursor, by, s.location.table().panel.sort_keys().len());
+        }
+        Modal::Context { cursor, items, .. } if vertical => {
+            *cursor = moved(*cursor, by, items.len())
+        }
+        Modal::Signals { query, cursor, .. } => match k.code {
+            KeyCode::Down | KeyCode::Up => {
+                *cursor = moved(*cursor, by, filtered_signals(query).len());
             }
-            _ if down => {
-                s.modal = Some(Modal::Context {
-                    targets,
-                    title,
-                    cursor: (cursor + 1).min(items.len() - 1),
-                    items,
-                    x,
-                    y,
-                })
-            }
-            _ if up => {
-                s.modal = Some(Modal::Context {
-                    targets,
-                    title,
-                    cursor: cursor.saturating_sub(1),
-                    items,
-                    x,
-                    y,
-                })
-            }
+            Enter => {}
             _ => {
-                s.modal = Some(Modal::Context {
-                    targets,
-                    title,
-                    items,
-                    cursor,
-                    x,
-                    y,
-                })
+                text_edit(query, k);
+                *cursor = 0;
             }
         },
+        _ => {}
     }
+    s.modal = Some(modal);
+}
+
+/// A cursor moved `by` places within a list of `len` entries.
+fn moved(cursor: usize, by: i64, len: usize) -> usize {
+    cursor
+        .saturating_add_signed(by as isize)
+        .min(len.saturating_sub(1))
+}
+
+/// A signal chosen from the signal menu: sent, or confirmed first when it
+/// reaches more than one process.
+fn choose(
+    s: &mut AppState,
+    targets: Vec<Target>,
+    sig: rtop_linux::sys::SignalInfo,
+    fx: &mut Vec<Effect>,
+) {
+    if targets.len() > 1 {
+        s.modal = Some(Modal::Confirm {
+            targets,
+            signal: sig.number,
+            signal_name: sig.name,
+        });
+    } else {
+        send(s, targets, sig.number, sig.name, fx);
+    }
+}
+
+fn cancelled(s: &mut AppState, signal_name: &str) {
+    s.notice(format!("{signal_name} cancelled; nothing was sent"), false);
 }
 
 // ----- subscriptions and history -----------------------------------------

@@ -55,13 +55,13 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 3002
-decisions = 146
-conditions = 203
+lines = 2936
+decisions = 150
+conditions = 207
 cyclomatic = 671
-cognitive = 405
+cognitive = 396
 duplicate_tokens = 736
-panics = 22
+panics = 23
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
@@ -199,19 +199,19 @@ params = 4
 
 [[allow.function]]
 id = "rtop_app::reducer::modal_key"
-cyclomatic = 35
-cognitive = 16
-nesting = 3
-statements = 26
+cyclomatic = 32
+cognitive = 10
+nesting = 2
+statements = 21
 conditions = 2
 params = 5
 
 [[allow.function]]
 id = "rtop_app::reducer::mouse::mouse"
-cyclomatic = 34
-cognitive = 30
-nesting = 4
-statements = 37
+cyclomatic = 33
+cognitive = 25
+nesting = 3
+statements = 35
 conditions = 2
 params = 4
 
