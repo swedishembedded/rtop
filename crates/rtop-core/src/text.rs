@@ -58,6 +58,14 @@ mod tests {
         assert!(matches!(sanitize("plain chrome"), Cow::Borrowed(_)));
     }
 
+    #[test]
+    fn bytes_are_decoded_lossily_then_sanitized() {
+        assert_eq!(sanitize_bytes(b"ok"), "ok");
+        assert_eq!(sanitize_bytes(b"a\xffb\x1b"), "a\u{fffd}b\\x1b");
+        assert_eq!(sanitize("\u{85}"), "\\x85");
+        assert_eq!(sanitize("\u{7f}"), "\\x7f");
+    }
+
     proptest! {
         #[test]
         fn output_never_contains_control_characters(s in any::<String>()) {

@@ -131,4 +131,38 @@ mod tests {
         c.advance(Duration::from_millis(9));
         assert_eq!(d.now(), Timestamp::from_millis(10));
     }
+
+    #[test]
+    fn timestamp_arithmetic_is_exact_and_saturating() {
+        assert_eq!(Timestamp(42).as_nanos(), 42);
+        assert_eq!(
+            Timestamp(9).saturating_since(Timestamp(4)),
+            Duration::from_nanos(5)
+        );
+        assert_eq!(Timestamp(4).saturating_since(Timestamp(9)), Duration::ZERO);
+        assert_eq!(Timestamp(10).plus(Duration::from_nanos(5)), Timestamp(15));
+        assert_eq!(
+            Timestamp(u64::MAX - 1).plus(Duration::from_secs(1)),
+            Timestamp(u64::MAX)
+        );
+        assert_eq!(Timestamp::from_millis(u64::MAX), Timestamp(u64::MAX));
+    }
+
+    #[test]
+    fn virtual_clock_can_be_set_and_real_clock_is_nonzero_and_monotonic() {
+        let c = VirtualClock::default();
+        assert_eq!(c.now(), Timestamp::ZERO);
+        c.set(Timestamp(77));
+        assert_eq!(c.now(), Timestamp(77));
+
+        let m = MonotonicClock::default();
+        let first = m.now();
+        assert!(
+            first > Timestamp::ZERO,
+            "ZERO is reserved for never observed"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        let elapsed = m.now().since(first).expect("time moves forward");
+        assert!(elapsed >= Duration::from_millis(20));
+    }
 }

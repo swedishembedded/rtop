@@ -226,6 +226,81 @@ mod tests {
         assert!(h.get(&"b").is_none());
     }
 
+    #[test]
+    fn bucket_summarises_values_and_counts_gaps() {
+        assert_eq!(Bucket::from_samples(std::iter::empty()), None);
+        let all_gaps = Bucket::from_samples([None, None].into_iter()).unwrap();
+        assert_eq!((all_gaps.count, all_gaps.gaps), (0, 2));
+        assert!(all_gaps.min.is_nan() && all_gaps.max.is_nan() && all_gaps.mean.is_nan());
+        let mixed = Bucket::from_samples([Some(2.0), None, Some(6.0)].into_iter()).unwrap();
+        assert_eq!(
+            mixed,
+            Bucket {
+                min: 2.0,
+                max: 6.0,
+                mean: 4.0,
+                count: 2,
+                gaps: 1
+            }
+        );
+        let no_gaps = Bucket::from_samples([Some(3.0)].into_iter()).unwrap();
+        assert_eq!((no_gaps.count, no_gaps.gaps), (1, 0));
+    }
+
+    #[test]
+    fn series_is_bounded_and_folds_every_factor_samples() {
+        let mut s = TieredSeries::new(2, 2, 2);
+        for (i, v) in [1.0, 3.0, 5.0, 7.0, 9.0, 11.0, 13.0]
+            .into_iter()
+            .enumerate()
+        {
+            s.push(Some(v), Timestamp(i as u64));
+        }
+        // Only the newest samples stay at full resolution.
+        assert_eq!(s.live().collect::<Vec<_>>(), vec![Some(11.0), Some(13.0)]);
+        // Three buckets were folded; the oldest was evicted.
+        let means: Vec<f64> = s.coarse().map(|b| b.mean).collect();
+        assert_eq!(means, vec![6.0, 10.0]);
+        assert_eq!(s.last_update, Timestamp(6));
+        assert_eq!(s.latest(), Some(13.0));
+        assert_eq!(s.max_live(), Some(13.0));
+    }
+
+    #[test]
+    fn series_without_coarse_tier_keeps_only_live_samples() {
+        let mut s = TieredSeries::new(3, 1, 0);
+        for i in 0u32..4 {
+            s.push(Some(f64::from(i)), Timestamp(u64::from(i)));
+        }
+        assert_eq!(s.coarse().len(), 0);
+        assert_eq!(s.live().len(), 3);
+    }
+
+    #[test]
+    fn non_finite_samples_are_stored_as_gaps() {
+        let mut s = TieredSeries::new(4, 4, 1);
+        s.push(Some(f64::NAN), Timestamp(1));
+        s.push(Some(f64::INFINITY), Timestamp(2));
+        assert_eq!(s.live().collect::<Vec<_>>(), vec![None, None]);
+        assert_eq!(s.latest(), None);
+        assert_eq!(s.max_live(), None);
+    }
+
+    #[test]
+    fn store_updates_existing_series_without_evicting() {
+        let mut h = HistoryStore::new(2, 8, 4, 4);
+        assert!(h.is_empty());
+        h.push("a", Some(1.0), Timestamp(1));
+        h.push("b", Some(2.0), Timestamp(2));
+        // At budget, but "a" already has a series: nothing is evicted.
+        h.push("a", Some(3.0), Timestamp(3));
+        assert_eq!(h.len(), 2);
+        assert_eq!(h.get(&"a").unwrap().live().len(), 2);
+        assert!(h.get(&"b").is_some());
+        h.retain(|k| *k == "a");
+        assert_eq!((h.len(), h.is_empty()), (1, false));
+    }
+
     proptest! {
         #[test]
         fn capacity_never_exceeded_and_buckets_ordered(samples in proptest::collection::vec(proptest::option::of(-1e12f64..1e12), 0..300), cap in 1usize..20, factor in 1usize..10, ccap in 0usize..10) {

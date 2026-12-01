@@ -255,6 +255,7 @@ mod tests {
         );
         t.observe("b", 10, Timestamp::from_millis(1), CounterWidth::Bits64)
             .ok();
+        assert_eq!(t.len(), 2);
         t.begin();
         assert_eq!(
             t.observe("a", 20, Timestamp::from_millis(1001), CounterWidth::Bits64),
@@ -267,6 +268,80 @@ mod tests {
         assert_eq!(
             t.observe("b", 99, Timestamp::from_millis(2001), CounterWidth::Bits64),
             Err(RateError::NoBaseline)
+        );
+    }
+
+    #[test]
+    fn thirty_two_bit_wrap_is_accepted_only_for_a_plausible_delta() {
+        const HALF: u64 = 1 << 31;
+        const RANGE: u64 = 1 << 32;
+        let w = CounterWidth::Bits32;
+        // Equal or increasing values never need wrap handling.
+        assert_eq!(counter_delta(7, 7, w), Ok(0));
+        assert_eq!(counter_delta(7, 9, w), Ok(2));
+        // Values outside the 32-bit range cannot be a 32-bit counter.
+        assert_eq!(counter_delta(RANGE + 5, 3, w), Err(RateError::Reset));
+        // Smallest accepted previous value and the largest accepted delta.
+        assert_eq!(counter_delta(RANGE - 1, 0, w), Ok(1));
+        assert_eq!(counter_delta(HALF + 1, 0, w), Ok(HALF - 1));
+        // An implied delta of half a range or more is a reset.
+        assert_eq!(counter_delta(HALF + 1, 1, w), Err(RateError::Reset));
+        assert_eq!(counter_delta(RANGE - 1, HALF, w), Err(RateError::Reset));
+        // A previous value below the upper half is a reset even when the
+        // implied delta would be small.
+        assert_eq!(counter_delta(HALF - 1, 0, w), Err(RateError::Reset));
+        assert_eq!(counter_delta(HALF, 0, w), Err(RateError::Reset));
+    }
+
+    #[test]
+    fn stated_range_wrap_requires_upper_half_and_small_delta() {
+        let w = CounterWidth::WrapsAt(1_000);
+        assert_eq!(counter_delta(500, 600, w), Ok(100));
+        // Delta of exactly half the range is a reset; one less is a wrap.
+        assert_eq!(counter_delta(500, 0, w), Err(RateError::Reset));
+        assert_eq!(counter_delta(501, 0, w), Ok(499));
+        assert_eq!(counter_delta(999, 498, w), Ok(499));
+        assert_eq!(counter_delta(999, 499, w), Err(RateError::Reset));
+        // Upper half but the implied delta is too large.
+        assert_eq!(counter_delta(600, 550, w), Err(RateError::Reset));
+        // Previous value exactly at the maximum wraps to the new value.
+        assert_eq!(counter_delta(1_000, 5, w), Ok(5));
+        assert_eq!(counter_delta(1_001, 5, w), Err(RateError::Reset));
+    }
+
+    #[test]
+    fn tracker_publishes_scaled_and_unavailable_metrics() {
+        let mut t = RateTracker::new();
+        let at = |ms| Timestamp::from_millis(ms);
+        t.begin();
+        assert!(t.is_empty());
+        assert_eq!(
+            t.scaled("d", 0, at(0), CounterWidth::Bits64, 512.0),
+            Metric::Unavailable(Unavailable::Pending)
+        );
+        assert_eq!((t.len(), t.is_empty()), (1, false));
+        assert_eq!(
+            t.scaled("d", 10, at(1000), CounterWidth::Bits64, 512.0),
+            Metric::f64(5120.0)
+        );
+        assert_eq!(
+            t.metric("d", 30, at(3000), CounterWidth::Bits64),
+            Metric::f64(10.0)
+        );
+        // A counter that went backwards is reported as a reset, and the new
+        // value is the baseline for the next sample.
+        assert_eq!(
+            t.metric("d", 5, at(4000), CounterWidth::Bits64),
+            Metric::Unavailable(Unavailable::CounterReset)
+        );
+        assert_eq!(
+            t.metric("d", 15, at(5000), CounterWidth::Bits64),
+            Metric::f64(10.0)
+        );
+        // Out-of-order time is pending, not a spike.
+        assert_eq!(
+            t.metric("d", 99, at(5000), CounterWidth::Bits64),
+            Metric::Unavailable(Unavailable::Pending)
         );
     }
 

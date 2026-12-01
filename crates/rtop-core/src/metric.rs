@@ -250,4 +250,55 @@ mod tests {
         );
         assert_eq!(Metric::f64(0.0).as_f64(), Some(0.0));
     }
+
+    const ALL: [(Unavailable, &str, &str); 10] = [
+        (Unavailable::Pending, "pending", "…"),
+        (
+            Unavailable::PermissionDenied,
+            "permission_denied",
+            "N/A (perm)",
+        ),
+        (Unavailable::Unsupported, "unsupported", "N/A (unsup)"),
+        (Unavailable::Disabled, "disabled", "N/A (off)"),
+        (Unavailable::NotCollected, "not_collected", "N/A (idle)"),
+        (Unavailable::NotMeasurable, "not_measurable", "N/A"),
+        (Unavailable::InvalidData, "invalid_data", "N/A (bad)"),
+        (Unavailable::Removed, "removed", "N/A (gone)"),
+        (Unavailable::TimedOut, "timed_out", "N/A (timeout)"),
+        (Unavailable::CounterReset, "counter_reset", "…"),
+    ];
+
+    #[test]
+    fn unavailable_reasons_have_stable_names_labels_and_round_trip() {
+        for (reason, name, short) in ALL {
+            assert_eq!(reason.as_str(), name);
+            assert_eq!(reason.to_string(), name);
+            assert_eq!(reason.short(), short);
+            assert_eq!(Unavailable::parse(name), Some(reason));
+        }
+        assert_eq!(Unavailable::parse(""), None);
+        assert_eq!(Unavailable::parse("Pending"), None);
+    }
+
+    #[test]
+    fn values_and_metrics_convert_to_f64() {
+        assert_eq!(Value::U64(7).as_f64(), 7.0);
+        assert_eq!(Value::I64(-3).as_f64(), -3.0);
+        assert_eq!(Value::F64(2.5).as_f64(), 2.5);
+        assert_eq!(Metric::Estimated(Value::U64(9)).as_f64(), Some(9.0));
+        assert_eq!(Metric::i64(-4).as_f64(), Some(-4.0));
+        assert_eq!(Metric::unavailable(Unavailable::Removed).as_f64(), None);
+    }
+
+    #[test]
+    fn attributes_expose_only_their_own_type() {
+        assert_eq!(Attr::from("x").as_text(), Some("x"));
+        assert_eq!(Attr::from(5u64).as_text(), None);
+        assert_eq!(Attr::from(true).as_text(), None);
+        assert_eq!(Attr::from(5u32).as_u64(), Some(5));
+        assert_eq!(Attr::from(5i64).as_u64(), Some(5));
+        assert_eq!(Attr::from(-5i64).as_u64(), None);
+        assert_eq!(Attr::from("5").as_u64(), None);
+        assert_eq!(Attr::from(true).as_u64(), None);
+    }
 }

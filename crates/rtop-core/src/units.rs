@@ -119,4 +119,95 @@ mod tests {
         assert_eq!(format_duration_secs(90_061.0), "1d01h");
         assert_eq!(format_duration_secs(65.0), "01:05");
     }
+
+    #[test]
+    fn format_bytes_picks_unit_and_precision() {
+        let cases = [
+            (0.0, "0 B"),
+            (1023.0, "1023 B"),
+            (1024.0, "1.00 KiB"),
+            (-1536.0, "-1.50 KiB"),
+            (10.0 * 1024.0, "10.0 KiB"),
+            (100.0 * 1024.0, "100 KiB"),
+            (1023.0 * 1024.0, "1023 KiB"),
+            (1024f64.powi(6), "1.00 EiB"),
+            // The largest unit is EiB however big the value.
+            (1024f64.powi(7), "1024 EiB"),
+            (f64::NAN, "N/A"),
+            (f64::INFINITY, "N/A"),
+            (f64::NEG_INFINITY, "N/A"),
+        ];
+        for (input, want) in cases {
+            assert_eq!(format_bytes(input), want, "format_bytes({input})");
+        }
+        assert_eq!(format_rate(2048.0), "2.00 KiB/s");
+    }
+
+    #[test]
+    fn format_duration_picks_unit_and_rejects_invalid() {
+        let cases = [
+            (0.0, "00:00"),
+            (59.9, "00:59"),
+            (3599.0, "59:59"),
+            (3600.0, "1h00m"),
+            (3661.0, "1h01m"),
+            (86_399.0, "23h59m"),
+            (86_400.0, "1d00h"),
+            (f64::NAN, "N/A"),
+            (f64::INFINITY, "N/A"),
+            (-1.0, "N/A"),
+        ];
+        for (input, want) in cases {
+            assert_eq!(
+                format_duration_secs(input),
+                want,
+                "format_duration_secs({input})"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_size_accepts_every_suffix_and_rejects_malformed_input() {
+        let ok = [
+            ("512", 512.0),
+            ("512b", 512.0),
+            ("4k", 4096.0),
+            ("1KiB", 1024.0),
+            ("1m", 1024f64.powi(2)),
+            ("1.5GiB", 1.5 * 1024f64.powi(3)),
+            ("1t", 1024f64.powi(4)),
+            ("1TiB", 1024f64.powi(4)),
+            ("1kB", 1e3),
+            ("1GB", 1e9),
+            ("1TB", 1e12),
+            ("  2 MiB  ", 2.0 * 1024f64.powi(2)),
+            (".5k", 512.0),
+        ];
+        for (input, want) in ok {
+            assert_eq!(parse_size(input), Some(want), "parse_size({input:?})");
+        }
+        for bad in ["", "k", "-1k", "1.2.3", "1xb", "1 2k", "1PB"] {
+            assert_eq!(parse_size(bad), None, "parse_size({bad:?})");
+        }
+    }
+
+    #[test]
+    fn parse_duration_accepts_every_suffix_and_rejects_malformed_input() {
+        let ok = [
+            ("5", 5.0),
+            ("2s", 2.0),
+            ("500ms", 0.5),
+            ("1m", 60.0),
+            ("1h", 3600.0),
+            ("1d", 86_400.0),
+            ("1.5s", 1.5),
+            ("  3s  ", 3.0),
+        ];
+        for (input, want) in ok {
+            assert_eq!(parse_duration_secs(input), Some(want), "{input:?}");
+        }
+        for bad in ["", "s", "-1s", "1.2.3", "1 s", "1S", "1w", "1ns"] {
+            assert_eq!(parse_duration_secs(bad), None, "{bad:?}");
+        }
+    }
 }

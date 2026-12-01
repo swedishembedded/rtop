@@ -1067,6 +1067,399 @@ mod tests {
         assert_eq!(g.events_dropped(), 7);
     }
 
+    #[test]
+    fn edge_limit_rejects_new_edges_but_updates_existing_ones() {
+        let mut g = SystemGraph::new(GraphLimits {
+            max_edges: 1,
+            ..Default::default()
+        });
+        let edge = |owner: u32| {
+            EdgeUpdate::new(
+                EdgeKind::OwnsSocket,
+                pid(owner),
+                sock(9),
+                Evidence::KernelConfirmed,
+            )
+        };
+        let mut p = GraphPatch::new(SOCK, 1, Timestamp(1));
+        p.edge(edge(1));
+        p.edge(edge(2));
+        assert_eq!(
+            g.apply(p),
+            ApplyOutcome::Applied {
+                added: 0,
+                removed: 0,
+                rejected: 1
+            }
+        );
+        assert_eq!(g.edge_count(), 1);
+        // The edge already present is still refreshed at the limit.
+        let mut p = GraphPatch::new(SOCK, 2, Timestamp(2));
+        p.edge(edge(1));
+        assert_eq!(
+            g.apply(p),
+            ApplyOutcome::Applied {
+                added: 0,
+                removed: 0,
+                rejected: 0
+            }
+        );
+        assert_eq!(g.edges().next().unwrap().last_seen, Timestamp(2));
+    }
+
+    #[test]
+    fn zero_event_capacity_drops_every_event() {
+        let mut g = SystemGraph::new(GraphLimits {
+            max_events: 0,
+            ..Default::default()
+        });
+        let mut p = GraphPatch::new(PROC, 1, Timestamp(1));
+        for _ in 0..2 {
+            p.events.push(TelemetryEvent::new(
+                Timestamp(1),
+                Severity::Info,
+                EventCategory::Kernel,
+                PROC,
+                "x",
+            ));
+        }
+        g.apply(p);
+        assert_eq!(g.events().len(), 0);
+        assert_eq!(g.events_dropped(), 2);
+    }
+
+    #[test]
+    fn edge_is_resolved_only_when_both_endpoints_exist() {
+        let mut g = SystemGraph::default();
+        let mut s = GraphPatch::new(SOCK, 1, Timestamp(1));
+        s.node(NodeUpdate::new(EntityKind::Socket, sock(9)));
+        s.edge(EdgeUpdate::new(
+            EdgeKind::OwnsSocket,
+            pid(7),
+            sock(9),
+            Evidence::KernelConfirmed,
+        ));
+        s.edge(EdgeUpdate::new(
+            EdgeKind::OwnsSocket,
+            pid(7),
+            sock(8),
+            Evidence::KernelConfirmed,
+        ));
+        g.apply(s);
+        g.apply(procs(1, &[7]));
+        let mut resolved: Vec<bool> = g.edges().map(|e| g.is_resolved(e)).collect();
+        resolved.sort();
+        // pid 7 exists; sock 9 exists, sock 8 does not.
+        assert_eq!(resolved, vec![false, true]);
+        // Source missing, target present.
+        g.apply(procs(2, &[]));
+        assert!(g.edges().all(|e| !g.is_resolved(e)));
+    }
+
+    #[test]
+    fn unchanged_collector_status_does_not_advance_the_generation() {
+        let mut g = SystemGraph::default();
+        let status = CollectorStatus::pending(Duration::from_secs(1));
+        g.set_collector_status(PROC, status.clone());
+        let generation = g.generation();
+        g.set_collector_status(PROC, status.clone());
+        assert_eq!(g.generation(), generation);
+        let mut changed = status;
+        changed.samples = 1;
+        g.set_collector_status(PROC, changed.clone());
+        assert_eq!(g.generation(), generation + 1);
+        assert_eq!(g.collector_status(PROC), Some(&changed));
+    }
+
+    fn owns(owner: u32, socket: u32) -> EdgeUpdate {
+        EdgeUpdate::new(
+            EdgeKind::OwnsSocket,
+            pid(owner),
+            sock(socket),
+            Evidence::KernelConfirmed,
+        )
+    }
+
+    #[test]
+    fn node_and_edge_accessors_expose_what_collectors_asserted() {
+        let mut g = SystemGraph::default();
+        let mut p = GraphPatch::new(PROC, 1, Timestamp(5));
+        let mut named = NodeUpdate::new(EntityKind::Process, pid(1))
+            .text("name", "init")
+            .attr("threads", 3u64)
+            .metric("cpu", Metric::f64(2.5));
+        named.push_metric("rss", Metric::u64(10));
+        named.push_attr("tty", true);
+        p.node(named);
+        p.node(NodeUpdate::new(EntityKind::Process, pid(2)));
+        p.node(NodeUpdate::new(EntityKind::Socket, sock(9)));
+        p.edge(owns(1, 9).attr("fd", 4u64).metric("rx", Metric::u64(7)));
+        p.edge(EdgeUpdate::new(
+            EdgeKind::ConnectedTo,
+            sock(9),
+            sock(8),
+            Evidence::Inferred,
+        ));
+        g.apply(p);
+
+        let n = g.node(&pid(1)).unwrap();
+        assert_eq!(n.text("name"), Some("init"));
+        assert_eq!(n.text("threads"), None);
+        assert_eq!(n.attr("threads"), Some(&Attr::UInt(3)));
+        assert_eq!(n.attr("tty"), Some(&Attr::Bool(true)));
+        assert_eq!(n.attr("absent"), None);
+        assert_eq!(n.f64("cpu"), Some(2.5));
+        assert_eq!(n.f64("rss"), Some(10.0));
+        assert_eq!(n.f64("absent"), None);
+        assert_eq!(n.label(), "init");
+        assert_eq!(g.node(&pid(2)).unwrap().label(), "2:1");
+        assert_eq!(n.contributors().collect::<Vec<_>>(), vec![PROC]);
+
+        assert_eq!(g.node_count(), 3);
+        assert_eq!(g.nodes().count(), 3);
+        assert_eq!(g.nodes_of(EntityKind::Process).count(), 2);
+        assert_eq!(g.nodes_of(EntityKind::Socket).count(), 1);
+        assert_eq!(g.nodes_of(EntityKind::Thread).count(), 0);
+        assert_eq!(g.observed_at(), Timestamp(5));
+
+        assert_eq!(g.edges_of(EdgeKind::OwnsSocket).count(), 1);
+        assert_eq!(g.edges_of(EdgeKind::ConnectedTo).count(), 1);
+        assert_eq!(g.edges_of(EdgeKind::Contains).count(), 0);
+        let key = EdgeKey {
+            kind: EdgeKind::OwnsSocket,
+            source: pid(1),
+            target: sock(9),
+        };
+        let e = g.edge(&key).unwrap();
+        assert_eq!(e.attr("fd"), Some(&Attr::UInt(4)));
+        assert_eq!(e.attr("absent"), None);
+        assert_eq!(e.metric("rx"), Some(&Metric::u64(7)));
+        assert_eq!(e.metric("absent"), None);
+        assert!(
+            g.edge(&EdgeKey {
+                kind: EdgeKind::Contains,
+                ..key
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn enum_names_and_staleness_are_stable() {
+        let severities = [
+            (Severity::Info, "info"),
+            (Severity::Warning, "warning"),
+            (Severity::Critical, "critical"),
+        ];
+        for (v, name) in severities {
+            assert_eq!(v.as_str(), name);
+        }
+        let categories = [
+            (EventCategory::Security, "security"),
+            (EventCategory::Oom, "oom"),
+            (EventCategory::Process, "process"),
+            (EventCategory::Device, "device"),
+            (EventCategory::Collector, "collector"),
+            (EventCategory::Kernel, "kernel"),
+        ];
+        for (v, name) in categories {
+            assert_eq!(v.as_str(), name);
+        }
+        let states = [
+            (CollectorState::Pending, "pending", false),
+            (CollectorState::Available, "available", false),
+            (CollectorState::Degraded, "degraded", false),
+            (CollectorState::Stale, "stale", true),
+            (CollectorState::Blocked, "blocked", true),
+            (CollectorState::Unavailable, "unavailable", false),
+            (CollectorState::Disabled, "disabled", true),
+        ];
+        for (v, name, stale) in states {
+            assert_eq!(v.as_str(), name);
+            assert_eq!(v.is_stale(), stale, "{name}");
+        }
+    }
+
+    #[test]
+    fn collector_staleness_follows_its_reported_state() {
+        let mut g = SystemGraph::default();
+        let mut status = CollectorStatus::pending(Duration::from_secs(1));
+        assert!(!g.is_stale(PROC), "an unknown collector is not stale");
+        g.set_collector_status(PROC, status.clone());
+        assert!(!g.is_stale(PROC));
+        status.state = CollectorState::Stale;
+        g.set_collector_status(PROC, status);
+        assert!(g.is_stale(PROC));
+        assert!(!g.is_stale(SOCK));
+        assert_eq!(
+            g.collectors().map(|(id, _)| *id).collect::<Vec<_>>(),
+            vec![PROC]
+        );
+    }
+
+    #[test]
+    fn apply_reports_counts_and_advances_generation_and_rejections() {
+        let mut g = SystemGraph::default();
+        assert_eq!((g.generation(), g.rejected_total()), (0, 0));
+        let bad = |seq| {
+            let mut p = GraphPatch::new(PROC, seq, Timestamp(seq));
+            p.node(NodeUpdate::new(EntityKind::Socket, pid(1)));
+            if seq == 2 {
+                p.node(NodeUpdate::new(EntityKind::Socket, pid(2)));
+            }
+            p
+        };
+        assert!(matches!(
+            g.apply(bad(1)),
+            ApplyOutcome::Applied { rejected: 1, .. }
+        ));
+        assert_eq!((g.generation(), g.rejected_total()), (1, 1));
+        g.apply(bad(2));
+        assert_eq!((g.generation(), g.rejected_total()), (2, 3));
+        // A stale patch changes nothing.
+        assert_eq!(g.apply(bad(2)), ApplyOutcome::Stale);
+        assert_eq!((g.generation(), g.rejected_total()), (2, 3));
+
+        g.apply(procs(3, &[1, 2, 3]));
+        let mut p = procs(4, &[1]);
+        p.complete.push(Scope::Edges(EdgeKind::OwnsSocket));
+        assert_eq!(
+            g.apply(p),
+            ApplyOutcome::Applied {
+                added: 0,
+                removed: 2,
+                rejected: 0
+            }
+        );
+    }
+
+    #[test]
+    fn retiring_a_collector_removes_only_what_it_alone_asserted() {
+        let mut g = SystemGraph::default();
+        g.apply(procs(1, &[1, 2]));
+        let mut s = GraphPatch::new(SOCK, 1, Timestamp(1));
+        s.node(NodeUpdate::new(EntityKind::Process, pid(1)));
+        s.node(NodeUpdate::new(EntityKind::Socket, sock(9)));
+        s.edge(owns(1, 9));
+        g.apply(s);
+        let mut p = GraphPatch::new(PROC, 2, Timestamp(2));
+        p.node(NodeUpdate::new(EntityKind::Process, pid(1)));
+        p.node(NodeUpdate::new(EntityKind::Process, pid(2)));
+        p.edge(owns(2, 9));
+        p.edge(EdgeUpdate::new(
+            EdgeKind::ListensOn,
+            pid(1),
+            sock(9),
+            Evidence::KernelConfirmed,
+        ));
+        g.apply(p);
+        let generation = g.generation();
+
+        // pid 2 (sole contributor) goes with its incident owns edge; the
+        // listen edge is asserted only by the retired collector and goes on
+        // its own; pid 1 and the socket edge remain because another
+        // collector asserted them.
+        assert_eq!(g.retire_collector(PROC), 2);
+        assert_eq!(g.generation(), generation + 1);
+        assert!(g.node(&pid(2)).is_none());
+        assert_eq!(
+            g.node(&pid(1)).unwrap().contributors().collect::<Vec<_>>(),
+            vec![SOCK]
+        );
+        assert_eq!(g.edge_count(), 1);
+        assert_eq!(g.edges_of(EdgeKind::OwnsSocket).count(), 1);
+        assert_eq!(g.retire_collector(PROC), 0);
+        assert_eq!(g.retire_collector(SOCK), 2);
+        assert_eq!((g.node_count(), g.edge_count()), (0, 0));
+    }
+
+    #[test]
+    fn completing_an_edge_scope_retracts_only_that_kind_and_older_sequences() {
+        let mut g = SystemGraph::default();
+        let edge = |kind, n| EdgeUpdate::new(kind, pid(n), pid(n + 10), Evidence::Inferred);
+        let mut p = GraphPatch::new(SOCK, 1, Timestamp(1));
+        p.edge(edge(EdgeKind::ParentOf, 1));
+        p.edge(edge(EdgeKind::OwnsSocket, 2));
+        p.edge(edge(EdgeKind::OwnsSocket, 3));
+        p.edge(edge(EdgeKind::ConnectedTo, 4));
+        g.apply(p);
+        let kinds = |g: &SystemGraph, k| g.edges_of(k).count();
+
+        // Re-asserted edges stay; only the one left out is retracted.
+        let mut p =
+            GraphPatch::new(SOCK, 2, Timestamp(2)).complete(Scope::Edges(EdgeKind::OwnsSocket));
+        p.edge(edge(EdgeKind::OwnsSocket, 3));
+        assert_eq!(
+            g.apply(p),
+            ApplyOutcome::Applied {
+                added: 0,
+                removed: 1,
+                rejected: 0
+            }
+        );
+        assert_eq!(kinds(&g, EdgeKind::OwnsSocket), 1);
+        assert_eq!(kinds(&g, EdgeKind::ParentOf), 1);
+        assert_eq!(kinds(&g, EdgeKind::ConnectedTo), 1);
+
+        // A scope with nothing asserted removes every edge of that kind.
+        g.apply(
+            GraphPatch::new(SOCK, 3, Timestamp(3)).complete(Scope::Edges(EdgeKind::OwnsSocket)),
+        );
+        assert_eq!(kinds(&g, EdgeKind::OwnsSocket), 0);
+        assert_eq!(g.edge_count(), 2);
+    }
+
+    #[test]
+    fn retraction_keeps_other_collectors_attributes_and_metrics() {
+        let mut g = SystemGraph::default();
+        let mut p = GraphPatch::new(PROC, 1, Timestamp(1));
+        p.node(
+            NodeUpdate::new(EntityKind::Process, pid(1))
+                .attr("a", 1u64)
+                .metric("m1", Metric::u64(1)),
+        );
+        p.edge(owns(1, 9).attr("a", 1u64).metric("m1", Metric::u64(1)));
+        g.apply(p);
+        let mut s = GraphPatch::new(SOCK, 1, Timestamp(1));
+        s.node(
+            NodeUpdate::new(EntityKind::Process, pid(1))
+                .attr("b", 2u64)
+                .metric("m2", Metric::u64(2)),
+        );
+        s.edge(owns(1, 9).attr("b", 2u64).metric("m2", Metric::u64(2)));
+        g.apply(s);
+
+        let s = GraphPatch::new(SOCK, 2, Timestamp(2))
+            .complete(Scope::Nodes(EntityKind::Process))
+            .complete(Scope::Edges(EdgeKind::OwnsSocket));
+        assert_eq!(
+            g.apply(s),
+            ApplyOutcome::Applied {
+                added: 0,
+                removed: 0,
+                rejected: 0
+            }
+        );
+        let n = g.node(&pid(1)).unwrap();
+        assert_eq!(
+            (n.attr("a").is_some(), n.attr("b").is_some()),
+            (true, false)
+        );
+        assert_eq!(
+            (n.metric("m1").is_some(), n.metric("m2").is_some()),
+            (true, false)
+        );
+        let e = g.edges().next().unwrap();
+        assert_eq!(
+            (e.attr("a").is_some(), e.attr("b").is_some()),
+            (true, false)
+        );
+        assert_eq!(
+            (e.metric("m1").is_some(), e.metric("m2").is_some()),
+            (true, false)
+        );
+    }
+
     #[derive(Debug, Clone)]
     enum Op {
         Patch {

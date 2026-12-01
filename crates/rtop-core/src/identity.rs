@@ -259,4 +259,35 @@ mod tests {
         assert!(EntityId::parse("process:").is_none());
         assert!(EntityId::parse("socket:net1:5").is_some());
     }
+
+    #[test]
+    fn from_entity_id_rejects_non_process_and_malformed_keys() {
+        let socket = EntityId::parse("socket:net1:5").unwrap();
+        assert_eq!(ProcessIdentity::from_entity_id(&socket), None);
+        for key in ["process:12", "process:x:1", "process:1:y", "process:-1:1"] {
+            let id = EntityId::parse(key).unwrap();
+            assert_eq!(ProcessIdentity::from_entity_id(&id), None, "{key}");
+        }
+        let id = EntityId::parse("process:12:34").unwrap();
+        assert_eq!(
+            ProcessIdentity::from_entity_id(&id),
+            Some(ProcessIdentity {
+                pid: 12,
+                start_time_ticks: 34
+            })
+        );
+    }
+
+    #[test]
+    fn ids_display_and_borrow_as_their_text() {
+        use std::borrow::Borrow;
+        let id = EntityId::new(EntityKind::Process, "1:2");
+        assert_eq!(id.to_string(), "process:1:2");
+        assert_eq!(format!("{id:?}"), "\"process:1:2\"");
+        assert_eq!(Borrow::<str>::borrow(&id), "process:1:2");
+        assert_eq!(EntityId::kind_prefix(EntityKind::Socket), "socket:");
+        assert_eq!(id.key(), "1:2");
+        let c = CollectorId("sockets");
+        assert_eq!((c.as_str(), c.to_string().as_str()), ("sockets", "sockets"));
+    }
 }
