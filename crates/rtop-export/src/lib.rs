@@ -263,8 +263,9 @@ fn float(f: f64) -> String {
     }
 }
 
-pub fn write_json(w: &mut impl Write, d: &Doc, indent: usize) -> io::Result<()> {
-    let pad = |w: &mut dyn Write, n: usize| write!(w, "{:n$}", "");
+/// A value with nothing nested, written alike in both formats (an empty
+/// collection is `[]` or `{}`).
+fn scalar(w: &mut impl Write, d: &Doc) -> io::Result<()> {
     match d {
         Doc::Null => w.write_all(b"null"),
         Doc::Bool(b) => write!(w, "{b}"),
@@ -272,31 +273,31 @@ pub fn write_json(w: &mut impl Write, d: &Doc, indent: usize) -> io::Result<()> 
         Doc::UInt(v) => write!(w, "{v}"),
         Doc::Float(f) => w.write_all(float(*f).as_bytes()),
         Doc::Str(s) => json_str(w, s),
-        Doc::List(v) if v.is_empty() => w.write_all(b"[]"),
-        Doc::Map(v) if v.is_empty() => w.write_all(b"{}"),
-        Doc::List(v) => {
-            w.write_all(b"[\n")?;
-            for (i, x) in v.iter().enumerate() {
-                pad(w, indent + 2)?;
-                write_json(w, x, indent + 2)?;
-                w.write_all(if i + 1 < v.len() { b",\n" } else { b"\n" })?;
-            }
-            pad(w, indent)?;
-            w.write_all(b"]")
-        }
-        Doc::Map(v) => {
-            w.write_all(b"{\n")?;
-            for (i, (k, x)) in v.iter().enumerate() {
-                pad(w, indent + 2)?;
-                json_str(w, k)?;
-                w.write_all(b": ")?;
-                write_json(w, x, indent + 2)?;
-                w.write_all(if i + 1 < v.len() { b",\n" } else { b"\n" })?;
-            }
-            pad(w, indent)?;
-            w.write_all(b"}")
-        }
+        Doc::List(_) => w.write_all(b"[]"),
+        Doc::Map(_) => w.write_all(b"{}"),
     }
+}
+
+pub fn write_json(w: &mut impl Write, d: &Doc, indent: usize) -> io::Result<()> {
+    let (open, close, items): (_, _, Vec<(Option<&str>, &Doc)>) = match d {
+        Doc::List(v) if !v.is_empty() => ('[', ']', v.iter().map(|x| (None, x)).collect()),
+        Doc::Map(v) if !v.is_empty() => {
+            let items = v.iter().map(|(k, x)| (Some(k.as_str()), x)).collect();
+            ('{', '}', items)
+        }
+        _ => return scalar(w, d),
+    };
+    writeln!(w, "{open}")?;
+    for (i, (key, x)) in items.iter().enumerate() {
+        write!(w, "{:n$}", "", n = indent + 2)?;
+        if let Some(k) = key {
+            json_str(w, k)?;
+            w.write_all(b": ")?;
+        }
+        write_json(w, x, indent + 2)?;
+        w.write_all(if i + 1 < items.len() { b",\n" } else { b"\n" })?;
+    }
+    write!(w, "{:indent$}{close}", "")
 }
 
 // ----- YAML ---------------------------------------------------------------
@@ -323,26 +324,20 @@ fn yaml_plain_ok(s: &str) -> bool {
     )
 }
 
-fn yaml_scalar(w: &mut impl Write, d: &Doc) -> io::Result<()> {
-    match d {
-        Doc::Null => w.write_all(b"null"),
-        Doc::Bool(b) => write!(w, "{b}"),
-        Doc::Int(v) => write!(w, "{v}"),
-        Doc::UInt(v) => write!(w, "{v}"),
-        Doc::Float(f) => w.write_all(float(*f).as_bytes()),
-        // A JSON string is a valid YAML double-quoted scalar.
-        Doc::Str(s) if yaml_plain_ok(s) => w.write_all(s.as_bytes()),
-        Doc::Str(s) => json_str(w, s),
-        Doc::List(_) => w.write_all(b"[]"),
-        Doc::Map(_) => w.write_all(b"{}"),
+/// A string as a plain scalar where that reads back the same, else quoted
+/// (a JSON string is a valid YAML double-quoted scalar).
+fn yaml_str(w: &mut impl Write, s: &str) -> io::Result<()> {
+    if yaml_plain_ok(s) {
+        w.write_all(s.as_bytes())
+    } else {
+        json_str(w, s)
     }
 }
 
-fn yaml_key(w: &mut impl Write, k: &str) -> io::Result<()> {
-    if yaml_plain_ok(k) {
-        w.write_all(k.as_bytes())
-    } else {
-        json_str(w, k)
+fn yaml_scalar(w: &mut impl Write, d: &Doc) -> io::Result<()> {
+    match d {
+        Doc::Str(s) => yaml_str(w, s),
+        other => scalar(w, other),
     }
 }
 
@@ -360,7 +355,7 @@ fn write_yaml_map(
         if !(first_inline && i == 0) {
             write!(w, "{:indent$}", "")?;
         }
-        yaml_key(w, k)?;
+        yaml_str(w, k)?;
         w.write_all(b":")?;
         if is_block(v) {
             w.write_all(b"\n")?;

@@ -85,12 +85,12 @@ panics = 1
 unsafe_blocks = 0
 
 [totals.rtop-export]
-lines = 413
-decisions = 31
-conditions = 41
-cyclomatic = 142
-cognitive = 90
-duplicate_tokens = 244
+lines = 404
+decisions = 30
+conditions = 40
+cyclomatic = 128
+cognitive = 85
+duplicate_tokens = 146
 panics = 0
 unsafe_blocks = 0
 
@@ -475,15 +475,6 @@ nesting = 2
 statements = 4
 conditions = 2
 params = 2
-
-[[allow.function]]
-id = "rtop_export::write_json"
-cyclomatic = 28
-cognitive = 13
-nesting = 3
-statements = 22
-conditions = 1
-params = 3
 
 [[allow.function]]
 id = "rtop_export::write_yaml_block"
