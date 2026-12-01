@@ -17,11 +17,17 @@ pub fn try_sample(c: &mut dyn Collector, secs: u64) -> Result<Sample, CollectorE
     })
 }
 
+/// The graph one sample at `secs` produces, and its degraded message.
+pub fn sample_with_note(c: &mut dyn Collector, secs: u64) -> (SystemGraph, Option<String>) {
+    let s = try_sample(c, secs).expect("the sample succeeds");
+    let mut g = SystemGraph::default();
+    g.apply(s.patch);
+    (g, s.degraded)
+}
+
 /// The graph one sample at `secs` produces.
 pub fn sample(c: &mut dyn Collector, secs: u64) -> SystemGraph {
-    let mut g = SystemGraph::default();
-    g.apply(try_sample(c, secs).expect("the sample succeeds").patch);
-    g
+    sample_with_note(c, secs).0
 }
 
 /// The host node of `g`.
