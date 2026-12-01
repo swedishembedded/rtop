@@ -406,3 +406,492 @@ pub fn not_collected(n: &mut NodeUpdate, classes: &[(&'static str, u64)]) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::support_tests::node_of;
+    use rtop_core::{Attr, CollectorId, EntityKind};
+    use rtop_linux::MemoryKernelFs;
+
+    const DEV: &str = "0000:03:00.0";
+
+    #[test]
+    fn every_kind_of_fdinfo_line_is_parsed_into_its_own_table() {
+        let t = "pos:\t0\nflags:\t02100002\n\
+                 drm-driver:\txe\ndrm-pdev:\t0000:03:00.0\ndrm-client-id:\t42\n\
+                 drm-engine-rcs:\t1500 ns\ndrm-engine-capacity-rcs:\t2\n\
+                 drm-cycles-ccs:\t900\ndrm-total-cycles-ccs:\t1800\ndrm-maxfreq-ccs:\t800 MHz\n\
+                 drm-total-vram0:\t4 MiB\ndrm-resident-vram0:\t2 MiB\ndrm-shared-vram0:\t1 MiB\n\
+                 drm-active-vram0:\t512 KiB\ndrm-purgeable-vram0:\t1 GiB\n\
+                 drm-memory-gtt:\t8 KiB\nunrelated line\n";
+        let c = drm_fdinfo(t).unwrap();
+        assert_eq!(
+            (c.driver.as_str(), c.pdev.as_str(), c.client_id),
+            ("xe", "0000:03:00.0", 42)
+        );
+        assert_eq!(c.engines, BTreeMap::from([("rcs".into(), 1500)]));
+        assert_eq!(c.capacity, BTreeMap::from([("rcs".into(), 2)]));
+        assert_eq!(c.cycles, BTreeMap::from([("ccs".into(), 900)]));
+        assert_eq!(c.total_cycles, BTreeMap::from([("ccs".into(), 1800)]));
+        assert_eq!(c.max_hz, BTreeMap::from([("ccs".into(), 800_000_000)]));
+        assert_eq!(
+            c.memory,
+            BTreeMap::from([
+                (("total", "vram0".to_owned()), 4 << 20),
+                (("resident", "vram0".to_owned()), 2 << 20),
+                (("shared", "vram0".to_owned()), 1 << 20),
+                (("active", "vram0".to_owned()), 512 * 1024),
+                (("purgeable", "vram0".to_owned()), 1 << 30),
+                // The older name of resident memory.
+                (("resident", "gtt".to_owned()), 8 * 1024),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_file_is_a_drm_client_only_with_a_valid_client_id() {
+        for text in [
+            "pos: 0\nflags: 2\n",
+            "drm-client-id:\tnot-a-number\ndrm-driver:\txe\n",
+            "",
+        ] {
+            assert!(drm_fdinfo(text).is_none(), "{text:?}");
+        }
+        assert_eq!(drm_fdinfo("drm-client-id: 0\n").unwrap().client_id, 0);
+    }
+
+    #[test]
+    fn values_that_cannot_be_read_honestly_are_dropped_not_guessed() {
+        let c = drm_fdinfo(
+            "drm-client-id: 1\n\
+             drm-engine-rcs: 5 ms\ndrm-engine-bcs: lots ns\n\
+             drm-engine-capacity-rcs: two\n\
+             drm-cycles-rcs: x\ndrm-total-cycles-rcs: y\n\
+             drm-maxfreq-rcs: 5 THz\n\
+             drm-total-system0: 5 parsecs\ndrm-resident-system0: many\n\
+             drm-totalsystem0: 7\ndrm-other-system0: 7\n",
+        )
+        .unwrap();
+        assert!(c.engines.is_empty() && c.capacity.is_empty());
+        assert!(c.cycles.is_empty() && c.total_cycles.is_empty() && c.max_hz.is_empty());
+        assert!(c.memory.is_empty(), "{:?}", c.memory);
+    }
+
+    #[test]
+    fn frequencies_and_sizes_accept_the_units_the_kernel_writes() {
+        let hz = |v: &str| {
+            drm_fdinfo(&format!("drm-client-id: 1\ndrm-maxfreq-x: {v}\n"))
+                .unwrap()
+                .max_hz
+                .get("x")
+                .copied()
+        };
+        assert_eq!(hz("300"), Some(300));
+        assert_eq!(hz("300 Hz"), Some(300));
+        assert_eq!(hz("300 KHz"), Some(300_000));
+        assert_eq!(hz("300 MHz"), Some(300_000_000));
+        assert_eq!(hz("18446744073709551615 MHz"), None, "no wrapping");
+        let bytes = |v: &str| {
+            drm_fdinfo(&format!("drm-client-id: 1\ndrm-total-r: {v}\n"))
+                .unwrap()
+                .memory_of("total")
+        };
+        assert_eq!(bytes("7"), Some(7));
+        assert_eq!(bytes("7 KiB"), Some(7 << 10));
+        assert_eq!(bytes("7 MiB"), Some(7 << 20));
+        assert_eq!(bytes("7 GiB"), Some(7 << 30));
+        assert_eq!(bytes("18446744073709551615 GiB"), Some(u64::MAX));
+    }
+
+    #[test]
+    fn memory_of_adds_the_regions_of_one_category_only() {
+        let c = drm_fdinfo(
+            "drm-client-id: 1\ndrm-resident-a: 1 KiB\ndrm-resident-b: 2 KiB\n\
+             drm-total-a: 100 KiB\ndrm-resident-c: 18446744073709551615\n",
+        )
+        .unwrap();
+        assert_eq!(c.memory_of("resident"), Some(u64::MAX), "saturates");
+        assert_eq!(c.memory_of("total"), Some(100 << 10));
+        assert_eq!(c.memory_of("active"), None);
+    }
+
+    /// One process holding one DRM file.
+    fn client(fs: &MemoryKernelFs, pid: u32, fd: u32, node: &str, fdinfo: &str) {
+        fs.file(
+            &format!("/proc/{pid}/stat"),
+            format!("{pid} (app) S 1 {pid} {pid} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 500 0 0\n"),
+        );
+        fs.link(&format!("/proc/{pid}/fd/{fd}"), node);
+        fs.file(&format!("/proc/{pid}/fdinfo/{fd}"), fdinfo);
+    }
+
+    fn info(id: u32, pdev: &str, lines: &str) -> String {
+        format!("drm-driver:\txe\ndrm-pdev:\t{pdev}\ndrm-client-id:\t{id}\n{lines}")
+    }
+
+    fn scanned(
+        fs: &MemoryKernelFs,
+        rates: &mut RateTracker<(String, String)>,
+        secs: u64,
+        skip: &[String],
+    ) -> Scan {
+        rates.begin();
+        let s = scan(fs, rates, Timestamp::from_millis(secs * 1000), skip);
+        rates.sweep();
+        s
+    }
+
+    fn edges(s: &Scan) -> Vec<EdgeUpdate> {
+        let mut patch = GraphPatch::new(CollectorId("gpu"), 1, Timestamp::from_millis(1000));
+        s.edges(&mut patch);
+        let mut e = patch.edges;
+        e.sort_by_key(|e| e.key.source.to_string());
+        e
+    }
+
+    fn edge_metric(e: &EdgeUpdate, key: &str) -> Option<Metric> {
+        e.metrics.iter().find(|(k, _)| *k == key).map(|(_, m)| *m)
+    }
+
+    fn device_node(s: &Scan, classes: &[(&'static str, u64)]) -> rtop_core::Node {
+        let mut n = NodeUpdate::new(EntityKind::Gpu, gpu_id(DEV));
+        s.device(&mut n, DEV, classes);
+        node_of(n)
+    }
+
+    fn pending() -> Option<Metric> {
+        Some(Metric::unavailable(Unavailable::Pending))
+    }
+
+    #[test]
+    fn engine_time_is_a_share_of_the_interval_divided_over_the_classs_engines() {
+        let fs = MemoryKernelFs::new();
+        let at = |ns: u64| {
+            info(
+                1,
+                DEV,
+                &format!(
+                    "drm-engine-rcs:\t{ns} ns\ndrm-engine-vcs:\t{ns} ns\ndrm-engine-capacity-vcs:\t2\n"
+                ),
+            )
+        };
+        client(&fs, 7, 3, "/dev/dri/renderD128", &at(0));
+        let mut rates = RateTracker::new();
+        let first = scanned(&fs, &mut rates, 1, &[]);
+        assert_eq!(
+            edge_metric(&edges(&first)[0], "gpu_usage_percent"),
+            pending()
+        );
+        // 300 ms in 2 s: 15 % of one engine, 7.5 % of each of two.
+        fs.file("/proc/7/fdinfo/3", at(300_000_000));
+        let s = scanned(&fs, &mut rates, 3, &[]);
+        let e = &edges(&s)[0];
+        assert_eq!(
+            [
+                edge_metric(e, "render_usage_percent"),
+                edge_metric(e, "video_usage_percent"),
+                edge_metric(e, "gpu_usage_percent"),
+            ]
+            .map(|m| m.and_then(|m| m.as_f64())),
+            [Some(15.0), Some(7.5), Some(15.0)]
+        );
+        assert_eq!(e.key.target, gpu_id(DEV));
+    }
+
+    #[test]
+    fn cycles_are_measured_against_elapsed_cycles_else_the_top_clock() {
+        let fs = MemoryKernelFs::new();
+        let at = |s: u64| {
+            info(
+                2,
+                DEV,
+                &format!(
+                    "drm-cycles-ccs:\t{}\ndrm-total-cycles-ccs:\t{}\n\
+                     drm-cycles-fragment:\t{}\ndrm-maxfreq-fragment:\t1 KHz\n\
+                     drm-cycles-gfx:\t{}\ndrm-total-cycles-gfx:\t0\n\
+                     drm-cycles-dma:\t{}\ndrm-cycles-jpeg:\t{}\n\
+                     drm-total-cycles-jpeg:\t{}\ndrm-engine-capacity-jpeg:\t4\n\
+                     drm-engine-rcs:\t{} ns\ndrm-cycles-rcs:\t{}\ndrm-total-cycles-rcs:\t{}\n",
+                    100 * s,
+                    400 * s,
+                    250 * s,
+                    10 * s,
+                    10 * s,
+                    30 * s,
+                    120 * s,
+                    100_000_000 * s,
+                    9 * s,
+                    9 * s
+                ),
+            )
+        };
+        client(&fs, 7, 3, "/dev/dri/renderD128", &at(0));
+        let mut rates = RateTracker::new();
+        scanned(&fs, &mut rates, 1, &[]);
+        fs.file("/proc/7/fdinfo/3", at(1));
+        let s = scanned(&fs, &mut rates, 2, &[]);
+        let e = &edges(&s)[0];
+        let v = |k| edge_metric(e, k).and_then(|m| m.as_f64());
+        assert_eq!(v("compute_usage_percent"), Some(25.0), "100 of 400 cycles");
+        assert_eq!(v("fragment_usage_percent"), Some(25.0), "250 of 1000 Hz");
+        assert_eq!(
+            edge_metric(e, "gfx_usage_percent"),
+            pending(),
+            "no cycles elapsed: no share"
+        );
+        assert!(
+            edge_metric(e, "dma_usage_percent").is_none(),
+            "cycles without a clock to compare with"
+        );
+        assert_eq!(
+            v("render_usage_percent"),
+            Some(10.0),
+            "engine time wins over cycles"
+        );
+        assert_eq!(
+            v("jpeg_usage_percent"),
+            Some(6.25),
+            "25 % of the cycles over four engines"
+        );
+    }
+
+    #[test]
+    fn a_client_is_counted_once_and_belongs_to_the_lowest_pid_holding_it() {
+        let fs = MemoryKernelFs::new();
+        let at = |ns: u64| {
+            info(
+                5,
+                DEV,
+                &format!("drm-engine-rcs:\t{ns} ns\ndrm-resident-system0:\t4 KiB\n"),
+            )
+        };
+        for pid in [9, 7] {
+            client(&fs, pid, 3, "/dev/dri/renderD128", &at(0));
+        }
+        // The same client again, through a second descriptor of pid 7.
+        fs.link("/proc/7/fd/4", "/dev/dri/renderD128");
+        fs.file("/proc/7/fdinfo/4", at(0));
+        let mut rates = RateTracker::new();
+        scanned(&fs, &mut rates, 1, &[]);
+        for pid in [9, 7] {
+            fs.file(&format!("/proc/{pid}/fdinfo/3"), at(100_000_000));
+        }
+        fs.file("/proc/7/fdinfo/4", at(100_000_000));
+        let s = scanned(&fs, &mut rates, 2, &[]);
+        let e = edges(&s);
+        assert_eq!(e.len(), 2);
+        let of = |pid: u32| {
+            e.iter()
+                .find(|e| e.key.source.key().starts_with(&format!("{pid}:")))
+                .unwrap()
+        };
+        assert_eq!(
+            edge_metric(of(7), "gpu_usage_percent").and_then(|m| m.as_f64()),
+            Some(10.0)
+        );
+        assert_eq!(
+            edge_metric(of(7), "gpu_memory_bytes").and_then(|m| m.as_f64()),
+            Some(4096.0)
+        );
+        assert_eq!(
+            edge_metric(of(9), "gpu_usage_percent"),
+            Some(Metric::unavailable(Unavailable::NotMeasurable))
+        );
+        assert_eq!(
+            edge_metric(of(9), "gpu_memory_bytes"),
+            Some(Metric::unavailable(Unavailable::Unsupported))
+        );
+        let n = device_node(&s, &[]);
+        assert_eq!(n.f64("client_processes"), Some(2.0));
+        assert_eq!(
+            n.f64("client_memory_resident_bytes"),
+            Some(4096.0),
+            "once, not twice"
+        );
+    }
+
+    #[test]
+    fn devices_the_caller_covers_and_files_that_are_not_clients_are_ignored() {
+        let fs = MemoryKernelFs::new();
+        client(&fs, 7, 3, "/dev/dri/renderD128", &info(1, DEV, ""));
+        // Not a DRM node, a node without client accounting, and an
+        // unreadable descriptor.
+        fs.link("/proc/7/fd/4", "/dev/null");
+        fs.link("/proc/7/fd/5", "/dev/dri/card0");
+        fs.file("/proc/7/fdinfo/5", "pos: 0\nflags: 02\n");
+        fs.link("/proc/7/fd/6", "/dev/dri/card1");
+        fs.dir("/proc/not-a-pid/fd");
+        fs.file("/proc/stat", "x");
+        let mut rates = RateTracker::new();
+        assert_eq!(edges(&scanned(&fs, &mut rates, 1, &[])).len(), 1);
+        // NVML already accounts for this device.
+        let s = scanned(&fs, &mut rates, 1, &[DEV.to_owned()]);
+        assert!(edges(&s).is_empty());
+        assert_eq!(device_node(&s, &[]).f64("client_processes"), Some(0.0));
+    }
+
+    #[test]
+    fn a_device_off_the_pci_bus_is_found_through_its_class_directory() {
+        let fs = MemoryKernelFs::new();
+        client(&fs, 7, 3, "/dev/dri/renderD130", &info(1, "", ""));
+        let mut rates = RateTracker::new();
+        // Sysfs does not say which device the node belongs to: skipped.
+        assert!(edges(&scanned(&fs, &mut rates, 1, &[])).is_empty());
+        fs.link("/sys/class/drm/renderD130/device", "../../../fb000000.gpu");
+        let e = edges(&scanned(&fs, &mut rates, 1, &[]));
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].key.target, gpu_id("fb000000.gpu"));
+        // Accel nodes are looked up under their own class.
+        client(&fs, 8, 3, "/dev/accel/accel0", &info(2, "", ""));
+        fs.link("/sys/class/accel/accel0/device", "../../../0000:00:0b.0");
+        let e = edges(&scanned(&fs, &mut rates, 1, &[]));
+        assert!(e.iter().any(|e| e.key.target == gpu_id("0000:00:0b.0")));
+    }
+
+    #[test]
+    fn a_process_whose_identity_cannot_be_read_is_not_attributed() {
+        let fs = MemoryKernelFs::new();
+        client(&fs, 7, 3, "/dev/dri/renderD128", &info(1, DEV, ""));
+        fs.file("/proc/7/stat", "garbage");
+        assert!(edges(&scanned(&fs, &mut RateTracker::new(), 1, &[])).is_empty());
+    }
+
+    #[test]
+    fn totals_are_estimates_only_when_a_process_could_not_be_listed() {
+        let fs = MemoryKernelFs::new();
+        let at = |ns: u64| info(1, DEV, &format!("drm-engine-rcs:\t{ns} ns\n"));
+        client(&fs, 7, 3, "/dev/dri/renderD128", &at(0));
+        fs.dir("/proc/8/task");
+        let mut rates = RateTracker::new();
+        scanned(&fs, &mut rates, 1, &[]);
+        fs.file("/proc/7/fdinfo/3", at(500_000_000));
+        // pid 8 vanished (no fd directory): that is not a permission gap.
+        let s = scanned(&fs, &mut rates, 2, &[]);
+        let n = device_node(&s, &[]);
+        assert_eq!(n.f64("render_usage_percent"), Some(50.0));
+        assert!(matches!(
+            n.metric("render_usage_percent"),
+            Some(Metric::Valid(_))
+        ));
+        assert!(n.attr("client_scope").is_none());
+        fs.fail("/proc/8/fd", rtop_linux::KernelError::PermissionDenied);
+        let s = scanned(&fs, &mut rates, 3, &[]);
+        let n = device_node(&s, &[]);
+        assert!(matches!(
+            n.metric("render_usage_percent"),
+            Some(Metric::Estimated(_))
+        ));
+        assert_eq!(
+            n.attr("client_scope"),
+            Some(&Attr::Text("only processes this user may inspect".into()))
+        );
+    }
+
+    #[test]
+    fn engine_classes_the_device_is_known_to_have_read_zero_when_idle() {
+        let s = Scan::default();
+        let n = device_node(&s, &[("render", 1), ("video", 2), ("mystery", 1)]);
+        assert_eq!(n.f64("client_processes"), Some(0.0));
+        assert_eq!(n.f64("render_usage_percent"), Some(0.0));
+        assert_eq!(n.f64("video_usage_percent"), Some(0.0));
+        assert_eq!(
+            n.metrics.len(),
+            3,
+            "an engine class without a metric name is not published"
+        );
+        assert!(n.metric("client_memory_total_bytes").is_none());
+    }
+
+    #[test]
+    fn engines_with_unnamed_classes_stay_out_of_the_edges_but_count_for_usage() {
+        let fs = MemoryKernelFs::new();
+        let at = |ns: u64| info(1, DEV, &format!("drm-engine-mystery:\t{ns} ns\n"));
+        client(&fs, 7, 3, "/dev/dri/renderD128", &at(0));
+        let mut rates = RateTracker::new();
+        scanned(&fs, &mut rates, 1, &[]);
+        fs.file("/proc/7/fdinfo/3", at(200_000_000));
+        let s = scanned(&fs, &mut rates, 2, &[]);
+        let e = &edges(&s)[0];
+        assert_eq!(
+            edge_metric(e, "gpu_usage_percent").and_then(|m| m.as_f64()),
+            Some(20.0)
+        );
+        assert_eq!(e.metrics.len(), 2);
+        assert_eq!(
+            device_node(&s, &[]).metrics.len(),
+            1,
+            "only client_processes"
+        );
+    }
+
+    #[test]
+    fn the_shares_of_a_processs_clients_add_up_but_never_beyond_a_hundred() {
+        let fs = MemoryKernelFs::new();
+        let at = |id: u32, ns: u64| info(id, DEV, &format!("drm-engine-rcs:\t{ns} ns\n"));
+        client(&fs, 7, 3, "/dev/dri/renderD128", &at(1, 0));
+        fs.link("/proc/7/fd/4", "/dev/dri/renderD128");
+        fs.file("/proc/7/fdinfo/4", at(2, 0));
+        let mut rates = RateTracker::new();
+        scanned(&fs, &mut rates, 1, &[]);
+        for (fd, id, ns) in [(3, 1, 300_000_000), (4, 2, 400_000_000)] {
+            fs.file(&format!("/proc/7/fdinfo/{fd}"), at(id, ns));
+        }
+        let s = scanned(&fs, &mut rates, 2, &[]);
+        let render =
+            |e: &EdgeUpdate| edge_metric(e, "render_usage_percent").and_then(|m| m.as_f64());
+        assert_eq!(render(&edges(&s)[0]), Some(70.0));
+        assert_eq!(device_node(&s, &[]).f64("render_usage_percent"), Some(70.0));
+        for (fd, id, ns) in [(3, 1, 900_000_000), (4, 2, 1_100_000_000)] {
+            fs.file(&format!("/proc/7/fdinfo/{fd}"), at(id, ns));
+        }
+        let s = scanned(&fs, &mut rates, 3, &[]);
+        assert_eq!(render(&edges(&s)[0]), Some(100.0));
+        assert_eq!(
+            device_node(&s, &[]).f64("render_usage_percent"),
+            Some(100.0)
+        );
+    }
+
+    #[test]
+    fn devices_whose_clients_were_not_scanned_say_not_collected() {
+        let mut n = NodeUpdate::new(EntityKind::Gpu, gpu_id(DEV));
+        not_collected(&mut n, &[("render", 1), ("compute", 1), ("mystery", 3)]);
+        let n = node_of(n);
+        for key in ["render_usage_percent", "compute_usage_percent"] {
+            assert_eq!(
+                n.metric(key).copied(),
+                Some(Metric::unavailable(Unavailable::NotCollected)),
+                "{key}"
+            );
+        }
+        assert_eq!(n.metrics.len(), 2);
+    }
+
+    #[test]
+    fn every_engine_class_has_its_metric_name() {
+        let named = [
+            ("render", "render_usage_percent"),
+            ("rcs", "render_usage_percent"),
+            ("copy", "copy_usage_percent"),
+            ("bcs", "copy_usage_percent"),
+            ("video", "video_usage_percent"),
+            ("vcs", "video_usage_percent"),
+            ("video-enhance", "video_enhance_usage_percent"),
+            ("vecs", "video_enhance_usage_percent"),
+            ("compute", "compute_usage_percent"),
+            ("ccs", "compute_usage_percent"),
+            ("fragment", "fragment_usage_percent"),
+            ("vertex-tiler", "vertex_tiler_usage_percent"),
+            ("gfx", "gfx_usage_percent"),
+            ("dma", "dma_usage_percent"),
+            ("dec", "dec_usage_percent"),
+            ("enc", "enc_usage_percent"),
+            ("jpeg", "jpeg_usage_percent"),
+        ];
+        for (class, metric) in named {
+            assert_eq!(engine_metric(class), Some(metric), "{class}");
+        }
+        assert_eq!(engine_metric("tensor"), None);
+    }
+}
