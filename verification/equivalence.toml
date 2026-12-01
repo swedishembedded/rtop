@@ -8,7 +8,8 @@
 # the commit that makes it; an entry that no longer differs fails.
 
 baseline = "v1.4.0"
-# The demo machine's own clock for --stats, its cluster agents reporting in
-# step with it, history evicting in key order, and invented collector
-# durations in the screenshot example: nothing else.
+# The demo machine's own clock (for --stats and for timing its sensor
+# reads), its cluster agents reporting in step with it, history evicting in
+# key order, and invented collector durations in the screenshot example:
+# nothing else.
 patch = "verification/baseline/determinism.patch"

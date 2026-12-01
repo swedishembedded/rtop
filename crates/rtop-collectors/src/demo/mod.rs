@@ -976,22 +976,19 @@ impl DemoMachine {
     }
 
     pub fn env(&self, subscriptions: Arc<Subscriptions>) -> Env {
-        let mut env = Env::simulated(self.fs.clone(), subscriptions);
-        env.diag = Arc::new(DemoDiag {
-            state: self.state.clone(),
-        });
-        env.disk_health = Arc::new(DemoDiskHealth);
-        env.nvidia = Arc::new(DemoNvidia {
-            state: self.state.clone(),
-        });
-        env.cluster = Arc::new(cluster::DemoCluster {
-            state: self.state.clone(),
-            steps: self.steps.clone(),
-        });
-        env.firewall = Arc::new(DemoFirewall {
-            state: self.state.clone(),
-        });
-        env
+        let state = || self.state.clone();
+        Env {
+            diag: Arc::new(DemoDiag { state: state() }),
+            disk_health: Arc::new(DemoDiskHealth),
+            nvidia: Arc::new(DemoNvidia { state: state() }),
+            cluster: Arc::new(cluster::DemoCluster {
+                state: state(),
+                steps: self.steps.clone(),
+            }),
+            firewall: Arc::new(DemoFirewall { state: state() }),
+            clock: Arc::new(self.clock()),
+            ..Env::simulated(self.fs.clone(), subscriptions)
+        }
     }
 
     /// Every collector, with the Docker collector answered by [`DemoDocker`].

@@ -186,6 +186,8 @@ pub struct Env {
     pub docker_socket: Option<String>,
     /// PID of rtop itself in the observed system (live only).
     pub self_pid: Option<u32>,
+    /// Times kernel reads (a simulated machine brings its own).
+    pub clock: Arc<dyn rtop_core::Clock>,
 }
 
 impl Env {
@@ -210,6 +212,7 @@ impl Env {
                     .unwrap_or_else(|| "/var/run/docker.sock".into()),
             ),
             self_pid: Some(std::process::id()),
+            clock: Arc::new(rtop_core::MonotonicClock::new()),
         }
     }
 
@@ -228,6 +231,7 @@ impl Env {
             page_size: 4096,
             docker_socket: None,
             self_pid: None,
+            clock: Arc::new(rtop_core::MonotonicClock::new()),
         }
     }
 }

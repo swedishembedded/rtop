@@ -52,7 +52,7 @@ index 0000000..13093cc
 +}
 diff --git a/crates/rtop-collectors/src/demo/cluster.rs b/crates/rtop-collectors/src/demo/cluster.rs
 new file mode 100644
-index 0000000..b35922e
+index 0000000..f962bd9
 --- /dev/null
 +++ b/crates/rtop-collectors/src/demo/cluster.rs
 @@ -0,0 +1,273 @@
@@ -330,7 +330,7 @@ index 0000000..b35922e
 +    }
 +}
 diff --git a/crates/rtop-collectors/src/demo/mod.rs b/crates/rtop-collectors/src/demo/mod.rs
-index 107365b..6df7ead 100644
+index 107365b..15f096c 100644
 --- a/crates/rtop-collectors/src/demo/mod.rs
 +++ b/crates/rtop-collectors/src/demo/mod.rs
 @@ -28,6 +28,8 @@ use crate::docker::{DockerApi, DockerCollector};
@@ -532,7 +532,7 @@ index 107365b..6df7ead 100644
          };
          m.write_static();
          m.write_dynamic();
-@@ -1150,8 +985,9 @@ impl DemoMachine {
+@@ -1150,12 +985,14 @@ impl DemoMachine {
          env.nvidia = Arc::new(DemoNvidia {
              state: self.state.clone(),
          });
@@ -543,7 +543,12 @@ index 107365b..6df7ead 100644
          });
          env.firewall = Arc::new(DemoFirewall {
              state: self.state.clone(),
-@@ -1274,6 +1110,7 @@ impl DemoMachine {
+         });
++        env.clock = Arc::new(self.clock());
+         env
+     }
+ 
+@@ -1274,6 +1111,7 @@ impl DemoMachine {
              }
          }
          self.write_dynamic();
@@ -551,6 +556,54 @@ index 107365b..6df7ead 100644
      }
  
      fn write_static(&self) {
+diff --git a/crates/rtop-collectors/src/lib.rs b/crates/rtop-collectors/src/lib.rs
+index d655603..5c1ef22 100644
+--- a/crates/rtop-collectors/src/lib.rs
++++ b/crates/rtop-collectors/src/lib.rs
+@@ -186,6 +186,8 @@ pub struct Env {
+     pub docker_socket: Option<String>,
+     /// PID of rtop itself in the observed system (live only).
+     pub self_pid: Option<u32>,
++    /// Times kernel reads (a simulated machine brings its own).
++    pub clock: Arc<dyn rtop_core::Clock>,
+ }
+ 
+ impl Env {
+@@ -210,6 +212,7 @@ impl Env {
+                     .unwrap_or_else(|| "/var/run/docker.sock".into()),
+             ),
+             self_pid: Some(std::process::id()),
++            clock: Arc::new(rtop_core::MonotonicClock::new()),
+         }
+     }
+ 
+@@ -228,6 +231,7 @@ impl Env {
+             page_size: 4096,
+             docker_socket: None,
+             self_pid: None,
++            clock: Arc::new(rtop_core::MonotonicClock::new()),
+         }
+     }
+ }
+diff --git a/crates/rtop-collectors/src/sensors.rs b/crates/rtop-collectors/src/sensors.rs
+index 040b1ae..2b6e5a3 100644
+--- a/crates/rtop-collectors/src/sensors.rs
++++ b/crates/rtop-collectors/src/sensors.rs
+@@ -188,12 +188,12 @@ impl Collector for SensorCollector {
+             let value = match (&sp.last, sp.slow && !pass.is_multiple_of(SLOW_EVERY)) {
+                 (Some(last), true) => *last,
+                 _ => {
+-                    let started = std::time::Instant::now();
++                    let started = self.env.clock.now();
+                     let v = fs
+                         .read_i64(&sp.input)
+                         .map(|v| v as f64 * sp.scale)
+                         .map_err(|e| crate::unavailable_from(&e));
+-                    sp.slow = started.elapsed() > SLOW_READ;
++                    sp.slow = self.env.clock.now().saturating_since(started) > SLOW_READ;
+                     sp.last = Some(v);
+                     v
+                 }
 diff --git a/crates/rtop-core/src/history.rs b/crates/rtop-core/src/history.rs
 index 1ece3f5..72716ab 100644
 --- a/crates/rtop-core/src/history.rs

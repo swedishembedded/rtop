@@ -158,7 +158,7 @@ impl Collector for SensorCollector {
     }
 
     fn sample(&mut self, ctx: &SampleContext) -> Result<Sample, CollectorError> {
-        let fs = self.env.fs.clone();
+        let (fs, clock) = (self.env.fs.clone(), self.env.clock.clone());
         let fs = fs.as_ref();
         let mut patch = ctx
             .patch(ID)
@@ -188,12 +188,12 @@ impl Collector for SensorCollector {
             let value = match (&sp.last, sp.slow && !pass.is_multiple_of(SLOW_EVERY)) {
                 (Some(last), true) => *last,
                 _ => {
-                    let started = std::time::Instant::now();
+                    let started = clock.now();
                     let v = fs
                         .read_i64(&sp.input)
                         .map(|v| v as f64 * sp.scale)
                         .map_err(|e| crate::unavailable_from(&e));
-                    sp.slow = started.elapsed() > SLOW_READ;
+                    sp.slow = clock.now().saturating_since(started) > SLOW_READ;
                     sp.last = Some(v);
                     v
                 }
