@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The production source of the workspace, which every source rule reads:
-//! each crate's `src/` without test-only files and test-only items.
+//! each crate's `src/` without test-only items and the files of modules
+//! declared for tests only.
 
 use std::path::Path;
 
@@ -27,40 +28,76 @@ pub struct SourceFile {
     pub lines: Vec<Line>,
 }
 
-/// Whether a file holds only tests (`#[cfg(test)] mod tests;`).
-fn test_file(name: &str) -> bool {
-    name == "tests.rs" || name.ends_with("_tests.rs") || name == "tests"
-}
-
 pub fn production_files(root: &Path, packages: &[Package]) -> Result<Vec<SourceFile>> {
-    let mut out = Vec::new();
+    let (mut out, mut tests) = (Vec::new(), Vec::new());
     for p in packages {
-        walk(root, &p.dir.join("src"), &p.name, &mut out)?;
+        walk(root, &p.dir.join("src"), &p.name, &mut out, &mut tests)?;
     }
+    out.retain(|f| {
+        !tests
+            .iter()
+            .any(|t| f.path == *t || (t.ends_with('/') && f.path.starts_with(t.as_str())))
+    });
     out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
 }
 
-fn walk(root: &Path, dir: &Path, crate_name: &str, out: &mut Vec<SourceFile>) -> Result<()> {
+/// Where the modules the file at `path` declares for test builds only
+/// (`#[cfg(test)] mod name;`) live: `name.rs`, or everything in `name/`.
+fn test_module_paths(path: &str, text: &str) -> Vec<String> {
+    let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let children = match file {
+        "mod.rs" | "lib.rs" | "main.rs" => format!("{dir}/"),
+        _ => format!("{dir}/{}/", file.trim_end_matches(".rs")),
+    };
+    let mut out = Vec::new();
+    let mut lines = text.lines().map(str::trim);
+    while let Some(line) = lines.next() {
+        if !test_only_attribute(line) {
+            continue;
+        }
+        let Some(item) = lines.by_ref().find(|l| !l.starts_with("#[")) else {
+            break;
+        };
+        let item = item.strip_prefix("pub").map_or(item, |rest| {
+            rest.trim_start_matches(|c| c != ' ').trim_start()
+        });
+        if let Some(name) = item.strip_prefix("mod ").and_then(|r| r.strip_suffix(';')) {
+            out.push(format!("{children}{}.rs", name.trim()));
+            out.push(format!("{children}{}/", name.trim()));
+        }
+    }
+    out
+}
+
+fn walk(
+    root: &Path,
+    dir: &Path,
+    crate_name: &str,
+    out: &mut Vec<SourceFile>,
+    tests: &mut Vec<String>,
+) -> Result<()> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for entry in entries {
         let path = entry.map_err(|e| format!("{}: {e}", dir.display()))?.path();
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-        let Some(name) = name.filter(|n| !test_file(n)) else {
-            continue;
-        };
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         if path.is_dir() {
-            walk(root, &path, crate_name, out)?;
+            walk(root, &path, crate_name, out, tests)?;
         } else if name.ends_with(".rs") {
             let text =
                 std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .into_owned();
+            tests.extend(test_module_paths(&rel, &text));
             out.push(SourceFile {
                 crate_name: crate_name.to_owned(),
-                path: path
-                    .strip_prefix(root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .into_owned(),
+                path: rel,
                 lines: production_lines(&text),
             });
         }
@@ -134,6 +171,28 @@ pub fn file(crate_name: &str, path: &str, text: &str) -> SourceFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_declared_for_tests_only_are_not_production_code() {
+        let text = "#[cfg(test)]\nmod fake;\nmod ffi;\n#[cfg(all(test, unix))]\n#[allow(dead_code)]\npub(crate) mod helpers;\n#[cfg(test)]\nmod tests {\n}\n";
+        assert_eq!(
+            test_module_paths("crates/a/src/nvml.rs", text),
+            [
+                "crates/a/src/nvml/fake.rs",
+                "crates/a/src/nvml/fake/",
+                "crates/a/src/nvml/helpers.rs",
+                "crates/a/src/nvml/helpers/",
+            ]
+        );
+        assert_eq!(
+            test_module_paths("crates/a/src/gpu/mod.rs", "#[cfg(test)]\nmod accel;\n"),
+            ["crates/a/src/gpu/accel.rs", "crates/a/src/gpu/accel/"]
+        );
+        assert_eq!(
+            test_module_paths("crates/a/src/lib.rs", "#[cfg(test)]\nmod t;\n"),
+            ["crates/a/src/t.rs", "crates/a/src/t/"]
+        );
+    }
 
     #[test]
     fn test_only_items_and_comments_are_not_production_code() {
