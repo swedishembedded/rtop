@@ -115,13 +115,13 @@ panics = 1
 unsafe_blocks = 0
 
 [totals.rtop-tui]
-lines = 5874
-decisions = 208
-conditions = 254
-cyclomatic = 729
-cognitive = 569
+lines = 5860
+decisions = 203
+conditions = 249
+cyclomatic = 721
+cognitive = 550
 duplicate_tokens = 4198
-panics = 104
+panics = 101
 unsafe_blocks = 2
 
 [totals.xtask]
@@ -664,15 +664,6 @@ nesting = 2
 statements = 55
 conditions = 2
 params = 4
-
-[[allow.function]]
-id = "rtop_tui::views::resizable"
-cyclomatic = 18
-cognitive = 31
-nesting = 2
-statements = 38
-conditions = 2
-params = 6
 
 [[allow.function]]
 id = "rtop_tui::widgets::table"

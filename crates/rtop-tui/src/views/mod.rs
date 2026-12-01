@@ -121,67 +121,55 @@ pub fn resizable(
     };
     let rects = split(dir, area, constraints);
     debug_assert_eq!(ids.len() + 1, rects.len(), "one id per boundary");
-    let (start, len) = match axis {
-        Axis::Vertical => (area.y, area.height),
-        Axis::Horizontal => (area.x, area.width),
+    // Position and length along the axis.
+    let extent = |r: Rect| match axis {
+        Axis::Vertical => (r.y, r.height),
+        Axis::Horizontal => (r.x, r.width),
     };
-    let pos = |r: Rect| match axis {
-        Axis::Vertical => r.y,
-        Axis::Horizontal => r.x,
+    // `area` from `a` to `z` along the axis.
+    let cut = |a: u16, z: u16| match axis {
+        Axis::Vertical => Rect::new(area.x, a, area.width, z - a),
+        Axis::Horizontal => Rect::new(a, area.y, z - a, area.height),
     };
-    let size = |r: Rect| match axis {
-        Axis::Vertical => r.height,
-        Axis::Horizontal => r.width,
-    };
-    let end = start + len;
+    let (start, len) = extent(area);
     let n = rects.len();
-    let min: Vec<u16> = rects.iter().map(|r| size(*r).min(MIN_PANE)).collect();
-    let draggable = |i: usize| size(rects[i]) > 0 && size(rects[i + 1]) > 0;
-    // b[i]: where pane i + 1 starts.
-    let mut b: Vec<u16> = rects[1..].iter().map(|r| pos(*r)).collect();
+    let size = |i: usize| extent(rects[i]).1;
+    let min: Vec<u16> = (0..n).map(|i| size(i).min(MIN_PANE)).collect();
+    let draggable = |i: usize| size(i) > 0 && size(i + 1) > 0;
+    // e[i]..e[i + 1] is pane i; the user moves e[1..n].
+    let mut e: Vec<u16> = rects.iter().map(|r| extent(*r).0).collect();
+    e.push(start + len);
     for (i, id) in ids.iter().enumerate().take(n - 1) {
         if let Some(p) = s.splits.get(id).filter(|_| draggable(i)) {
-            b[i] = boundary_at(start, len, *p);
+            e[i + 1] = boundary_at(start, len, *p);
         }
     }
+    e[0] = start;
     // Keep every pane at its minimum: forward from the start, then back
     // from the end (the defaults satisfy both, so this always succeeds).
-    for i in 0..b.len() {
-        let lo = if i == 0 { start } else { b[i - 1] } + min[i];
-        b[i] = b[i].max(lo);
+    for i in 1..n {
+        e[i] = e[i].max(e[i - 1] + min[i - 1]);
     }
-    for i in (0..b.len()).rev() {
-        let hi = if i + 1 == b.len() { end } else { b[i + 1] }.saturating_sub(min[i + 1]);
-        b[i] = b[i].min(hi);
+    for i in (1..n).rev() {
+        e[i] = e[i].min(e[i + 1].saturating_sub(min[i]));
     }
-    let out: Vec<Rect> = (0..n)
-        .map(|i| {
-            let a = if i == 0 { start } else { b[i - 1] };
-            let z = if i + 1 == n { end } else { b[i] };
-            match axis {
-                Axis::Vertical => Rect::new(area.x, a, area.width, z - a),
-                Axis::Horizontal => Rect::new(a, area.y, z - a, area.height),
-            }
-        })
-        .collect();
-    for (i, id) in ids.iter().enumerate().take(n - 1) {
-        if !draggable(i) {
-            continue;
-        }
-        let line = match axis {
-            Axis::Vertical => Rect::new(area.x, b[i] - 1, area.width, 2),
-            Axis::Horizontal => Rect::new(b[i] - 1, area.y, 2, area.height),
-        };
+    for (i, id) in ids
+        .iter()
+        .enumerate()
+        .take(n - 1)
+        .filter(|(i, _)| draggable(*i))
+    {
+        let boundary = e[i + 1];
         hits.splitter(Splitter {
             id: *id,
             axis,
-            line,
-            boundary: b[i],
+            line: cut(boundary - 1, boundary + 1),
+            boundary,
             start,
             len,
         });
     }
-    out
+    e.windows(2).map(|w| cut(w[0], w[1])).collect()
 }
 
 fn summary_block(
