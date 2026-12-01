@@ -82,16 +82,7 @@ fn header(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
         Span::styled(format!("up {} ", up.unwrap_or_default()), theme::dim()),
         state_badge(s),
     ];
-    let used: usize = spans.iter().map(|s| s.content.width()).sum();
-    let right_w: usize = right.iter().map(|s| s.content.width()).sum();
-    if used + right_w < area.width as usize {
-        spans.push(Span::raw(" ".repeat(area.width as usize - used - right_w)));
-        spans.extend(right);
-    }
-    f.render_widget(
-        Paragraph::new(Line::from(spans)).style(Style::default().bg(theme::PANEL)),
-        area,
-    );
+    line_with_right(f, area, spans, right);
 }
 
 /// One tab per view from `area.x`, titled in full, shortened or as the
@@ -152,28 +143,59 @@ fn state_badge(s: &AppState) -> Span<'static> {
     }
 }
 
+/// Key hints while an entity is inspected.
+const INSPECT_HINTS: [(&str, &str); 6] = [
+    ("Enter", "follow"),
+    ("Esc", "back"),
+    ("x", "terminate"),
+    ("X", "kill"),
+    ("m", "menu"),
+    ("F1", "help"),
+];
+
+/// Key hints in the views.
+const VIEW_HINTS: [(&str, &str); 10] = [
+    ("0-9", "views"),
+    ("hjkl", "move"),
+    ("/", "search"),
+    ("F", "filter"),
+    ("Enter", "inspect"),
+    ("s?", "sort"),
+    ("x", "term"),
+    ("X", "kill"),
+    ("!", "emergency"),
+    ("F1", "help"),
+];
+
+/// The mode badge, then the prompt being typed, the current notice or key
+/// hints, and rtop's own footprint on the right.
 fn status(f: &mut Frame, area: Rect, c: &Ctx<'_>) {
     let s = c.s;
-    let (badge, color) = match &s.mode {
+    let (badge, color, prompt) = match &s.mode {
         Mode::Normal if !s.pending_keys.is_empty() => (
             format!(" {} ", rtop_app::keymap::describe(&s.pending_keys)),
             theme::WARN,
+            None,
         ),
-        Mode::Normal => (" NORMAL ".into(), theme::ACCENT),
-        Mode::Search { .. } => (" SEARCH ".into(), theme::GOOD),
-        Mode::Filter { .. } => (" FILTER ".into(), theme::WARN),
-        Mode::Command { .. } => (" COMMAND ".into(), theme::MAGENTA),
-        Mode::Visual { .. } => (" VISUAL ".into(), theme::WARN),
+        Mode::Normal => (" NORMAL ".into(), theme::ACCENT, None),
+        Mode::Search { backward, input } => (
+            " SEARCH ".into(),
+            theme::GOOD,
+            Some(format!("{}{input}", if *backward { '?' } else { '/' })),
+        ),
+        Mode::Filter { input, .. } => (
+            " FILTER ".into(),
+            theme::WARN,
+            Some(format!("filter: {input}")),
+        ),
+        Mode::Command { input } => (
+            " COMMAND ".into(),
+            theme::MAGENTA,
+            Some(format!(":{input}")),
+        ),
+        Mode::Visual { .. } => (" VISUAL ".into(), theme::WARN, None),
     };
     let mut spans = vec![Span::styled(badge, theme::badge(color)), Span::raw(" ")];
-    let prompt = match &s.mode {
-        Mode::Search { backward, input } => {
-            Some(format!("{}{input}", if *backward { '?' } else { '/' }))
-        }
-        Mode::Filter { input, .. } => Some(format!("filter: {input}")),
-        Mode::Command { input } => Some(format!(":{input}")),
-        _ => None,
-    };
     if let Some(p) = prompt {
         spans.push(Span::styled(p, theme::title()));
         spans.push(Span::styled("▏", theme::accent()));
@@ -189,56 +211,41 @@ fn status(f: &mut Frame, area: Rect, c: &Ctx<'_>) {
             Style::default().fg(if n.error { theme::BAD } else { theme::TEXT }),
         ));
     } else {
-        let hints: &[(&str, &str)] = if s.location.inspect.is_some() {
-            &[
-                ("Enter", "follow"),
-                ("Esc", "back"),
-                ("x", "terminate"),
-                ("X", "kill"),
-                ("m", "menu"),
-                ("F1", "help"),
-            ]
-        } else {
-            &[
-                ("0-9", "views"),
-                ("hjkl", "move"),
-                ("/", "search"),
-                ("F", "filter"),
-                ("Enter", "inspect"),
-                ("s?", "sort"),
-                ("x", "term"),
-                ("X", "kill"),
-                ("!", "emergency"),
-                ("F1", "help"),
-            ]
+        let hints = match s.location.inspect {
+            Some(_) => INSPECT_HINTS.as_slice(),
+            None => VIEW_HINTS.as_slice(),
         };
         for (k, d) in hints {
             spans.push(Span::styled(format!(" {k} "), theme::key()));
             spans.push(Span::styled(format!(" {d}  "), theme::dim()));
         }
     }
-    let me =
-        c.g.node(&EntityId::host())
-            .and_then(|h| {
-                h.f64("rtop_rss_bytes").map(|rss| {
-                    format!(
-                        "rtop {} · {} ",
-                        h.f64("rtop_cpu_percent")
-                            .map_or("…".into(), |v| format!("{v:.1}%")),
-                        format_bytes(rss)
-                    )
-                })
-            })
-            .unwrap_or_default();
-    let used: usize = spans.iter().map(|s| s.content.width()).sum();
-    if used + me.width() < area.width as usize {
-        spans.push(Span::raw(
-            " ".repeat(area.width as usize - used - me.width()),
-        ));
-        spans.push(Span::styled(me, theme::faint()));
+    let me = c.g.node(&EntityId::host()).and_then(|h| {
+        let rss = h.f64("rtop_rss_bytes")?;
+        let cpu = h
+            .f64("rtop_cpu_percent")
+            .map_or("…".into(), |v| format!("{v:.1}%"));
+        Some(format!("rtop {cpu} · {} ", format_bytes(rss)))
+    });
+    let right = Span::styled(me.unwrap_or_default(), theme::faint());
+    line_with_right(f, area, spans, [right]);
+}
+
+/// Draws `left`, with `right` flush against the right edge when both fit.
+fn line_with_right<const N: usize>(
+    f: &mut Frame,
+    area: Rect,
+    mut left: Vec<Span<'static>>,
+    right: [Span<'static>; N],
+) {
+    let used: usize = left.iter().map(|s| s.content.width()).sum();
+    let right_w: usize = right.iter().map(|s| s.content.width()).sum();
+    if used + right_w < area.width as usize {
+        left.push(Span::raw(" ".repeat(area.width as usize - used - right_w)));
+        left.extend(right);
     }
     f.render_widget(
-        Paragraph::new(Line::from(spans)).style(Style::default().bg(theme::PANEL)),
+        Paragraph::new(Line::from(left)).style(Style::default().bg(theme::PANEL)),
         area,
     );
 }
