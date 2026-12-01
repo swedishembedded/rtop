@@ -13,32 +13,37 @@ with a regression test.
 
 ## Measurement
 
-- MC/DC obligations: 773 of 1492 conditions covered at v1.4.0
-  (`make verify/mcdc`). Close them in criticality order: `rtop-core`, then
-  the hotspots. Each uncovered condition gets a test that
-  shows its effect, or is shown redundant and removed.
+- MC/DC (`make verify/mcdc`): `rtop-actions`, `rtop-runtime`, `rtop-core`,
+  `rtop-export` and the `rtop-linux` parsers have no open condition; their
+  remaining ones are in `verification/exceptions.toml`. Next: the
+  collectors not yet pinned (docker, security, gpu/intel, health, host,
+  memory, filesystems, firewall, inspect), then `rtop-app` and `rtop-tui`
+  from their own tests. Each uncovered condition gets a test that shows its
+  effect, or is shown redundant and removed.
+- Surviving mutants (`make verify/mutation CRATE=...`): done for the same
+  crates; next `rtop-collectors`, `rtop-app`, `rtop-tui`, `rtop`.
 - Line, region and branch coverage with a pinned `cargo-llvm-cov`.
-- Surviving mutants (`make verify/mutation CRATE=...`): `rtop-core`, then
-  the remaining crates.
+- A synthetic NVML library implementing the exported ABI subset, so the
+  production loader and queries run in tests without NVIDIA hardware;
+  needed before simplifying `nvml.rs`.
 
 ## Simplification, in hotspot order
 
-Ranked by `make verify/complexity`; re-rank after each change.
+Ranked by `make verify/complexity`; re-rank after each change. Since v1.4.0
+the product's cognitive complexity is 8.6% lower and its duplicated tokens
+13% lower; lines are flat, so the next gains must come from removing
+duplicated logic, not from splitting it.
 
-- `rtop-app` reducer `run`: one shared implementation per command family
-  (movement, focus, expand/collapse) instead of one arm each.
-- Collector `sample` methods (cgroups, cluster, sockets, sensors, gpu,
-  network, processes, storage, docker, security): split discovery,
-  measurement and publication; share the counter/rate and metric-publication
-  steps.
-- `rtop-linux` `nftables::decode_rule` (nesting 9) and the netlink attribute
-  walks: one validated attribute iterator.
-- `rtop-linux` NVML: one query path for the optional-capability lifecycle.
-- `rtop-core` `SystemGraph::apply`: one attributed-entity update for nodes
-  and edges.
-- `rtop-tui` GPU sections, tables and CPU grid: shared presentation
-  primitives for the repeated metric rows.
+- Collector `sample` methods still in one piece: network, processes,
+  storage (they share counter/rate and host-total handling), docker,
+  security, gpu/intel, health; `gpu::sysfs_devices`.
+- `rtop-app` reducer: `run` (cognitive 60), `mouse`, `key`, `modal_key`,
+  `command_line`, `insight::insights`; mouse input should reuse command
+  semantics instead of its own arms.
+- `rtop-linux` NVML: one query path for the optional-capability lifecycle;
+  the symbol table and the `Fns` fields from one list.
+- `rtop-tui`: CPU grid and `widgets::table`; repeated summary layouts of
+  the views.
 - `rtop` interactive loop: event-loop policy as a pure function.
-- `rtop-linux` `sys::signals` and other repeated FFI sequences.
 - `/proc/<pid>/stat` is read in five places (`rtop-actions`, `inspect`,
   `sockets`) with their own limits: one reader in `rtop-linux`.
