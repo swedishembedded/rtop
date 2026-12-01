@@ -51,6 +51,7 @@ pub mod security;
 pub mod sensors;
 pub mod sockets;
 pub mod storage;
+mod totals;
 
 /// How a collector must be isolated from the rest of the runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

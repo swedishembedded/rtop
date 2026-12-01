@@ -65,13 +65,13 @@ panics = 23
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 8781
-decisions = 372
-conditions = 443
-cyclomatic = 1168
-cognitive = 1143
-duplicate_tokens = 2485
-panics = 61
+lines = 8818
+decisions = 373
+conditions = 441
+cyclomatic = 1173
+cognitive = 1134
+duplicate_tokens = 2418
+panics = 63
 unsafe_blocks = 0
 
 [totals.rtop-core]
@@ -475,15 +475,6 @@ nesting = 3
 statements = 29
 conditions = 4
 params = 2
-
-[[allow.function]]
-id = "rtop_collectors::storage::<StorageCollector as Collector>::sample"
-cyclomatic = 23
-cognitive = 31
-nesting = 4
-statements = 66
-conditions = 5
-params = 1
 
 [[allow.function]]
 id = "rtop_core::graph::SystemGraph::apply"
