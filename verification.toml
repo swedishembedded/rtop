@@ -65,12 +65,12 @@ panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9157
-decisions = 376
-conditions = 449
-cyclomatic = 1160
-cognitive = 1179
-duplicate_tokens = 2411
+lines = 9174
+decisions = 375
+conditions = 448
+cyclomatic = 1163
+cognitive = 1166
+duplicate_tokens = 2351
 panics = 65
 unsafe_blocks = 0
 
@@ -357,15 +357,6 @@ cognitive = 18
 nesting = 4
 statements = 32
 conditions = 1
-params = 1
-
-[[allow.function]]
-id = "rtop_collectors::gpu::<GpuCollector as Collector>::sample"
-cyclomatic = 29
-cognitive = 52
-nesting = 5
-statements = 72
-conditions = 2
 params = 1
 
 [[allow.function]]
