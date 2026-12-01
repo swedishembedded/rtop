@@ -18,6 +18,9 @@ use crate::input::Key;
 use crate::project::Rows;
 use crate::view::{Panel, RowId, SortKey, SplitId, View};
 
+/// The foldable sections of the process inspector.
+pub const SECTIONS: [&str; 4] = ["threads", "descriptors", "limits", "namespaces"];
+
 /// Per-table navigation state.
 #[derive(Debug, Clone)]
 pub struct TableState {
@@ -227,6 +230,7 @@ pub struct AppState {
     pub tree: bool,
     pub collapsed: HashSet<EntityId>,
     /// Collapsed sections of the inspection page.
+    /// Folded sections of the process inspector, from [`SECTIONS`].
     pub folded: HashSet<&'static str>,
     pub last_search: Option<(Filter, bool)>,
     pub notices: VecDeque<Notice>,

@@ -55,11 +55,11 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 3024
-decisions = 151
-conditions = 210
-cyclomatic = 674
-cognitive = 423
+lines = 3002
+decisions = 146
+conditions = 203
+cyclomatic = 671
+cognitive = 405
 duplicate_tokens = 736
 panics = 22
 unsafe_blocks = 0
@@ -181,8 +181,8 @@ params = 3
 
 [[allow.function]]
 id = "rtop_app::reducer::command_line"
-cyclomatic = 30
-cognitive = 22
+cyclomatic = 29
+cognitive = 21
 nesting = 3
 statements = 20
 conditions = 2
@@ -226,10 +226,10 @@ params = 2
 
 [[allow.function]]
 id = "rtop_app::reducer::run"
-cyclomatic = 76
-cognitive = 75
+cyclomatic = 72
+cognitive = 60
 nesting = 4
-statements = 91
+statements = 80
 conditions = 3
 params = 4
 

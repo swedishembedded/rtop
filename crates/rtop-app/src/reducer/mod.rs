@@ -16,7 +16,9 @@ use crate::filter::Filter;
 use crate::input::{Hit, Key, KeyCode, MouseAction};
 use crate::keymap::{Cmd, Resolution, resolve};
 use crate::project::{ProjectionContext, project};
-use crate::state::{AppState, Detail, Location, MenuAction, MenuItem, Modal, Mode, Target};
+use crate::state::{
+    AppState, Detail, Location, MenuAction, MenuItem, Modal, Mode, SECTIONS, Target,
+};
 use crate::view::{Panel, RowId, SortKey, View};
 
 #[derive(Debug, Clone)]
@@ -390,10 +392,12 @@ fn targets(s: &AppState, g: &SystemGraph) -> Vec<Target> {
     out
 }
 
-fn act(
+/// Signals `targets` by name, unless process actions are off or there is
+/// nothing to signal; asks for confirmation first when `confirm` or when
+/// the signal reaches more than one process.
+fn request(
     s: &mut AppState,
-    g: &SystemGraph,
-    signal: i32,
+    targets: Vec<Target>,
     name: &'static str,
     confirm: bool,
     fx: &mut Vec<Effect>,
@@ -405,19 +409,19 @@ fn act(
         );
         return;
     }
-    let t = targets(s, g);
-    if t.is_empty() {
+    if targets.is_empty() {
         s.notice("Select a process first", true);
         return;
     }
-    if confirm || t.len() > 1 {
+    let signal = signal_number(name);
+    if confirm || targets.len() > 1 {
         s.modal = Some(Modal::Confirm {
-            targets: t,
+            targets,
             signal,
             signal_name: name,
         });
     } else {
-        send(s, t, signal, name, fx);
+        send(s, targets, signal, name, fx);
     }
 }
 
@@ -556,19 +560,7 @@ fn run_menu(
                 cursor: 0,
             })
         }
-        MenuAction::Signal(name) => {
-            if !s.actions_enabled {
-                s.notice("Process actions are disabled (not observing the live system, or no pidfd support)", true);
-            } else if name == "SIGTERM" || targets.len() > 1 {
-                s.modal = Some(Modal::Confirm {
-                    targets,
-                    signal: signal_number(name),
-                    signal_name: name,
-                });
-            } else {
-                send(s, targets, signal_number(name), name, fx);
-            }
-        }
+        MenuAction::Signal(name) => request(s, targets, name, name == "SIGTERM", fx),
     }
 }
 
@@ -636,14 +628,8 @@ pub fn run(s: &mut AppState, g: &SystemGraph, cmd: Cmd, fx: &mut Vec<Effect>) {
         Cmd::Down => move_cursor(s, f, 1),
         Cmd::Up => move_cursor(s, f, -1),
         Cmd::FocusNext | Cmd::FocusPrev => {
-            let n = s.location.tables.len();
-            if n > 1 {
-                s.location.focus = if cmd == Cmd::FocusNext {
-                    (f + 1) % n
-                } else {
-                    (f + n - 1) % n
-                };
-            }
+            let by = if cmd == Cmd::FocusNext { 1 } else { -1 };
+            s.location.focus = step(f, s.location.tables.len(), by);
         }
         Cmd::Top => select_index(s, f, 0),
         Cmd::Bottom => select_index(s, f, usize::MAX),
@@ -669,17 +655,13 @@ pub fn run(s: &mut AppState, g: &SystemGraph, cmd: Cmd, fx: &mut Vec<Effect>) {
                 .iter()
                 .position(|k| *k == s.location.table().sort)
                 .unwrap_or(0);
-            let next = if cmd == Cmd::NextColumn {
-                (cur + 1) % keys.len()
-            } else {
-                (cur + keys.len() - 1) % keys.len()
-            };
-            sort(s, g, keys[next], false);
+            let by = if cmd == Cmd::NextColumn { 1 } else { -1 };
+            sort(s, g, keys[step(cur, keys.len(), by)], false);
         }
         Cmd::Open => open(s, g, fx),
         Cmd::Expand | Cmd::Collapse => {
             if s.location.inspect.is_some() {
-                for sec in ["threads", "descriptors", "limits", "namespaces"] {
+                for sec in SECTIONS {
                     if cmd == Cmd::Expand {
                         s.folded.remove(sec)
                     } else {
@@ -709,8 +691,7 @@ pub fn run(s: &mut AppState, g: &SystemGraph, cmd: Cmd, fx: &mut Vec<Effect>) {
         }
         Cmd::CollapseAll => {
             if s.location.inspect.is_some() {
-                s.folded
-                    .extend(["threads", "descriptors", "limits", "namespaces"]);
+                s.folded.extend(SECTIONS);
             } else {
                 let r = s.focused_rows().clone();
                 for (i, id) in r.ids.iter().enumerate() {
@@ -726,33 +707,30 @@ pub fn run(s: &mut AppState, g: &SystemGraph, cmd: Cmd, fx: &mut Vec<Effect>) {
         Cmd::Tree => {
             s.tree = !s.tree;
             refresh(s, g);
-            s.notice(
-                if s.tree {
-                    "Process tree on (zo/zc expand/collapse)"
-                } else {
-                    "Process tree off"
-                },
+            let on = s.tree;
+            switched(
+                s,
+                on,
+                "Process tree on (zo/zc expand/collapse)",
+                "Process tree off",
                 false,
             );
         }
-        Cmd::SearchForward | Cmd::SearchBackward => {
-            s.mode = Mode::Search {
+        Cmd::SearchForward | Cmd::SearchBackward => prompt(
+            s,
+            Mode::Search {
                 backward: cmd == Cmd::SearchBackward,
                 input: String::new(),
-            };
-            s.prompt_error = None;
-        }
+            },
+        ),
         Cmd::NextMatch | Cmd::PrevMatch => match s.last_search.clone() {
             Some((filter, backward)) => search(s, g, &filter, backward ^ (cmd == Cmd::PrevMatch)),
             None => s.notice("No previous search", true),
         },
         Cmd::Filter => {
             let original = s.location.table().filter.source().to_owned();
-            s.mode = Mode::Filter {
-                input: original.clone(),
-                original,
-            };
-            s.prompt_error = None;
+            let input = original.clone();
+            prompt(s, Mode::Filter { input, original });
         }
         Cmd::VisualMode => {
             s.mode = match (&s.mode, s.location.table().selected.clone()) {
@@ -783,12 +761,12 @@ pub fn run(s: &mut AppState, g: &SystemGraph, cmd: Cmd, fx: &mut Vec<Effect>) {
             fx.push(Effect::Copy(text));
             s.notice("Copied to clipboard", false);
         }
-        Cmd::CommandLine => {
-            s.mode = Mode::Command {
+        Cmd::CommandLine => prompt(
+            s,
+            Mode::Command {
                 input: String::new(),
-            };
-            s.prompt_error = None;
-        }
+            },
+        ),
         Cmd::Back => {
             if !back(s, g, fx) {
                 s.notice("Already at the oldest location", false);
@@ -810,14 +788,9 @@ pub fn run(s: &mut AppState, g: &SystemGraph, cmd: Cmd, fx: &mut Vec<Effect>) {
                 s.location.table_mut().selected = None;
             }
         }
-        Cmd::Quit => {
-            if s.location.inspect.is_some() && back(s, g, fx) {
-            } else {
-                s.quit = true;
-                fx.push(Effect::Quit);
-            }
-        }
-        Cmd::ForceQuit => {
+        // In the inspector, q goes back first.
+        Cmd::Quit if s.location.inspect.is_some() && back(s, g, fx) => {}
+        Cmd::Quit | Cmd::ForceQuit => {
             s.quit = true;
             fx.push(Effect::Quit);
         }
@@ -828,10 +801,10 @@ pub fn run(s: &mut AppState, g: &SystemGraph, cmd: Cmd, fx: &mut Vec<Effect>) {
             refresh(s, g);
         }
         Cmd::SortMenu => s.modal = Some(Modal::SortMenu { cursor: 0 }),
-        Cmd::Terminate => act(s, g, signal_number("SIGTERM"), "SIGTERM", true, fx),
-        Cmd::ForceKill => act(s, g, signal_number("SIGKILL"), "SIGKILL", false, fx),
-        Cmd::Suspend => act(s, g, signal_number("SIGSTOP"), "SIGSTOP", false, fx),
-        Cmd::Resume => act(s, g, signal_number("SIGCONT"), "SIGCONT", false, fx),
+        Cmd::Terminate => request(s, targets(s, g), "SIGTERM", true, fx),
+        Cmd::ForceKill => request(s, targets(s, g), "SIGKILL", false, fx),
+        Cmd::Suspend => request(s, targets(s, g), "SIGSTOP", false, fx),
+        Cmd::Resume => request(s, targets(s, g), "SIGCONT", false, fx),
         Cmd::SignalMenu => {
             let t = targets(s, g);
             if t.is_empty() {
@@ -848,24 +821,24 @@ pub fn run(s: &mut AppState, g: &SystemGraph, cmd: Cmd, fx: &mut Vec<Effect>) {
         Cmd::Emergency => {
             s.emergency = !s.emergency;
             fx.push(Effect::Emergency(s.emergency));
-            s.notice(
-                if s.emergency {
-                    "EMERGENCY MODE: only CPU, memory, pressure and processes are collected"
-                } else {
-                    "Emergency mode off: full monitoring restored"
-                },
-                s.emergency,
+            let on = s.emergency;
+            switched(
+                s,
+                on,
+                "EMERGENCY MODE: only CPU, memory, pressure and processes are collected",
+                "Emergency mode off: full monitoring restored",
+                on,
             );
         }
         Cmd::Pause => {
             s.paused = !s.paused;
             fx.push(Effect::Pause(s.paused));
-            s.notice(
-                if s.paused {
-                    "Updates paused (p to resume)"
-                } else {
-                    "Updates resumed"
-                },
+            let on = s.paused;
+            switched(
+                s,
+                on,
+                "Updates paused (p to resume)",
+                "Updates resumed",
                 false,
             );
         }
@@ -883,6 +856,26 @@ pub fn run(s: &mut AppState, g: &SystemGraph, cmd: Cmd, fx: &mut Vec<Effect>) {
     }
 }
 
+/// Index `i` moved `by` places around a ring of `n` (unchanged in an
+/// empty ring).
+fn step(i: usize, n: usize, by: isize) -> usize {
+    if n == 0 {
+        return i;
+    }
+    (i as isize + by).rem_euclid(n as isize) as usize
+}
+
+/// Announces a switch turned `on` or off.
+fn switched(s: &mut AppState, on: bool, on_text: &str, off_text: &str, error: bool) {
+    s.notice(if on { on_text } else { off_text }, error);
+}
+
+/// Enters a prompt mode with a clean error line.
+fn prompt(s: &mut AppState, mode: Mode) {
+    s.mode = mode;
+    s.prompt_error = None;
+}
+
 fn search(s: &mut AppState, g: &SystemGraph, filter: &Filter, backward: bool) {
     let rows = s.focused_rows().clone();
     if rows.is_empty() {
@@ -890,12 +883,8 @@ fn search(s: &mut AppState, g: &SystemGraph, filter: &Filter, backward: bool) {
     }
     let n = rows.len();
     let start = s.cursor().unwrap_or(0);
-    for step in 1..=n {
-        let i = if backward {
-            (start + n * 2 - step) % n
-        } else {
-            (start + step) % n
-        };
+    for k in 1..=n as isize {
+        let i = step(start, n, if backward { -k } else { k });
         let hit = rows.ids[i]
             .entity()
             .and_then(|id| g.node(id))
@@ -983,12 +972,11 @@ fn command_line(s: &mut AppState, g: &SystemGraph, line: &str, fx: &mut Vec<Effe
                 .into_iter()
                 .find(|x| x.name == name || x.number.to_string() == name)
             {
-                Some(sig) => act(
+                Some(sig) => request(
                     s,
-                    g,
-                    sig.number,
+                    targets(s, g),
                     sig.name,
-                    sig.name == "SIGTERM" || sig.name == "SIGKILL",
+                    matches!(sig.name, "SIGTERM" | "SIGKILL"),
                     fx,
                 ),
                 None if arg.is_empty() => run(s, g, Cmd::SignalMenu, fx),
