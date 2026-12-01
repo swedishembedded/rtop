@@ -18,6 +18,8 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use rtop_app::Hit;
+use rtop_app::project::Rows;
+use rtop_app::state::TableState;
 
 use super::Ctx;
 use crate::hits::HitMap;
@@ -124,20 +126,54 @@ pub fn render(f: &mut Frame, area: Rect, c: &Ctx<'_>, idx: usize, hits: &mut Hit
     if inner.width == 0 || inner.height == 0 || rows.is_empty() {
         return;
     }
-    let g = layout(rows.len(), inner.width, inner.height);
-    // usize::MAX: nothing selected; nothing highlighted, view not moved.
-    let cursor = t
-        .selected
-        .as_ref()
-        .and_then(|r| rows.position(r))
-        .unwrap_or(usize::MAX);
-    if g.mode == Mode::Micro {
-        return micro(f, area, inner, c, idx, g, cursor, focused, hits);
+    let grid = Grid {
+        area,
+        inner,
+        t,
+        rows,
+        layout: layout(rows.len(), inner.width, inner.height),
+        cursor: t.selected.as_ref().and_then(|r| rows.position(r)),
+        focused,
+    };
+    match grid.layout.mode {
+        Mode::Micro => micro(f, c, &grid, hits),
+        _ => cells(f, c, &grid, hits),
     }
-    // Column-major order keeps neighbouring CPU numbers in one column.
+}
+
+/// Where one panel's grid goes and what it shows.
+struct Grid<'a> {
+    area: Rect,
+    inner: Rect,
+    t: &'a TableState,
+    rows: &'a Rows,
+    layout: GridLayout,
+    /// The selected CPU's position among the rows.
+    cursor: Option<usize>,
+    focused: bool,
+}
+
+impl Grid<'_> {
+    /// Whether the `i`th CPU is drawn as the selection.
+    fn highlighted(&self, i: usize) -> bool {
+        self.focused && self.cursor == Some(i)
+    }
+}
+
+/// Compact or full cells, column-major so neighbouring CPU numbers share a
+/// column.
+fn cells(f: &mut Frame, c: &Ctx<'_>, grid: &Grid<'_>, hits: &mut HitMap) {
+    let Grid {
+        area,
+        inner,
+        t,
+        rows,
+        layout: g,
+        ..
+    } = *grid;
     let per_col = g.rows as usize;
     let visible_rows = inner.height as usize;
-    let cursor_row = (cursor != usize::MAX).then(|| cursor % per_col);
+    let cursor_row = grid.cursor.map(|cursor| cursor % per_col);
     let offset = crate::widgets::scroll_offset(t.offset.get(), cursor_row, visible_rows, per_col);
     t.offset.set(offset);
     t.viewport.set(visible_rows.min(per_col));
@@ -161,8 +197,7 @@ pub fn render(f: &mut Frame, area: Rect, c: &Ctx<'_>, idx: usize, hits: &mut Hit
             .and_then(|a| a.as_u64())
             .map_or_else(|| "?".into(), |v| v.to_string());
         let pct = node.and_then(|n| n.f64("cpu_usage_percent"));
-        let selected = i == cursor && focused;
-        let bg = if selected {
+        let bg = if grid.highlighted(i) {
             theme::SELECT_BG
         } else {
             theme::PANEL
@@ -264,35 +299,21 @@ fn full(
 }
 
 /// Heat strip: one cell per CPU, row-major, rows labelled by first index.
-#[allow(clippy::too_many_arguments)]
-fn micro(
-    f: &mut Frame,
-    area: Rect,
-    inner: Rect,
-    c: &Ctx<'_>,
-    idx: usize,
-    g: GridLayout,
-    cursor: usize,
-    focused: bool,
-    hits: &mut HitMap,
-) {
+fn micro(f: &mut Frame, c: &Ctx<'_>, grid: &Grid<'_>, hits: &mut HitMap) {
     const LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-    let t = &c.s.location.tables[idx];
-    let rows = c.s.panel_rows(idx);
+    let Grid {
+        area,
+        inner,
+        t,
+        rows,
+        layout: g,
+        ..
+    } = *grid;
     let per_row = g.columns as usize;
     let visible = inner.height as usize;
-    let mut offset = t.offset.get();
-    let cursor_row = if cursor == usize::MAX {
-        offset
-    } else {
-        cursor / per_row
-    };
-    if cursor_row < offset {
-        offset = cursor_row;
-    } else if cursor_row >= offset + visible {
-        offset = cursor_row + 1 - visible;
-    }
-    offset = offset.min((g.rows as usize).saturating_sub(visible));
+    let cursor_row = grid.cursor.map(|cursor| cursor / per_row);
+    let offset =
+        crate::widgets::scroll_offset(t.offset.get(), cursor_row, visible, g.rows as usize);
     t.offset.set(offset);
     t.viewport.set(visible.min(g.rows as usize) * per_row);
     for line in 0..visible.min(g.rows as usize - offset) {
@@ -325,7 +346,7 @@ fn micro(
                 Some(p) => LEVELS[((p.clamp(0.0, 100.0) / 100.0) * 7.0).round() as usize],
                 None => ' ',
             };
-            let bg = if k == cursor && focused {
+            let bg = if grid.highlighted(k) {
                 theme::SELECT_BG
             } else {
                 theme::PANEL
@@ -361,7 +382,7 @@ fn micro(
             .and_then(|id| c.g.node(id))
     };
     let mut info = String::new();
-    if let Some(n) = label(cursor) {
+    if let Some(n) = grid.cursor.and_then(label) {
         info.push_str(&format!(
             " cpu{} {} ",
             n.attr("index").and_then(|a| a.as_u64()).unwrap_or(0),
