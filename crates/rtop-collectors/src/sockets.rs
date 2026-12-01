@@ -335,11 +335,9 @@ impl Collector for SocketCollector {
                         .metric("tcp_tx_bytes_per_second", m(t.tx)),
                 );
             }
-            // Process-level communication from socket peers.
-            let mut comm: BTreeMap<
-                (ProcessIdentity, ProcessIdentity, &'static str),
-                (Evidence, f64, u64),
-            > = BTreeMap::new();
+            // Process-level communication from socket peers: one edge per
+            // pair of processes, whatever protocols they share.
+            let mut comm: BTreeMap<(ProcessIdentity, ProcessIdentity), Talk> = BTreeMap::new();
             for (a, b, ev, proto) in &peers {
                 let (Some(oa), Some(ob)) = (owners.get(a), owners.get(b)) else {
                     continue;
@@ -347,30 +345,67 @@ impl Collector for SocketCollector {
                 let tx = traffic.get(a).and_then(|t| t.tx).unwrap_or(0.0);
                 for pa in oa {
                     for pb in ob.iter().filter(|pb| *pb != pa) {
-                        let e = comm.entry((*pa, *pb, proto)).or_insert((*ev, 0.0, 0));
-                        e.1 += tx;
-                        e.2 += 1;
+                        let talk = comm.entry((*pa, *pb)).or_insert_with(|| Talk::new(*ev));
+                        talk.add(proto, *ev, tx);
                     }
                 }
             }
-            for ((a, b, proto), (ev, tx, n)) in comm {
-                let tx_metric = if proto == "tcp" {
-                    Metric::f64(tx)
-                } else {
-                    Metric::unavailable(Unavailable::NotMeasurable)
-                };
-                patch.edge(
-                    EdgeUpdate::new(EdgeKind::CommunicatesWith, a.entity_id(), b.entity_id(), ev)
-                        .attr("protocol", proto)
-                        .metric("sockets", Metric::u64(n))
-                        .metric("tx_bytes_per_second", tx_metric),
-                );
+            for ((a, b), talk) in comm {
+                patch.edge(talk.edge(a, b));
             }
         }
 
         patch.node(host_counts(&inet, &unix));
         let degraded = (!degraded.is_empty()).then(|| degraded.join("; "));
         Ok(Sample { patch, degraded })
+    }
+}
+
+/// What two processes exchange through the socket pairs they hold.
+#[derive(Debug)]
+struct Talk {
+    protocols: std::collections::BTreeSet<&'static str>,
+    /// The strongest evidence of any pair.
+    evidence: Evidence,
+    /// Bytes per second sent over TCP; other protocols are not measured.
+    tx: Option<f64>,
+    sockets: u64,
+}
+
+impl Talk {
+    fn new(evidence: Evidence) -> Talk {
+        Talk {
+            protocols: Default::default(),
+            evidence,
+            tx: None,
+            sockets: 0,
+        }
+    }
+
+    fn add(&mut self, proto: &'static str, evidence: Evidence, tx: f64) {
+        self.protocols.insert(proto);
+        self.evidence = self.evidence.min(evidence);
+        if proto == "tcp" {
+            self.tx = Some(self.tx.unwrap_or(0.0) + tx);
+        }
+        self.sockets += 1;
+    }
+
+    fn edge(self, a: ProcessIdentity, b: ProcessIdentity) -> EdgeUpdate {
+        let protocols: Vec<&str> = self.protocols.into_iter().collect();
+        EdgeUpdate::new(
+            EdgeKind::CommunicatesWith,
+            a.entity_id(),
+            b.entity_id(),
+            self.evidence,
+        )
+        .attr("protocol", protocols.join("+"))
+        .metric("sockets", Metric::u64(self.sockets))
+        .metric(
+            "tx_bytes_per_second",
+            self.tx
+                .map_or(Metric::unavailable(Unavailable::NotMeasurable), Metric::f64),
+        )
     }
 }
 
@@ -892,6 +927,51 @@ mod tests {
                 h.f64("sockets_unix")
             ),
             (Some(4.0), Some(1.0), Some(4.0))
+        );
+    }
+
+    #[test]
+    fn processes_talking_over_tcp_and_unix_keep_both_in_one_edge() {
+        let fs = MemoryKernelFs::new();
+        process(&fs, 100, &[1, 20]);
+        process(&fs, 200, &[3, 21]);
+        let diag = Arc::new(FakeDiag::default());
+        let tables = |bytes: u64| {
+            vec![
+                tcp("10.0.0.5:5000", "10.0.0.5:80", 1, 1, bytes),
+                tcp("10.0.0.5:80", "10.0.0.5:5000", 1, 3, bytes),
+            ]
+        };
+        *diag.tcp.lock().unwrap() = Some(tables(1000));
+        *diag.udp.lock().unwrap() = Some(Vec::new());
+        *diag.unix.lock().unwrap() = Some(vec![unix(20, 3, Some(21)), unix(21, 3, Some(20))]);
+        let mut c = collector(fs, diag.clone(), true);
+        sample(&mut c, 1).unwrap();
+        *diag.tcp.lock().unwrap() = Some(tables(3000));
+        let (g, _) = sample(&mut c, 3).unwrap();
+        let p = |pid: u32| {
+            ProcessIdentity {
+                pid,
+                start_time_ticks: u64::from(pid),
+            }
+            .entity_id()
+        };
+        let comm: Vec<_> = g
+            .edges_of(EdgeKind::CommunicatesWith)
+            .filter(|e| e.key.source == p(100) && e.key.target == p(200))
+            .collect();
+        assert_eq!(comm.len(), 1);
+        let e = comm[0];
+        assert_eq!(
+            e.attr("protocol"),
+            Some(&rtop_core::Attr::Text("tcp+unix".into()))
+        );
+        assert_eq!(e.evidence, Evidence::SocketPeerConfirmed);
+        assert_eq!(e.metric("sockets").and_then(Metric::as_f64), Some(2.0));
+        // The TCP traffic survives the Unix socket's unknown traffic.
+        assert_eq!(
+            e.metric("tx_bytes_per_second").and_then(Metric::as_f64),
+            Some(1000.0)
         );
     }
 }

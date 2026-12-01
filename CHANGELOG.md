@@ -8,6 +8,12 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ## [Unreleased]
 
+### Fixed
+
+- Two processes talking over both TCP and Unix sockets showed one
+  communication entry, which lost the TCP traffic; it now names both
+  protocols (`tcp+unix`) and keeps the traffic.
+
 ## [1.4.0] - 2026-12-01
 
 ### Added
