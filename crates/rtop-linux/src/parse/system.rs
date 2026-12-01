@@ -25,12 +25,17 @@ pub struct CpuTimes {
 impl CpuTimes {
     /// Time doing work. iowait is idle time (the CPU was free to run
     /// something else) and guest time is already inside user/nice.
+    /// Ticks spent working (saturating: the counters are untrusted text).
     pub fn busy(&self) -> u64 {
-        self.user + self.nice + self.system + self.irq + self.softirq + self.steal
+        [self.nice, self.system, self.irq, self.softirq, self.steal]
+            .into_iter()
+            .fold(self.user, u64::saturating_add)
     }
 
     pub fn total(&self) -> u64 {
-        self.busy() + self.idle + self.iowait
+        self.busy()
+            .saturating_add(self.idle)
+            .saturating_add(self.iowait)
     }
 }
 
@@ -209,6 +214,12 @@ pub fn cpu_list(text: &str) -> Option<Vec<u32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huge_cpu_times_saturate_instead_of_overflowing() {
+        let t = proc_stat("cpu 18446744073709551615 1 0 7\n").total.unwrap();
+        assert_eq!((t.busy(), t.total()), (u64::MAX, u64::MAX));
+    }
     use proptest::prelude::*;
 
     const STAT: &str = "cpu  100 5 50 1000 20 3 2 1 7 0\ncpu0 50 2 25 500 10 1 1 0 3 0\ncpu3 50 3 25 500 10 2 1 1 4 0\nintr 12345 1 2 3\nctxt 999\nbtime 1700000000\nprocesses 4242\nprocs_running 3\nprocs_blocked 1\nsoftirq 1 2 3\n";

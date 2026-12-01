@@ -214,8 +214,8 @@ pub fn smaps_rollup(text: &str) -> SmapsRollup {
             _ => {}
         }
     }
-    r.shared = sc.zip(sd).map(|(a, b)| a + b);
-    r.private = pc.zip(pd).map(|(a, b)| a + b);
+    r.shared = sc.zip(sd).map(|(a, b)| a.saturating_add(b));
+    r.private = pc.zip(pd).map(|(a, b)| a.saturating_add(b));
     r
 }
 
@@ -248,6 +248,13 @@ pub fn fd_target(link: &str) -> FdTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huge_rollup_values_saturate_instead_of_overflowing() {
+        let big = "Shared_Clean: 9007199254740992 kB\nShared_Dirty: 9007199254740992 kB\nPrivate_Clean: 9007199254740992 kB\nPrivate_Dirty: 9007199254740992 kB\n";
+        let r = smaps_rollup(big);
+        assert_eq!((r.shared, r.private), (Some(u64::MAX), Some(u64::MAX)));
+    }
     use proptest::prelude::*;
 
     fn line(comm: &str) -> String {
