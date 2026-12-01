@@ -352,14 +352,7 @@ pub fn table(
     }
     if rows.len() > visible && inner.width > 10 {
         let txt = position(selected_pos, offset, visible, rows.len());
-        let w = txt.len() as u16;
-        let r = Rect {
-            x: area.x + area.width.saturating_sub(w + 2),
-            y: area.y + area.height - 1,
-            width: w,
-            height: 1,
-        };
-        f.render_widget(Paragraph::new(Span::styled(txt, theme::dim())), r);
+        corner_note(f, area, txt, u16::MAX);
     }
 }
 
@@ -435,18 +428,34 @@ fn position(selected: Option<usize>, offset: usize, visible: usize, len: usize) 
     }
 }
 
-fn table_title(t: &TableState, n: usize, focused: bool, s: &AppState) -> Line<'static> {
-    let mut spans = vec![
-        Span::styled(
-            format!(" {} ", t.panel.title()),
-            if focused {
-                theme::accent()
-            } else {
-                theme::title()
-            },
-        ),
+/// Dim `text` in the right end of `area`'s bottom border, at most `max`
+/// columns wide.
+pub fn corner_note(f: &mut Frame, area: Rect, text: String, max: u16) {
+    let w = (text.chars().count() as u16).min(max);
+    let r = Rect {
+        x: area.x + area.width.saturating_sub(w + 2),
+        y: area.y + area.height - 1,
+        width: w,
+        height: 1,
+    };
+    f.render_widget(Paragraph::new(Span::styled(text, theme::dim())), r);
+}
+
+/// A panel's name, accented while it has the focus, and its row count.
+pub fn name_and_count(panel: Panel, n: usize, focused: bool) -> Vec<Span<'static>> {
+    let name = if focused {
+        theme::accent()
+    } else {
+        theme::title()
+    };
+    vec![
+        Span::styled(format!(" {} ", panel.title()), name),
         Span::styled(format!("{n} "), theme::dim()),
-    ];
+    ]
+}
+
+fn table_title(t: &TableState, n: usize, focused: bool, s: &AppState) -> Line<'static> {
+    let mut spans = name_and_count(t.panel, n, focused);
     if !t.filter.is_empty() {
         spans.push(Span::styled(
             format!("filter: {} ", t.filter.source()),

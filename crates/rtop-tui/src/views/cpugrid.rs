@@ -24,7 +24,7 @@ use rtop_app::state::TableState;
 use super::Ctx;
 use crate::hits::HitMap;
 use crate::theme;
-use crate::widgets::{Fill, bar, framed, panel};
+use crate::widgets::{Fill, bar, corner_note, framed, name_and_count, panel};
 
 /// Minimum width of a full cell (`cpu127 P ▕bar▏ 100% 3.73G`).
 pub const FULL_MIN: u16 = 24;
@@ -110,17 +110,7 @@ pub fn render(f: &mut Frame, area: Rect, c: &Ctx<'_>, idx: usize, hits: &mut Hit
     };
     let rows = c.s.panel_rows(idx);
     let focused = c.s.location.focus == idx;
-    let title = Line::from(vec![
-        Span::styled(
-            format!(" {} ", t.panel.title()),
-            if focused {
-                theme::accent()
-            } else {
-                theme::title()
-            },
-        ),
-        Span::styled(format!("{} ", rows.len()), theme::dim()),
-    ]);
+    let title = Line::from(name_and_count(t.panel, rows.len(), focused));
     let inner = framed(f, area, panel(title, focused));
     hits.panel(area, t.panel);
     if inner.width == 0 || inner.height == 0 || rows.is_empty() {
@@ -225,14 +215,7 @@ fn cells(f: &mut Frame, c: &Ctx<'_>, grid: &Grid<'_>, hits: &mut HitMap) {
             (offset + visible_rows).min(per_col),
             per_col
         );
-        let w = txt.len() as u16;
-        let r = Rect {
-            x: area.x + area.width.saturating_sub(w + 2),
-            y: area.y + area.height - 1,
-            width: w,
-            height: 1,
-        };
-        f.render_widget(Paragraph::new(Span::styled(txt, theme::dim())), r);
+        corner_note(f, area, txt, u16::MAX);
     }
 }
 
@@ -415,16 +398,7 @@ fn micro(f: &mut Frame, c: &Ctx<'_>, grid: &Grid<'_>, hits: &mut HitMap) {
             g.rows
         ));
     }
-    let w = (info.chars().count() as u16).min(area.width.saturating_sub(4));
-    f.render_widget(
-        Paragraph::new(Span::styled(info, theme::dim())),
-        Rect {
-            x: area.x + area.width.saturating_sub(w + 2),
-            y: area.y + area.height - 1,
-            width: w,
-            height: 1,
-        },
-    );
+    corner_note(f, area, info, area.width.saturating_sub(4));
 }
 
 #[cfg(test)]
