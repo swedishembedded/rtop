@@ -16,6 +16,7 @@
 
 mod clones;
 mod decisions;
+mod mcdc;
 mod metrics;
 mod ratchet;
 
@@ -27,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use crate::arch::{self, deps, tree};
 use metrics::{Function, Located};
 
+pub use mcdc::{conformance as mcdc_conformance, workspace as mcdc};
 pub use ratchet::{bless, check};
 
 /// Sums over a set of production files.
@@ -220,16 +222,25 @@ pub fn complexity(root: &Path, json: &Path) -> arch::Result<()> {
             .count(),
         policy.limits.conditions
     );
-    println!("\nhotspots (score: cognitive, cyclomatic, duplication, criticality, size)");
-    for (score, f) in hotspots(&r, &policy).into_iter().take(25) {
+    let open = uncovered(root);
+    println!(
+        "\nhotspots (cognitive, cyclomatic, uncovered MC/DC{}, duplication, criticality, size)",
+        if open.is_empty() {
+            ": not measured, run make verify/mcdc"
+        } else {
+            ""
+        }
+    );
+    for (score, f) in hotspots(&r, &policy, &open).into_iter().take(25) {
         println!(
-            "  {score:5.3}  {}  cyc {} cog {} nest {} stmts {} dup {}  {}:{}",
+            "  {score:5.3}  {}  cyc {} cog {} nest {} stmts {} dup {} mcdc-open {}  {}:{}",
             f.id,
             f.cyclomatic,
             f.cognitive,
             f.nesting,
             f.statements,
             r.duplicates.get(&f.id).copied().unwrap_or(0),
+            open.get(&f.id).copied().unwrap_or(0),
             f.file,
             f.line
         );
@@ -243,10 +254,39 @@ pub fn complexity(root: &Path, json: &Path) -> arch::Result<()> {
     Ok(())
 }
 
-/// Functions ranked by a weighted score of normalized metrics (weights of
-/// `.agents/roadmap/complexity-reduction.md`); uncovered MC/DC obligations
-/// join the score once the trace backend measures them.
-fn hotspots<'a>(r: &'a Report, policy: &ratchet::Policy) -> Vec<(f64, &'a Function)> {
+/// Uncovered MC/DC conditions per function, from the last
+/// `make verify/mcdc` (empty when it has not run). Decision identifiers do
+/// not depend on lines, so the result stays meaningful across edits that do
+/// not touch the decision.
+fn uncovered(root: &Path) -> BTreeMap<String, usize> {
+    let mut out = BTreeMap::new();
+    let Ok(text) = std::fs::read_to_string(root.join(mcdc::REPORT)) else {
+        return out;
+    };
+    let Ok(serde_json::Value::Array(decisions)) = serde_json::from_str(&text) else {
+        return out;
+    };
+    for d in decisions {
+        let missing = d["covered"].as_array().map_or(0, |c| {
+            c.iter()
+                .filter(|c| c == &&serde_json::Value::Bool(false))
+                .count()
+        });
+        if let Some(f) = d["function"].as_str() {
+            *out.entry(f.to_owned()).or_default() += missing;
+        }
+    }
+    out
+}
+
+/// Functions ranked by a weighted score of normalized metrics: cognitive
+/// 25%, cyclomatic 15%, uncovered MC/DC conditions 20%, duplication 20%,
+/// criticality 15% and size 5%.
+fn hotspots<'a>(
+    r: &'a Report,
+    policy: &ratchet::Policy,
+    uncovered: &BTreeMap<String, usize>,
+) -> Vec<(f64, &'a Function)> {
     let max =
         |m: fn(&Function) -> usize| r.functions.iter().map(m).max().unwrap_or(1).max(1) as f64;
     let (cog, cyc, size) = (
@@ -255,6 +295,7 @@ fn hotspots<'a>(r: &'a Report, policy: &ratchet::Policy) -> Vec<(f64, &'a Functi
         max(|f| f.statements),
     );
     let dup = r.duplicates.values().copied().max().unwrap_or(1).max(1) as f64;
+    let open = uncovered.values().copied().max().unwrap_or(1).max(1) as f64;
     let mut out: Vec<(f64, &Function)> = r
         .functions
         .iter()
@@ -262,6 +303,7 @@ fn hotspots<'a>(r: &'a Report, policy: &ratchet::Policy) -> Vec<(f64, &'a Functi
             let score = 0.25 * f.cognitive as f64 / cog
                 + 0.15 * f.cyclomatic as f64 / cyc
                 + 0.20 * r.duplicates.get(&f.id).copied().unwrap_or(0) as f64 / dup
+                + 0.20 * uncovered.get(&f.id).copied().unwrap_or(0) as f64 / open
                 + 0.15 * policy.criticality(&f.crate_name)
                 + 0.05 * f.statements as f64 / size;
             (score, f)

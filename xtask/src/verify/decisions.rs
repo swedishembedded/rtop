@@ -21,7 +21,7 @@
 use quote::ToTokens;
 use syn::{BinOp, Expr, UnOp};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     If,
@@ -46,9 +46,23 @@ pub struct Decision {
     pub id: String,
     pub kind: Kind,
     pub line: usize,
+    /// Where the decision's expression starts and ends in its file, as
+    /// (line, column) pairs: how instrumentation finds it again.
+    #[serde(skip)]
+    pub span: Span,
     /// The atomic conditions in evaluation order, as normalized tokens; a
     /// `let` pattern condition starts with `let `.
     pub conditions: Vec<String>,
+}
+
+/// A source range: `(line, column)` of the first and past the last token.
+pub type Span = [(usize, usize); 2];
+
+/// The range of an expression in the file it was parsed from.
+pub fn span_of(e: &Expr) -> Span {
+    let s = syn::spanned::Spanned::span(e);
+    let (a, b) = (s.start(), s.end());
+    [(a.line, a.column), (b.line, b.column)]
 }
 
 pub fn is_logical(op: &BinOp) -> bool {

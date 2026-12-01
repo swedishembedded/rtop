@@ -89,7 +89,10 @@ pub fn test_only(attrs: &[Attribute]) -> bool {
 /// crate `rtop-core` is `rtop_core::graph`.
 pub fn module_path(crate_name: &str, path: &str) -> String {
     let mut out = crate_name.replace('-', "_");
-    let rel = path.split_once("/src/").map_or(path, |(_, r)| r);
+    let rel = path
+        .strip_prefix("src/")
+        .or_else(|| path.split_once("/src/").map(|(_, r)| r))
+        .unwrap_or(path);
     let rel = rel.strip_suffix(".rs").unwrap_or(rel);
     for part in rel.split('/') {
         if !matches!(part, "lib" | "main" | "mod") {
@@ -322,6 +325,7 @@ impl Body {
             id,
             kind,
             line: line(syn::spanned::Spanned::span(e)),
+            span: decisions::span_of(e),
             conditions: texts,
         });
         for c in conds {

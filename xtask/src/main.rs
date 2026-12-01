@@ -59,6 +59,8 @@ fn main() -> ExitCode {
             }
             violations.is_empty()
         }),
+        ["verify", "mcdc"] => verify::mcdc(root),
+        ["verify", "mcdc", "conformance"] => verify::mcdc_conformance(root),
         ["verify", "bless"] => verify::bless(root, false).map(|()| true),
         ["verify", "bless", "--grow"] => verify::bless(root, true).map(|()| true),
         ["verify", "baseline", tree, revision] => {
@@ -66,7 +68,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "usage: cargo run -p xtask -- arch [--bless] | roadmap [--check]\n       | verify complexity | verify check | verify bless [--grow] | verify baseline <tree> <revision>"
+                "usage: cargo run -p xtask -- arch [--bless] | roadmap [--check]\n       | verify complexity | verify check | verify mcdc [conformance] | verify bless [--grow] | verify baseline <tree> <revision>"
             );
             return ExitCode::from(2);
         }

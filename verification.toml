@@ -125,13 +125,13 @@ panics = 105
 unsafe_blocks = 2
 
 [totals.xtask]
-lines = 1660
-decisions = 81
-conditions = 109
-cyclomatic = 347
-cognitive = 240
-duplicate_tokens = 395
-panics = 21
+lines = 2239
+decisions = 106
+conditions = 141
+cyclomatic = 468
+cognitive = 315
+duplicate_tokens = 457
+panics = 25
 unsafe_blocks = 0
 
 [[allow.function]]
@@ -838,12 +838,21 @@ params = 3
 
 [[allow.function]]
 id = "xtask::main"
-cyclomatic = 17
+cyclomatic = 19
 cognitive = 17
 nesting = 3
 statements = 24
 conditions = 1
 params = 0
+
+[[allow.function]]
+id = "xtask::verify::mcdc::run"
+cyclomatic = 22
+cognitive = 14
+nesting = 4
+statements = 35
+conditions = 1
+params = 3
 
 [[allow.function]]
 id = "xtask::verify::metrics::<Body as Visit>::visit_expr"

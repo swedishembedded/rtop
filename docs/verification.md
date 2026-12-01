@@ -30,6 +30,39 @@ A decision's identifier is its qualified function and a fingerprint of its
 kind and conditions, never a line number, so moving code keeps it; the MC/DC
 evidence and the ratchet use the same identifiers.
 
+## MC/DC
+
+rustc has no MC/DC instrumentation: the unstable implementation was removed
+in 2025, and `-Zcoverage-options=condition` counts each condition's outcomes
+without correlating them, which cannot show independence. rtop measures
+MC/DC by decision tracing (`make verify/mcdc`):
+
+1. A copy of the workspace (`target/verification/mcdc/src`) has every
+   inventoried decision rewritten so each evaluation records its vector:
+   which conditions were evaluated, their values and the outcome. Each
+   condition still evaluates exactly where and when it did, so
+   short-circuiting and side effects are unchanged; a `let` pattern is
+   followed in its chain by a marker that runs only when it matched.
+   Recording restores `errno`. Sites are found by their exact source range
+   from the inventory, and a count mismatch fails the run.
+2. The whole test suite runs in the copy, child processes (CLI and PTY
+   tests) included; it must pass, or instrumentation changed behaviour.
+3. A condition is covered when two recorded evaluations have different
+   outcomes, the condition was evaluated in both with different values, and
+   every other condition evaluated in both had the same value (masking
+   MC/DC: a short-circuited condition does not count against a pair).
+   Evaluations repeated in loops and closures are separate vectors.
+
+`make verify/mcdc/conformance` first measures `verification/conformance`,
+one function per construct (`&&`, `||`, compound and infeasible decisions,
+coupled conditions, `if let`, let chains, guards, `?`, closures, loops,
+generics, macros, `const fn`, side effects, `errno`, nested decisions,
+`else if`, child processes), against `expected.toml`. Decisions written in a
+macro definition are not inventoried; decisions in a `const fn` cannot
+record and are reported apart. Results: `target/verification/mcdc.json`;
+`make verify/complexity` adds each function's uncovered conditions to its
+hotspot score.
+
 ## The ratchet
 
 `verification.toml` (`make check/complexity`, part of `make check`):

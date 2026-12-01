@@ -13,11 +13,11 @@ with a regression test.
 
 ## Measurement
 
-- MC/DC evidence: the decision-trace backend (instrumented copy of the
-  workspace, correlated condition vectors per evaluation, short-circuit
-  preserved), validated by a conformance suite before it reports on rtop.
-  Native rustc MC/DC was removed in 2025 and `-Zcoverage-options=condition`
-  gives per-condition counts only, which cannot show independence.
+- MC/DC obligations: 773 of 1492 conditions covered at v1.4.0
+  (`make verify/mcdc`). Close them in criticality order: `rtop-actions`
+  (1 of 5), `rtop-runtime`, `rtop-core`, then the hotspots. Each uncovered
+  condition gets a test that shows its effect, or is shown redundant and
+  removed.
 - Line, region and branch coverage with a pinned `cargo-llvm-cov`.
 - Mutation testing with a pinned `cargo-mutants`, critical crates first
   (`rtop-actions`, `rtop-core`, `rtop-runtime`).

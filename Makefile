@@ -34,7 +34,7 @@ RELEASE_TESTS ?= check test test/leak
 .DEFAULT_GOAL := build
 .PHONY: generate generate/roadmap check/roadmap all build build/debug build/release install uninstall run run/stats \
 	test test/unit test/e2e test/leak test/performance test/soak test/fuzz check check/arch check/arch/bless \
-	check/complexity verify verify/complexity verify/baseline verify/bless hooks hooks/install check/fmt check/clippy check/doc check/privacy check/audit \
+	check/complexity verify verify/complexity verify/mcdc verify/mcdc/conformance verify/baseline verify/bless hooks hooks/install check/fmt check/clippy check/doc check/privacy check/audit \
 	fmt shots package/dist release release/patch release/minor release/major \
 	_release clean help
 
@@ -174,9 +174,17 @@ generate/roadmap:
 verify:
 	@grep -E '^## verify/' $(MAKEFILE_LIST) | sed 's/^## /  /'
 
-## verify/complexity - per-crate structure against the baseline, hotspots; full report in target/verification/complexity.json
+## verify/complexity - per-crate structure against the baseline, hotspots (with MC/DC after verify/mcdc); full report in target/verification/complexity.json
 verify/complexity:
 	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- verify complexity
+
+## verify/mcdc - MC/DC of every decision under the test suite (instrumented copy in target/verification/mcdc); report in target/verification/mcdc.json
+verify/mcdc: verify/mcdc/conformance
+	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- verify mcdc
+
+## verify/mcdc/conformance - the MC/DC backend against constructs with known answers (verification/conformance)
+verify/mcdc/conformance:
+	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- verify mcdc conformance
 
 BASELINE_REV ?= v1.4.0
 ## verify/baseline - measure BASELINE_REV (default v1.4.0) from a clean export into verification/baseline.json

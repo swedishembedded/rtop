@@ -1,0 +1,33 @@
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Per function, its decisions in source order; per decision, one mark per
+# condition: T when the tests show its independent effect, - when they
+# cannot, `const` for a decision that cannot be instrumented.
+
+"mcdc_conformance::and" = ["TT"]
+"mcdc_conformance::or" = ["TT"]
+"mcdc_conformance::compound" = ["TTT"]
+# a && !a: the outcome never changes; nothing is independent.
+"mcdc_conformance::infeasible" = ["--"]
+# The second `a` always changes together with the first.
+"mcdc_conformance::coupled" = ["TT-T"]
+"mcdc_conformance::pattern" = ["T"]
+"mcdc_conformance::chain" = ["TTT"]
+"mcdc_conformance::guard" = ["TT"]
+"mcdc_conformance::question" = ["TT"]
+# All vectors come from one call that evaluates the closure five times.
+"mcdc_conformance::count" = ["TT"]
+"mcdc_conformance::first_gap" = ["TT"]
+# Vectors of three instantiations, aggregated.
+"mcdc_conformance::within" = ["TT"]
+# Written in a macro definition: not inventoried (documented gap).
+"mcdc_conformance::via_macro" = []
+"mcdc_conformance::const_and" = ["const"]
+# The two blocks are constant: true and false.
+"mcdc_conformance::lazy" = ["T--"]
+"mcdc_conformance::nested" = ["TT", "TT"]
+"mcdc_conformance::classify" = ["T", "TT"]
+"mcdc_conformance::last_error" = ["TT"]
+"mcdc_conformance::child_and" = ["TT"]

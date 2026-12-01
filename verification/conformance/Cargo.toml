@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Constructs with known MC/DC, measured by `make verify/mcdc/conformance`
+# before the decision-trace backend reports on rtop. A workspace of its own.
+
+[package]
+name = "mcdc-conformance"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
