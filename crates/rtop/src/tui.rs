@@ -137,185 +137,264 @@ fn sleep_for(deadline: Duration, waiting: bool, since_frame: Duration) -> Durati
     }
 }
 
+/// Where the loop's events come from besides the runtime.
+struct Inbox {
+    input: Receiver<Input>,
+    actions: Receiver<ActionResult>,
+    details: Receiver<DetailResult>,
+    signals: Receiver<i32>,
+    /// The demo machine advanced; the next sample shows it.
+    ticks: Receiver<()>,
+}
+
+/// What the event loop owns.
+struct Loop {
+    /// First, so that the terminal is restored before anything else stops.
+    term: Term,
+    state: AppState,
+    graph: SystemGraph,
+    rt: Runtime,
+    clock: Arc<dyn Clock>,
+    hits: HitMap,
+    mouse: MouseTracker,
+    effects: Vec<Effect>,
+    actions: Sender<ActionRequest>,
+    inspect: Sender<ProcessIdentity>,
+    subscriptions: Arc<Subscriptions>,
+    last_frame: Instant,
+    graph_dirty: bool,
+    /// Input arrived since the last frame: draw without waiting for one.
+    urgent: bool,
+}
+
+impl Loop {
+    fn input(&mut self, i: Input, events: &mut Vec<Event>) {
+        self.urgent = true;
+        events.extend(match i {
+            Input::Key(k) => Some(Event::Key(k)),
+            Input::Mouse(m) => self
+                .mouse
+                .translate(m, &self.hits, Instant::now())
+                .map(Event::Mouse),
+            Input::Resize(width, height) => {
+                let _ = self.term.resized();
+                Some(Event::Resize { width, height })
+            }
+        });
+    }
+
+    /// Keys before telemetry: pending input, at most a batch of it.
+    fn drain_input(&mut self, inbox: &Inbox) -> Vec<Event> {
+        let mut events = Vec::new();
+        for i in inbox.input.try_iter().take(64) {
+            self.input(i, &mut events);
+        }
+        events
+    }
+
+    /// Turns a changed graph into the view and draws a changed view when
+    /// they are due.
+    fn show(&mut self) -> std::io::Result<()> {
+        let since_frame = self.last_frame.elapsed();
+        if refresh_due(self.graph_dirty, since_frame) {
+            self.graph_dirty = false;
+            self.reduce(Event::GraphChanged);
+        }
+        if draw_due(self.state.dirty, self.urgent, since_frame, || {
+            self.term.ready()
+        }) {
+            let (state, graph, hits) = (&self.state, &self.graph, &mut self.hits);
+            self.term
+                .draw(|f| rtop_tui::render(f, state, graph, hits))?;
+            self.state.dirty = false;
+            self.urgent = false;
+            self.last_frame = Instant::now();
+        }
+        Ok(())
+    }
+
+    /// Waits for the next event, the next deadline or the next frame.
+    /// `Some` ends the loop.
+    fn wait(&mut self, inbox: &Inbox, events: &mut Vec<Event>) -> Option<std::io::Result<()>> {
+        let waiting = self.graph_dirty || self.state.dirty;
+        let timeout = sleep_for(self.rt.next_deadline(), waiting, self.last_frame.elapsed());
+        select! {
+            recv(inbox.input) -> i => match i {
+                Ok(i) => self.input(i, events),
+                Err(_) => return Some(Ok(())),
+            },
+            recv(self.rt.completions()) -> c => if let Ok(c) = c {
+                self.rt.complete(c, &mut self.graph);
+                // Coalesce whatever else finished meanwhile.
+                while let Ok(c) = self.rt.completions().try_recv() {
+                    self.rt.complete(c, &mut self.graph);
+                }
+                self.graph_dirty = true;
+            },
+            recv(inbox.actions) -> r => if let Ok((target, signal_name, outcome)) = r {
+                self.urgent = true;
+                events.push(Event::ActionDone { target, signal_name, outcome });
+            },
+            recv(inbox.details) -> d => if let Ok(d) = d {
+                events.push(Event::Detail(d));
+            },
+            recv(inbox.signals) -> _ => return Some(Ok(())),
+            recv(inbox.ticks) -> _ => {},
+            default(timeout) => events.push(Event::Tick),
+        }
+        None
+    }
+
+    /// Reduces an event; its effects wait in `effects` until performed.
+    fn reduce(&mut self, ev: Event) {
+        let now = self.clock.now();
+        reduce(&mut self.state, &self.graph, ev, now, &mut self.effects);
+    }
+
+    /// Reduces every event and performs its effects. A failure ends the
+    /// loop over a request to quit; either waits until all are performed.
+    fn handle(&mut self, events: Vec<Event>) -> Option<std::io::Result<()>> {
+        let mut end = None;
+        for ev in events {
+            self.reduce(ev);
+            let mut fx = std::mem::take(&mut self.effects);
+            for f in fx.drain(..) {
+                match self.perform(f) {
+                    Err(e) => end = Some(Err(e)),
+                    Ok(true) if end.is_none() => end = Some(Ok(())),
+                    Ok(_) => {}
+                }
+            }
+            self.effects = fx;
+        }
+        end
+    }
+
+    /// Performs one effect; `true` asks to quit.
+    fn perform(&mut self, fx: Effect) -> std::io::Result<bool> {
+        match fx {
+            Effect::Signal {
+                targets,
+                signal,
+                signal_name,
+            } => {
+                if self
+                    .actions
+                    .try_send((targets, signal, signal_name))
+                    .is_err()
+                {
+                    self.state.notice(
+                        "Too many pending actions; wait for earlier ones to finish",
+                        true,
+                    );
+                }
+            }
+            Effect::Inspect(Some(id)) => {
+                let _ = self.inspect.try_send(id);
+            }
+            Effect::Inspect(None) => {}
+            Effect::Subscribe {
+                process_io,
+                socket_owners,
+                gpu_clients,
+            } => {
+                let s = &self.subscriptions;
+                s.process_io.store(process_io, Ordering::Relaxed);
+                s.socket_ownership.store(socket_owners, Ordering::Relaxed);
+                s.gpu_clients.store(gpu_clients, Ordering::Relaxed);
+            }
+            Effect::Emergency(on) => self.rt.set_emergency(on, &mut self.graph),
+            Effect::Pause(p) => self.rt.set_paused(p),
+            Effect::IntervalScale(s) => self.rt.set_interval_scale(s),
+            Effect::Copy(text) => self.term.copy(&text),
+            Effect::SuspendSelf => {
+                self.term.suspend()?;
+                self.state.dirty = true;
+            }
+            Effect::Quit => return Ok(true),
+        }
+        Ok(false)
+    }
+}
+
+/// Advances the demo machine once a second until `stop`.
+fn spawn_ticks(tick: Box<dyn Fn() + Send>, stop: Arc<AtomicBool>) -> Receiver<()> {
+    let (tx, rx) = bounded::<()>(1);
+    std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_secs(1));
+            tick();
+            let _ = tx.try_send(());
+        }
+    });
+    rx
+}
+
 pub fn run(mut session: Session) -> std::io::Result<()> {
     // Interaction first: the event loop asks for the highest priority it is
     // allowed; refusal (no CAP_SYS_NICE / RLIMIT_NICE) is fine.
     rtop_linux::sys::set_thread_nice(-10);
     let clock: Arc<dyn Clock> = Arc::new(MonotonicClock::new());
-    let mut rt = Runtime::start(std::mem::take(&mut session.collectors), clock.clone());
-    let (action_tx, action_rx) = spawn_actions(session.controller);
-    let (inspect_tx, inspect_rx) = spawn_inspector(session.fs.clone(), session.clock_ticks);
-    let signal_rx = spawn_signals();
+    let rt = Runtime::start(std::mem::take(&mut session.collectors), clock.clone());
+    let (actions, action_rx) = spawn_actions(session.controller);
+    let (inspect, details) = spawn_inspector(session.fs.clone(), session.clock_ticks);
+    let signals = spawn_signals();
     let stop = Arc::new(AtomicBool::new(false));
-    let mut term = Term::start(session.mouse)?;
-    let input_rx = spawn_input(stop.clone());
-    let (tick_tx, tick_rx) = bounded::<()>(1);
-    if let Some(tick) = session.tick.take() {
-        let stop = stop.clone();
-        std::thread::spawn(move || {
-            while !stop.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_secs(1));
-                tick();
-                let _ = tick_tx.try_send(());
-            }
-        });
-    }
-
-    let mut state = AppState::new(session.actions_enabled);
-    let (w, h) = term.size();
-    let mut graph = SystemGraph::default();
-    let mut hits = HitMap::default();
-    let mut mouse = MouseTracker::default();
-    let mut effects = Vec::new();
-    reduce(
-        &mut state,
-        &graph,
-        Event::Resize {
-            width: w,
-            height: h,
+    let term = Term::start(session.mouse)?;
+    let inbox = Inbox {
+        signals,
+        input: spawn_input(stop.clone()),
+        actions: action_rx,
+        details,
+        ticks: match session.tick.take() {
+            Some(tick) => spawn_ticks(tick, stop.clone()),
+            None => crossbeam_channel::never(),
         },
-        clock.now(),
-        &mut effects,
-    );
-
-    let mut last_frame = Instant::now() - FRAME;
-    let mut graph_dirty = false;
-    let mut urgent = true;
+    };
+    let (width, height) = term.size();
+    let mut l = Loop {
+        state: AppState::new(session.actions_enabled),
+        graph: SystemGraph::default(),
+        rt,
+        term,
+        clock,
+        hits: HitMap::default(),
+        mouse: MouseTracker::default(),
+        effects: Vec::new(),
+        actions,
+        inspect,
+        subscriptions: session.subscriptions,
+        last_frame: Instant::now() - FRAME,
+        graph_dirty: false,
+        urgent: true,
+    };
+    l.reduce(Event::Resize { width, height });
     // The live heap is flat (see tests/leak.rs), but glibc keeps freed
     // pages of its per-thread arenas, so resident memory would creep up to
     // the allocator's high-water mark. Return them periodically.
     let mut last_trim = Instant::now();
 
     let result = loop {
-        rt.dispatch(&mut graph);
-        // Keys before telemetry: drain pending input first (bounded).
-        let mut events: Vec<Event> = Vec::new();
-        for _ in 0..64 {
-            match input_rx.try_recv() {
-                Ok(i) => {
-                    urgent = true;
-                    events.extend(input_event(i, &mut term, &hits, &mut mouse));
-                }
-                Err(_) => break,
-            }
-        }
+        l.rt.dispatch(&mut l.graph);
+        let mut events = l.drain_input(&inbox);
         if events.is_empty() {
-            let since_frame = last_frame.elapsed();
-            if refresh_due(graph_dirty, since_frame) {
-                graph_dirty = false;
-                reduce(
-                    &mut state,
-                    &graph,
-                    Event::GraphChanged,
-                    clock.now(),
-                    &mut effects,
-                );
+            if let Err(e) = l.show() {
+                break Err(e);
             }
-            if draw_due(state.dirty, urgent, since_frame, || term.ready()) {
-                if let Err(e) = term.draw(|f| rtop_tui::render(f, &state, &graph, &mut hits)) {
-                    break Err(e);
-                }
-                state.dirty = false;
-                urgent = false;
-                last_frame = Instant::now();
-            }
-            let waiting = graph_dirty || state.dirty;
-            let timeout = sleep_for(rt.next_deadline(), waiting, last_frame.elapsed());
-            select! {
-                recv(input_rx) -> i => match i {
-                    Ok(i) => {
-                        urgent = true;
-                        events.extend(input_event(i, &mut term, &hits, &mut mouse));
-                    }
-                    Err(_) => break Ok(()),
-                },
-                recv(rt.completions()) -> c => {
-                    if let Ok(c) = c {
-                        rt.complete(c, &mut graph);
-                        // Coalesce whatever else finished meanwhile.
-                        while let Ok(c) = rt.completions().try_recv() {
-                            rt.complete(c, &mut graph);
-                        }
-                        graph_dirty = true;
-                    }
-                },
-                recv(action_rx) -> r => if let Ok((target, signal_name, outcome)) = r {
-                    urgent = true;
-                    events.push(Event::ActionDone { target, signal_name, outcome });
-                },
-                recv(inspect_rx) -> d => if let Ok(d) = d {
-                    events.push(Event::Detail(d));
-                },
-                recv(signal_rx) -> _ => break Ok(()),
-                recv(tick_rx) -> _ => {},
-                default(timeout) => events.push(Event::Tick),
+            if let Some(end) = l.wait(&inbox, &mut events) {
+                break end;
             }
         }
         if last_trim.elapsed() >= Duration::from_secs(60) {
             last_trim = Instant::now();
             release_free_memory();
         }
-        let mut quit = false;
-        let mut fatal = None;
-        for ev in events {
-            reduce(&mut state, &graph, ev, clock.now(), &mut effects);
-            for fx in effects.drain(..) {
-                match fx {
-                    Effect::Signal {
-                        targets,
-                        signal,
-                        signal_name,
-                    } => {
-                        if action_tx.try_send((targets, signal, signal_name)).is_err() {
-                            state.notice(
-                                "Too many pending actions; wait for earlier ones to finish",
-                                true,
-                            );
-                        }
-                    }
-                    Effect::Inspect(Some(id)) => {
-                        let _ = inspect_tx.try_send(id);
-                    }
-                    Effect::Inspect(None) => {}
-                    Effect::Subscribe {
-                        process_io,
-                        socket_owners,
-                        gpu_clients,
-                    } => {
-                        session
-                            .subscriptions
-                            .process_io
-                            .store(process_io, Ordering::Relaxed);
-                        session
-                            .subscriptions
-                            .socket_ownership
-                            .store(socket_owners, Ordering::Relaxed);
-                        session
-                            .subscriptions
-                            .gpu_clients
-                            .store(gpu_clients, Ordering::Relaxed);
-                    }
-                    Effect::Emergency(on) => rt.set_emergency(on, &mut graph),
-                    Effect::Pause(p) => rt.set_paused(p),
-                    Effect::IntervalScale(s) => rt.set_interval_scale(s),
-                    Effect::Copy(text) => term.copy(&text),
-                    Effect::SuspendSelf => match term.suspend() {
-                        Ok(()) => state.dirty = true,
-                        Err(e) => fatal = Some(e),
-                    },
-                    Effect::Quit => quit = true,
-                }
-            }
-        }
-        if let Some(e) = fatal {
-            break Err(e);
-        }
-        if quit {
-            break Ok(());
+        if let Some(end) = l.handle(events) {
+            break end;
         }
     };
     stop.store(true, Ordering::Relaxed);
-    drop(term);
+    drop(l);
     result
 }
 
@@ -325,25 +404,6 @@ fn release_free_memory() {
     // SAFETY: malloc_trim has no preconditions.
     unsafe {
         libc::malloc_trim(0);
-    }
-}
-
-fn input_event(
-    i: Input,
-    term: &mut Term,
-    hits: &HitMap,
-    mouse: &mut MouseTracker,
-) -> Option<Event> {
-    match i {
-        Input::Key(k) => Some(Event::Key(k)),
-        Input::Mouse(m) => mouse.translate(m, hits, Instant::now()).map(Event::Mouse),
-        Input::Resize(w, h) => {
-            let _ = term.resized();
-            Some(Event::Resize {
-                width: w,
-                height: h,
-            })
-        }
     }
 }
 
