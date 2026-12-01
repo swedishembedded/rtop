@@ -47,3 +47,58 @@ pub fn uncollected(fs: &dyn KernelFs) -> Vec<(&'static str, Vec<String>)> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rtop_linux::MemoryKernelFs;
+
+    #[test]
+    fn interfaces_with_entries_are_listed_without_their_attribute_files() {
+        let fs = MemoryKernelFs::new();
+        fs.dir("/sys/class/watchdog/watchdog0")
+            .dir("/sys/class/watchdog/power")
+            .dir("/sys/class/watchdog/subsystem")
+            .file("/sys/class/watchdog/uevent", "")
+            .dir("/sys/class/dma/dma1chan0")
+            .dir("/sys/class/dma/dma0chan0")
+            .dir("/sys/class/uio/power")
+            .dir("/sys/class/remoteproc/rproc\x1b[31m0");
+        let listed = uncollected(&fs);
+        let names: Vec<_> = listed.iter().map(|(i, e)| (*i, e.clone())).collect();
+        assert_eq!(
+            names,
+            [
+                ("/sys/class/remoteproc", vec!["rproc\\x1b[31m0".to_owned()]),
+                (
+                    "/sys/class/dma",
+                    vec!["dma0chan0".to_owned(), "dma1chan0".to_owned()]
+                ),
+                ("/sys/class/watchdog", vec!["watchdog0".to_owned()]),
+            ],
+            "an interface holding only attribute files is not listed; control characters are escaped"
+        );
+    }
+
+    #[test]
+    fn a_long_interface_is_cut_to_its_bound() {
+        let fs = MemoryKernelFs::new();
+        for i in 0..MAX_ENTRIES + 10 {
+            fs.dir(&format!("/sys/class/devfreq/dev{i:03}"));
+        }
+        let listed = uncollected(&fs);
+        assert_eq!(listed.len(), 1);
+        let entries = &listed[0].1;
+        assert_eq!(entries.len(), MAX_ENTRIES);
+        assert_eq!(entries[0], "dev000");
+        assert_eq!(
+            entries[MAX_ENTRIES - 1],
+            format!("dev{:03}", MAX_ENTRIES - 1)
+        );
+    }
+
+    #[test]
+    fn a_machine_with_none_of_them_lists_nothing() {
+        assert!(uncollected(&MemoryKernelFs::new()).is_empty());
+    }
+}
