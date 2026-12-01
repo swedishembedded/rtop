@@ -6,6 +6,8 @@
 //! every metric with its availability, every relationship (navigable), and
 //! for processes the on-demand deep detail.
 
+use std::collections::HashSet;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::{Modifier, Style};
@@ -13,6 +15,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use rtop_app::SplitId;
 use rtop_app::state::Detail;
+use rtop_collectors::inspect::ProcessDetail;
 use rtop_collectors::metrics::{Unit, describe, unit_of};
 use rtop_core::units::format_bytes;
 use rtop_core::{Attr, EntityKind};
@@ -189,143 +192,32 @@ pub fn render(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
     }
 }
 
+/// The deep inspection of the selected process: its state while it is read,
+/// else what it found in two columns.
 fn detail(f: &mut Frame, area: Rect, c: &Ctx<'_>) {
-    let fold = |s: &str| c.s.folded.contains(s);
-    let mut left = Vec::new();
-    let mut right = Vec::new();
-    match &c.s.detail {
-        None => left.push(Line::from(Span::styled(
-            "No detail requested",
-            theme::faint(),
-        ))),
-        Some(Detail::Loading(_)) => left.push(Line::from(Span::styled(
-            "Reading threads, descriptors and memory maps…",
+    let status = |text: String, style: Style| (vec![Line::from(Span::styled(text, style))], vec![]);
+    let (mut left, right) = match &c.s.detail {
+        None => status("No detail requested".into(), theme::faint()),
+        Some(Detail::Loading(_)) => status(
+            "Reading threads, descriptors and memory maps…".into(),
             theme::dim(),
-        ))),
-        Some(Detail::Failed(_, e)) => left.push(Line::from(Span::styled(
+        ),
+        Some(Detail::Failed(_, e)) => status(
             format!("Detail unavailable: {e}"),
             Style::default().fg(theme::WARN),
-        ))),
+        ),
         Some(Detail::Ready(d)) => {
-            let section = |out: &mut Vec<Line<'static>>, name: &'static str, title: String| {
-                let marker = if fold(name) { "▸" } else { "▾" };
-                out.push(Line::from(Span::styled(
-                    format!("{marker} {title}"),
-                    theme::title().add_modifier(Modifier::UNDERLINED),
-                )));
-                !fold(name)
+            let mut out = Found {
+                folded: &c.s.folded,
+                rows: area.height as usize,
+                lines: Vec::new(),
             };
-            match &d.memory {
-                Ok(m) => {
-                    left.push(Line::from(Span::styled(
-                        "▾ Memory (smaps_rollup)",
-                        theme::title().add_modifier(Modifier::UNDERLINED),
-                    )));
-                    let b = |v: Option<u64>| v.map_or("N/A".into(), |v| format_bytes(v as f64));
-                    left.push(Line::from(format!(
-                        "  RSS {}   PSS {}   private {}   shared {}   swap {}",
-                        b(m.rss),
-                        b(m.pss),
-                        b(m.private),
-                        b(m.shared),
-                        b(m.swap)
-                    )));
-                }
-                Err(e) => left.push(Line::from(Span::styled(
-                    format!("▾ Memory: N/A ({e})"),
-                    theme::faint(),
-                ))),
-            }
-            left.push(Line::from(vec![
-                Span::styled("  exe ", theme::dim()),
-                Span::raw(d.exe.clone().unwrap_or_else(|e| format!("N/A ({e})"))),
-                Span::styled("  cwd ", theme::dim()),
-                Span::raw(d.cwd.clone().unwrap_or_else(|e| format!("N/A ({e})"))),
-            ]));
-            left.push(Line::from(vec![
-                Span::styled("  oom score ", theme::dim()),
-                Span::raw(d.oom_score.map_or("N/A".into(), |v| v.to_string())),
-                Span::styled("  waiting in ", theme::dim()),
-                Span::raw(d.wchan.clone().unwrap_or_else(|| "—".into())),
-            ]));
-            if section(
-                &mut left,
-                "threads",
-                format!(
-                    "Threads ({}{})",
-                    d.threads.len(),
-                    if d.threads_truncated { "+" } else { "" }
-                ),
-            ) {
-                for t in d.threads.iter().take(area.height as usize) {
-                    left.push(Line::from(vec![
-                        Span::styled(format!("  {:>7} ", t.tid), theme::dim()),
-                        Span::raw(format!("{:<16} ", fmt::truncate(&t.name, 16))),
-                        Span::styled(format!("{:<11}", t.state), theme::dim()),
-                        Span::raw(format!("{:>9.1}s", t.cpu_time_seconds)),
-                        Span::styled(
-                            t.last_cpu.map_or(String::new(), |c| format!("  cpu{c}")),
-                            theme::faint(),
-                        ),
-                    ]));
-                }
-            }
-            match &d.fds {
-                Ok(fds) => {
-                    if section(
-                        &mut right,
-                        "descriptors",
-                        format!(
-                            "Open descriptors ({}{})",
-                            fds.len(),
-                            if d.fds_truncated { "+" } else { "" }
-                        ),
-                    ) {
-                        for fd in fds.iter().take(area.height as usize) {
-                            right.push(Line::from(vec![
-                                Span::styled(format!("  {:>4} ", fd.fd), theme::dim()),
-                                Span::styled(
-                                    format!("{:<10} ", fd.kind),
-                                    Style::default().fg(theme::CYAN),
-                                ),
-                                Span::raw(fd.target.clone()),
-                            ]));
-                        }
-                    }
-                }
-                Err(e) => right.push(Line::from(Span::styled(
-                    format!("▾ Descriptors: N/A ({e})"),
-                    theme::faint(),
-                ))),
-            }
-            if section(&mut right, "namespaces", "Namespaces".into()) {
-                right.push(Line::from(Span::raw(format!(
-                    "  {}",
-                    d.namespaces
-                        .iter()
-                        .map(|(k, v)| format!("{k}={}", v.trim_start_matches(&format!("{k}:"))))
-                        .collect::<Vec<_>>()
-                        .join("  ")
-                ))));
-            }
-            if let Ok(limits) = &d.limits
-                && section(&mut right, "limits", "Resource limits (soft / hard)".into())
-            {
-                for (name, soft, hard) in limits.iter().filter(|(n, _, _)| {
-                    n.contains("open files")
-                        || n.contains("processes")
-                        || n.contains("address")
-                        || n.contains("locked")
-                        || n.contains("stack")
-                }) {
-                    right.push(Line::from(vec![
-                        Span::styled(format!("  {name:<22}"), theme::dim()),
-                        Span::raw(format!("{soft} / {hard}")),
-                    ]));
-                }
-            }
+            out.process(d);
+            let left = std::mem::take(&mut out.lines);
+            out.resources(d);
+            (left, out.lines)
         }
-    }
+    };
     let inner = framed(
         f,
         area,
@@ -351,5 +243,129 @@ fn detail(f: &mut Frame, area: Rect, c: &Ctx<'_>) {
     } else {
         left.extend(right);
         f.render_widget(Paragraph::new(left), parts[0]);
+    }
+}
+
+/// Builds the lines of a ready inspection, sections folded as asked.
+struct Found<'a> {
+    folded: &'a HashSet<&'static str>,
+    /// Rows the pane has: longer lists are cut there.
+    rows: usize,
+    lines: Vec<Line<'static>>,
+}
+
+impl Found<'_> {
+    fn heading(&mut self, marker: &str, title: String) {
+        self.lines.push(Line::from(Span::styled(
+            format!("{marker} {title}"),
+            theme::title().add_modifier(Modifier::UNDERLINED),
+        )));
+    }
+
+    /// A foldable section's heading; `true` when it is open.
+    fn section(&mut self, name: &str, title: String) -> bool {
+        let open = !self.folded.contains(name);
+        self.heading(if open { "▾" } else { "▸" }, title);
+        open
+    }
+
+    fn unavailable(&mut self, what: &str, e: &impl std::fmt::Display) {
+        self.lines.push(Line::from(Span::styled(
+            format!("▾ {what}: N/A ({e})"),
+            theme::faint(),
+        )));
+    }
+
+    /// Memory, paths, OOM score, wait channel and threads.
+    fn process(&mut self, d: &ProcessDetail) {
+        match &d.memory {
+            Ok(m) => {
+                self.heading("▾", "Memory (smaps_rollup)".into());
+                let b = |v: Option<u64>| v.map_or("N/A".into(), |v| format_bytes(v as f64));
+                self.lines.push(Line::from(format!(
+                    "  RSS {}   PSS {}   private {}   shared {}   swap {}",
+                    b(m.rss),
+                    b(m.pss),
+                    b(m.private),
+                    b(m.shared),
+                    b(m.swap)
+                )));
+            }
+            Err(e) => self.unavailable("Memory", e),
+        }
+        let path = |p: &Result<String, _>| p.clone().unwrap_or_else(|e| format!("N/A ({e})"));
+        self.lines.push(Line::from(vec![
+            Span::styled("  exe ", theme::dim()),
+            Span::raw(path(&d.exe)),
+            Span::styled("  cwd ", theme::dim()),
+            Span::raw(path(&d.cwd)),
+        ]));
+        self.lines.push(Line::from(vec![
+            Span::styled("  oom score ", theme::dim()),
+            Span::raw(d.oom_score.map_or("N/A".into(), |v| v.to_string())),
+            Span::styled("  waiting in ", theme::dim()),
+            Span::raw(d.wchan.clone().unwrap_or_else(|| "—".into())),
+        ]));
+        let more = if d.threads_truncated { "+" } else { "" };
+        if !self.section("threads", format!("Threads ({}{more})", d.threads.len())) {
+            return;
+        }
+        for t in d.threads.iter().take(self.rows) {
+            self.lines.push(Line::from(vec![
+                Span::styled(format!("  {:>7} ", t.tid), theme::dim()),
+                Span::raw(format!("{:<16} ", fmt::truncate(&t.name, 16))),
+                Span::styled(format!("{:<11}", t.state), theme::dim()),
+                Span::raw(format!("{:>9.1}s", t.cpu_time_seconds)),
+                Span::styled(
+                    t.last_cpu.map_or(String::new(), |c| format!("  cpu{c}")),
+                    theme::faint(),
+                ),
+            ]));
+        }
+    }
+
+    /// Descriptors, namespaces and the limits that matter most.
+    fn resources(&mut self, d: &ProcessDetail) {
+        match &d.fds {
+            Ok(fds) => {
+                let more = if d.fds_truncated { "+" } else { "" };
+                let title = format!("Open descriptors ({}{more})", fds.len());
+                if self.section("descriptors", title) {
+                    for fd in fds.iter().take(self.rows) {
+                        self.lines.push(Line::from(vec![
+                            Span::styled(format!("  {:>4} ", fd.fd), theme::dim()),
+                            Span::styled(
+                                format!("{:<10} ", fd.kind),
+                                Style::default().fg(theme::CYAN),
+                            ),
+                            Span::raw(fd.target.clone()),
+                        ]));
+                    }
+                }
+            }
+            Err(e) => self.unavailable("Descriptors", e),
+        }
+        if self.section("namespaces", "Namespaces".into()) {
+            let ns: Vec<String> = d
+                .namespaces
+                .iter()
+                .map(|(k, v)| format!("{k}={}", v.trim_start_matches(&format!("{k}:"))))
+                .collect();
+            self.lines.push(Line::from(format!("  {}", ns.join("  "))));
+        }
+        const SHOWN: [&str; 5] = ["open files", "processes", "address", "locked", "stack"];
+        if let Ok(limits) = &d.limits
+            && self.section("limits", "Resource limits (soft / hard)".into())
+        {
+            for (name, soft, hard) in limits
+                .iter()
+                .filter(|(n, _, _)| SHOWN.iter().any(|s| n.contains(s)))
+            {
+                self.lines.push(Line::from(vec![
+                    Span::styled(format!("  {name:<22}"), theme::dim()),
+                    Span::raw(format!("{soft} / {hard}")),
+                ]));
+            }
+        }
     }
 }
