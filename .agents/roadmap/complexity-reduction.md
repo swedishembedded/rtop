@@ -14,13 +14,12 @@ with a regression test.
 ## Measurement
 
 - MC/DC obligations: 773 of 1492 conditions covered at v1.4.0
-  (`make verify/mcdc`). Close them in criticality order: `rtop-actions`
-  (1 of 5), `rtop-runtime`, `rtop-core`, then the hotspots. Each uncovered
-  condition gets a test that shows its effect, or is shown redundant and
-  removed.
+  (`make verify/mcdc`). Close them in criticality order: `rtop-runtime`,
+  `rtop-core`, then the hotspots. Each uncovered condition gets a test that
+  shows its effect, or is shown redundant and removed.
 - Line, region and branch coverage with a pinned `cargo-llvm-cov`.
-- Mutation testing with a pinned `cargo-mutants`, critical crates first
-  (`rtop-actions`, `rtop-core`, `rtop-runtime`).
+- Surviving mutants (`make verify/mutation CRATE=...`): `rtop-core`,
+  `rtop-runtime`, then the remaining crates.
 - Behavioural equivalence: scenario replay of the reducer, graph and export
   against the v1.4.0 build.
 
@@ -43,3 +42,5 @@ Ranked by `make verify/complexity`; re-rank after each change.
   primitives for the repeated metric rows.
 - `rtop` interactive loop: event-loop policy as a pure function.
 - `rtop-linux` `sys::signals` and other repeated FFI sequences.
+- `/proc/<pid>/stat` is read in five places (`rtop-actions`, `inspect`,
+  `sockets`) with their own limits: one reader in `rtop-linux`.

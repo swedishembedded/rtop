@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use rtop_core::ProcessIdentity;
 use rtop_linux::KernelError;
-use rtop_linux::fs::{KernelFs, KernelFsExt};
+use rtop_linux::fs::KernelFs;
 use rtop_linux::parse::pid;
 use rtop_linux::sys::PidFd;
 
@@ -93,13 +93,36 @@ impl<F: KernelFs> PidfdController<F> {
     pub fn new(fs: F) -> Self {
         PidfdController { fs }
     }
+}
 
-    fn start_time(&self, p: u32) -> Option<(u64, u8)> {
-        let mut buf = Vec::new();
-        self.fs
-            .read(&format!("/proc/{p}/stat"), &mut buf, 64 * 1024)
-            .ok()?;
-        pid::stat(&buf).map(|s| (s.starttime, s.state))
+/// Start time and state of the process `p` names now.
+fn stat_of(fs: &dyn KernelFs, p: u32) -> Option<(u64, u8)> {
+    let mut buf = Vec::new();
+    fs.read(&format!("/proc/{p}/stat"), &mut buf, 64 * 1024)
+        .ok()?;
+    pid::stat(&buf).map(|s| (s.starttime, s.state))
+}
+
+/// A kernel refusal of `pidfd_open` or `pidfd_send_signal`.
+fn refusal(e: KernelError) -> Outcome {
+    match e {
+        KernelError::NotFound => Outcome::Gone,
+        KernelError::PermissionDenied => Outcome::PermissionDenied,
+        e => Outcome::Failed(e.to_string()),
+    }
+}
+
+/// The verdict once a terminating signal's grace period has passed without
+/// the pidfd reporting an exit, from what the target's PID names `now`:
+/// still running only if it is the same process and not a zombie.
+fn after_grace(target: ProcessIdentity, now: Option<(u64, u8)>) -> Outcome {
+    match now {
+        Some((start, state)) if start == target.start_time_ticks && state != b'Z' => {
+            Outcome::StillRunning {
+                state: pid::state_name(state).into(),
+            }
+        }
+        _ => Outcome::Exited,
     }
 }
 
@@ -107,23 +130,18 @@ impl<F: KernelFs> ProcessController for PidfdController<F> {
     fn signal(&self, target: ProcessIdentity, signal: i32) -> Outcome {
         let fd = match PidFd::open(target.pid) {
             Ok(fd) => fd,
-            Err(KernelError::NotFound) => return Outcome::Gone,
             Err(KernelError::Unsupported) => {
                 return Outcome::Refused("kernel lacks pidfd_open (needs Linux 5.3+)".into());
             }
-            Err(KernelError::PermissionDenied) => return Outcome::PermissionDenied,
-            Err(e) => return Outcome::Failed(e.to_string()),
+            Err(e) => return refusal(e),
         };
         // The pidfd now pins one specific process; verify it is ours.
-        match self.start_time(target.pid) {
+        match stat_of(&self.fs, target.pid) {
             Some((start, _)) if start == target.start_time_ticks => {}
             _ => return Outcome::Gone,
         }
-        match fd.send_signal(signal) {
-            Ok(()) => {}
-            Err(KernelError::NotFound) => return Outcome::Gone,
-            Err(KernelError::PermissionDenied) => return Outcome::PermissionDenied,
-            Err(e) => return Outcome::Failed(e.to_string()),
+        if let Err(e) = fd.send_signal(signal) {
+            return refusal(e);
         }
         let Some(grace) = grace_period(signal) else {
             return Outcome::Delivered;
@@ -131,15 +149,7 @@ impl<F: KernelFs> ProcessController for PidfdController<F> {
         if fd.wait_exit(grace) {
             return Outcome::Exited;
         }
-        // Zombies have exited; anything else is still there.
-        match self.start_time(target.pid) {
-            Some((start, state)) if start == target.start_time_ticks && state != b'Z' => {
-                Outcome::StillRunning {
-                    state: pid::state_name(state).into(),
-                }
-            }
-            _ => Outcome::Exited,
-        }
+        after_grace(target, stat_of(&self.fs, target.pid))
     }
 }
 
@@ -160,10 +170,9 @@ pub fn pidfd_supported() -> bool {
 
 /// Reads the identity of a live PID (for CLI use by PID).
 pub fn identity_of(fs: &dyn KernelFs, p: u32) -> Option<ProcessIdentity> {
-    let s = fs.read_string(&format!("/proc/{p}/stat"), 64 * 1024).ok()?;
-    pid::stat(s.as_bytes()).map(|st| ProcessIdentity {
+    stat_of(fs, p).map(|(start_time_ticks, _)| ProcessIdentity {
         pid: p,
-        start_time_ticks: st.starttime,
+        start_time_ticks,
     })
 }
 
@@ -171,6 +180,7 @@ pub fn identity_of(fs: &dyn KernelFs, p: u32) -> Option<ProcessIdentity> {
 mod tests {
     use super::*;
     use rtop_linux::RealKernelFs;
+    use rtop_linux::fs::KernelFsExt;
 
     fn spawn() -> (std::process::Child, ProcessIdentity) {
         let child = std::process::Command::new("sleep")
@@ -207,6 +217,96 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!(c.signal(id, libc::SIGKILL), Outcome::Gone);
+    }
+
+    #[test]
+    fn after_the_grace_period_only_the_same_live_process_is_still_running() {
+        let target = ProcessIdentity {
+            pid: 7,
+            start_time_ticks: 100,
+        };
+        let running = |state: &str| Outcome::StillRunning {
+            state: state.into(),
+        };
+        assert_eq!(after_grace(target, Some((100, b'S'))), running("sleeping"));
+        assert_eq!(
+            after_grace(target, Some((100, b'D'))),
+            running("disk_sleep")
+        );
+        // A zombie has exited; so has a process whose PID now names another.
+        assert_eq!(after_grace(target, Some((100, b'Z'))), Outcome::Exited);
+        assert_eq!(after_grace(target, Some((101, b'S'))), Outcome::Exited);
+        assert_eq!(after_grace(target, None), Outcome::Exited);
+    }
+
+    #[test]
+    fn kernel_errors_become_outcomes() {
+        assert_eq!(refusal(KernelError::NotFound), Outcome::Gone);
+        assert_eq!(
+            refusal(KernelError::PermissionDenied),
+            Outcome::PermissionDenied
+        );
+        // An invalid signal maps to Unsupported, which is a failure here, not
+        // a missing pidfd.
+        assert_eq!(
+            refusal(KernelError::Unsupported),
+            Outcome::Failed("unsupported".into())
+        );
+    }
+
+    #[test]
+    fn outcomes_say_what_happened() {
+        let still = |s: &str| Outcome::StillRunning { state: s.into() }.describe();
+        assert!(still("disk_sleep").contains("uninterruptible sleep"));
+        assert_eq!(
+            still("sleeping"),
+            "still running (sleeping); escalate with X (SIGKILL)"
+        );
+        assert!(Outcome::Exited.is_success() && Outcome::Delivered.is_success());
+        assert!(!Outcome::Gone.is_success() && !still("sleeping").is_empty());
+    }
+
+    #[test]
+    fn a_process_that_ignores_sigterm_is_reported_still_running() {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "trap '' TERM; echo ready; exec sleep 30"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // The trap is installed once the shell prints; `exec` keeps the
+        // ignored disposition for sleep.
+        let mut ready = [0u8; 6];
+        std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut ready).unwrap();
+        let id = identity_of(&RealKernelFs::live(), child.id()).unwrap();
+        let c = PidfdController::new(RealKernelFs::live());
+        assert_eq!(
+            c.signal(id, libc::SIGTERM),
+            Outcome::StillRunning {
+                state: "sleeping".into()
+            }
+        );
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn kill_observes_exit_and_pidfd_is_supported_here() {
+        assert!(pidfd_supported());
+        let (mut child, id) = spawn();
+        let c = PidfdController::new(RealKernelFs::live());
+        let reaper = std::thread::spawn(move || child.wait());
+        assert_eq!(c.signal(id, libc::SIGKILL), Outcome::Exited);
+        reaper.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_signal_the_kernel_rejects_is_a_failure_and_leaves_the_target_alone() {
+        let (mut child, id) = spawn();
+        let c = PidfdController::new(RealKernelFs::live());
+        assert_eq!(c.signal(id, 1000), Outcome::Failed("unsupported".into()));
+        assert!(child.try_wait().unwrap().is_none());
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 
     #[test]

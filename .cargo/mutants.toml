@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# cargo-mutants (make verify/mutation). Every exclusion is a mutant shown to
+# be equivalent or untestable on any supported test host, with the reason;
+# an exclusion is never the way around a missing assertion.
+
+exclude_re = [
+    # The /proc/<pid>/stat read limit: no valid stat line (49 numeric fields,
+    # a 16-byte name) reaches 1088 bytes, so 64 + 1024 behaves as 64 * 1024.
+    'replace \* with \+ in stat_of',
+    # Every supported test kernel has pidfd (Linux 5.3+); the probe answering
+    # true is observable only on a kernel without it.
+    'replace pidfd_supported -> bool with true',
+]
