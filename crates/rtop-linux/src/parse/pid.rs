@@ -39,40 +39,39 @@ pub struct PidStat {
 pub fn stat(buf: &[u8]) -> Option<PidStat> {
     let open = buf.iter().position(|&b| b == b'(')?;
     let close = buf.iter().rposition(|&b| b == b')')?;
-    if close < open {
-        return None;
-    }
     let pid = std::str::from_utf8(&buf[..open])
         .ok()?
         .trim()
         .parse()
         .ok()?;
-    let comm = buf[open + 1..close].to_vec();
+    let comm = buf.get(open + 1..close)?.to_vec();
     let rest = std::str::from_utf8(buf.get(close + 1..)?).ok()?;
     let f: Vec<&str> = rest.split_whitespace().collect();
-    // f[0] is field 3 (state).
-    let n = |i: usize| -> Option<u64> { f.get(i - 3)?.parse().ok() };
-    let s = |i: usize| -> Option<i64> { f.get(i - 3)?.parse().ok() };
+    // Field `i` as numbered in proc(5); f[0] is field 3 (state).
+    fn field<T: std::str::FromStr>(f: &[&str], i: usize) -> Option<T> {
+        f.get(i - 3)?.parse().ok()
+    }
     Some(PidStat {
         pid,
         comm,
         state: *f.first()?.as_bytes().first()?,
-        ppid: u32::try_from(n(4)?).ok()?,
-        pgrp: i32::try_from(s(5)?).ok()?,
-        session: i32::try_from(s(6)?).ok()?,
-        tty_nr: i32::try_from(s(7)?).ok()?,
-        minflt: n(10)?,
-        majflt: n(12)?,
-        utime: n(14)?,
-        stime: n(15)?,
-        priority: s(18)?,
-        nice: s(19)?,
-        num_threads: n(20)?,
-        starttime: n(22)?,
-        vsize: n(23)?,
-        rss_pages: n(24).or_else(|| s(24).map(|v| v.max(0) as u64))?,
-        processor: n(39).and_then(|v| u32::try_from(v).ok()),
-        delayacct_blkio_ticks: n(42),
+        ppid: field(&f, 4)?,
+        pgrp: field(&f, 5)?,
+        session: field(&f, 6)?,
+        tty_nr: field(&f, 7)?,
+        minflt: field(&f, 10)?,
+        majflt: field(&f, 12)?,
+        utime: field(&f, 14)?,
+        stime: field(&f, 15)?,
+        priority: field(&f, 18)?,
+        nice: field(&f, 19)?,
+        num_threads: field(&f, 20)?,
+        starttime: field(&f, 22)?,
+        vsize: field(&f, 23)?,
+        // Also read as signed: a negative count is no pages.
+        rss_pages: field(&f, 24).or_else(|| field::<i64>(&f, 24).map(|v| v.max(0) as u64))?,
+        processor: field(&f, 39),
+        delayacct_blkio_ticks: field(&f, 42),
     })
 }
 
@@ -284,6 +283,11 @@ mod tests {
     fn truncated_stat_is_rejected() {
         assert!(stat(b"1234 (x) S 1 2").is_none());
         assert!(stat(b"garbage").is_none());
+        // A closing parenthesis before the opening one is no command name
+        // (it would also be part of the PID).
+        assert!(
+            stat(b"1234 ) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 (").is_none()
+        );
     }
 
     #[test]

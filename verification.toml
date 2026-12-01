@@ -95,13 +95,13 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-linux]
-lines = 3710
-decisions = 151
-conditions = 205
-cyclomatic = 788
-cognitive = 402
-duplicate_tokens = 1466
-panics = 127
+lines = 3708
+decisions = 150
+conditions = 204
+cyclomatic = 784
+cognitive = 401
+duplicate_tokens = 1474
+panics = 126
 unsafe_blocks = 46
 
 [totals.rtop-runtime]
@@ -550,11 +550,11 @@ params = 1
 
 [[allow.function]]
 id = "rtop_linux::parse::pid::stat"
-cyclomatic = 30
-cognitive = 1
+cyclomatic = 24
+cognitive = 0
 nesting = 2
-statements = 13
-conditions = 1
+statements = 7
+conditions = 0
 params = 1
 
 [[allow.function]]
