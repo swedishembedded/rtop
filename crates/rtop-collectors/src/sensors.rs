@@ -379,3 +379,255 @@ impl Collector for SensorCollector {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rtop_core::{Node, SystemGraph, Timestamp};
+    use rtop_linux::MemoryKernelFs;
+    use std::sync::Arc;
+
+    fn sample(c: &mut SensorCollector, secs: u64) -> SystemGraph {
+        let s = c
+            .sample(&SampleContext {
+                now: Timestamp::from_millis(secs * 1000),
+                sequence: secs,
+            })
+            .unwrap();
+        let mut g = SystemGraph::default();
+        g.apply(s.patch);
+        g
+    }
+
+    fn sensor<'g>(g: &'g SystemGraph, id: &str) -> &'g Node {
+        g.node(&EntityId::new(EntityKind::Sensor, id)).unwrap()
+    }
+
+    #[test]
+    fn hwmon_inputs_become_sensors_with_their_thresholds() {
+        let fs = MemoryKernelFs::new();
+        let hw = "/sys/class/hwmon";
+        for (chip, dir) in [
+            ("coretemp", "hwmon0"),
+            ("coretemp", "hwmon1"),
+            ("nct6798", "hwmon2"),
+        ] {
+            fs.file(&format!("{hw}/{dir}/name"), format!("{chip}\n"));
+        }
+        fs.file(&format!("{hw}/hwmon0/temp1_input"), "45000\n");
+        fs.file(&format!("{hw}/hwmon0/temp1_label"), "Package id 0\n");
+        fs.file(&format!("{hw}/hwmon0/temp1_max"), "80000\n");
+        fs.file(&format!("{hw}/hwmon0/temp1_crit"), "100000\n");
+        fs.file(&format!("{hw}/hwmon0/temp1_crit_alarm"), "0\n");
+        fs.file(&format!("{hw}/hwmon0/temp1_alarm"), "1\n");
+        fs.file(&format!("{hw}/hwmon1/temp1_input"), "61000\n");
+        fs.file(&format!("{hw}/hwmon2/fan1_input"), "1200\n");
+        fs.file(&format!("{hw}/hwmon2/fan1_min"), "300\n");
+        fs.file(&format!("{hw}/hwmon2/in0_input"), "1100\n");
+        fs.file(&format!("{hw}/hwmon2/power1_input"), "5000000\n");
+        fs.file(&format!("{hw}/hwmon2/intrusion0_input"), "0\n");
+        fs.fail(
+            &format!("{hw}/hwmon2/curr1_input"),
+            rtop_linux::KernelError::PermissionDenied,
+        );
+        // A thermal zone with its own hwmon device is that hwmon sensor.
+        fs.file("/sys/class/thermal/thermal_zone0/type", "acpitz\n");
+        fs.file("/sys/class/thermal/thermal_zone0/temp", "50000\n");
+        fs.file("/sys/class/thermal/thermal_zone1/temp", "99000\n");
+        fs.dir("/sys/class/thermal/thermal_zone1/hwmon3");
+        fs.file("/sys/class/thermal/cooling_device0/type", "fan\n");
+        let mut c = SensorCollector::new(Env::simulated(Arc::new(fs), Arc::default()));
+        let g = sample(&mut c, 1);
+        let pkg = sensor(&g, "coretemp/temp1");
+        assert_eq!(pkg.text("name"), Some("coretemp Package id 0"));
+        assert_eq!(
+            (pkg.f64("value"), pkg.f64("max"), pkg.f64("critical")),
+            (Some(45.0), Some(80.0), Some(100.0))
+        );
+        assert_eq!(pkg.attr("alarm"), Some(&rtop_core::Attr::Bool(true)));
+        // The second chip of one driver gets its own key.
+        assert_eq!(sensor(&g, "coretemp#1/temp1").text("label"), Some("temp1"));
+        let fan = sensor(&g, "nct6798/fan1");
+        assert_eq!(
+            (fan.text("unit"), fan.f64("value"), fan.f64("min")),
+            (Some("rpm"), Some(1200.0), Some(300.0))
+        );
+        assert_eq!(sensor(&g, "nct6798/in0").f64("value"), Some(1.1));
+        assert_eq!(sensor(&g, "nct6798/power1").f64("value"), Some(5.0));
+        assert!(
+            g.node(&EntityId::new(EntityKind::Sensor, "nct6798/intrusion0"))
+                .is_none()
+        );
+        assert_eq!(
+            sensor(&g, "nct6798/curr1").metric("value").copied(),
+            Some(Metric::unavailable(Unavailable::PermissionDenied))
+        );
+        assert_eq!(
+            sensor(&g, "thermal/thermal_zone0").text("name"),
+            Some("acpitz")
+        );
+        assert!(
+            g.node(&EntityId::new(EntityKind::Sensor, "thermal/thermal_zone1"))
+                .is_none()
+        );
+        let h = g.node(&EntityId::host()).unwrap();
+        assert_eq!(h.f64("temperature_max_celsius"), Some(61.0));
+        assert_eq!(h.text("hottest_sensor"), Some("coretemp#1 temp1"));
+        assert_eq!(h.attr("on_battery"), None);
+    }
+
+    #[test]
+    fn a_slow_sensor_is_read_every_fifth_pass() {
+        let fs = MemoryKernelFs::new();
+        fs.file("/sys/class/hwmon/hwmon0/name", "nvme\n");
+        fs.slow(
+            "/sys/class/hwmon/hwmon0/temp1_input",
+            Duration::from_millis(5),
+            "40000\n",
+        );
+        let fs = Arc::new(fs);
+        let mut c = SensorCollector::new(Env::simulated(fs.clone(), Arc::default()));
+        let value = |g: &SystemGraph| sensor(g, "nvme/temp1").f64("value");
+        assert_eq!(value(&sample(&mut c, 1)), Some(40.0));
+        fs.slow(
+            "/sys/class/hwmon/hwmon0/temp1_input",
+            Duration::from_millis(5),
+            "41000\n",
+        );
+        // Passes 2, 3 and 4 show the last value; pass 5 reads again.
+        for pass in 2..=4 {
+            assert_eq!(value(&sample(&mut c, pass)), Some(40.0), "pass {pass}");
+        }
+        assert_eq!(value(&sample(&mut c, 5)), Some(41.0));
+    }
+
+    #[test]
+    fn batteries_and_mains_report_charge_power_health_and_time_left() {
+        let fs = MemoryKernelFs::new();
+        let ps = "/sys/class/power_supply";
+        for (f, v) in [
+            ("type", "Battery"),
+            ("status", "Discharging"),
+            ("manufacturer", "Demo"),
+            ("capacity", "80"),
+            ("energy_now", "40000000"),
+            ("energy_full", "45000000"),
+            ("energy_full_design", "50000000"),
+            ("power_now", "10000000"),
+            ("cycle_count", "120"),
+        ] {
+            fs.file(&format!("{ps}/BAT0/{f}"), format!("{v}\n"));
+        }
+        // A charge-reporting battery: power from V*I, health from charge.
+        for (f, v) in [
+            ("type", "Battery"),
+            ("status", "Charging"),
+            ("charge_now", "2000000"),
+            ("charge_full", "3000000"),
+            ("charge_full_design", "4000000"),
+            ("voltage_now", "12000000"),
+            ("current_now", "-500000"),
+        ] {
+            fs.file(&format!("{ps}/BAT1/{f}"), format!("{v}\n"));
+        }
+        fs.file(&format!("{ps}/AC/type"), "Mains\n");
+        fs.file(&format!("{ps}/AC/online"), "0\n");
+        fs.file(&format!("{ps}/hid-mouse/type"), "Battery\n");
+        let mut c = SensorCollector::new(Env::simulated(Arc::new(fs), Arc::default()));
+        let g = sample(&mut c, 1);
+        let bat = |n: &str| g.node(&EntityId::new(EntityKind::Battery, n)).unwrap();
+        let b0 = bat("BAT0");
+        assert_eq!(
+            (b0.text("status"), b0.text("manufacturer")),
+            (Some("Discharging"), Some("Demo"))
+        );
+        assert_eq!(
+            (
+                b0.f64("capacity_percent"),
+                b0.f64("energy_now_wh"),
+                b0.f64("power_w")
+            ),
+            (Some(80.0), Some(40.0), Some(10.0))
+        );
+        assert_eq!(
+            (b0.f64("health_percent"), b0.f64("time_remaining_seconds")),
+            (Some(90.0), Some(14400.0))
+        );
+        assert_eq!(b0.f64("cycle_count"), Some(120.0));
+        let b1 = bat("BAT1");
+        assert_eq!(
+            (b1.f64("power_w"), b1.f64("health_percent")),
+            (Some(6.0), Some(75.0))
+        );
+        assert_eq!(
+            b1.metric("time_remaining_seconds").copied(),
+            Some(Metric::unavailable(Unavailable::NotMeasurable))
+        );
+        assert_eq!(
+            b1.metric("energy_now_wh").copied(),
+            Some(Metric::unavailable(Unavailable::Unsupported))
+        );
+        let ac = g
+            .node(&EntityId::new(EntityKind::PowerSupply, "AC"))
+            .unwrap();
+        assert_eq!(
+            (ac.text("supply_type"), ac.attr("online")),
+            (Some("Mains"), Some(&rtop_core::Attr::Bool(false)))
+        );
+        // The last battery seen decides: the mouse's has no status.
+        assert_eq!(
+            g.node(&EntityId::host()).unwrap().attr("on_battery"),
+            Some(&rtop_core::Attr::Bool(false))
+        );
+    }
+
+    #[test]
+    fn package_power_sums_the_primary_rapl_packages() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        let pc = "/sys/class/powercap";
+        for (zone, name) in [
+            ("intel-rapl:0", "package-0"),
+            ("intel-rapl:1", "package-1"),
+            ("intel-rapl:0:0", "core"),
+            ("intel-rapl-mmio:0", "package-0"),
+        ] {
+            fs.file(&format!("{pc}/{zone}/name"), format!("{name}\n"));
+            fs.file(&format!("{pc}/{zone}/energy_uj"), "1000000\n");
+        }
+        let mut c = SensorCollector::new(Env::simulated(fs.clone(), Arc::default()));
+        let g = sample(&mut c, 1);
+        assert_eq!(
+            sensor(&g, "rapl/intel-rapl:0").metric("value").copied(),
+            Some(Metric::unavailable(Unavailable::Pending))
+        );
+        assert_eq!(
+            g.node(&EntityId::host())
+                .unwrap()
+                .f64("cpu_package_power_w"),
+            None
+        );
+        for zone in [
+            "intel-rapl:0",
+            "intel-rapl:1",
+            "intel-rapl:0:0",
+            "intel-rapl-mmio:0",
+        ] {
+            fs.file(&format!("{pc}/{zone}/energy_uj"), "21000000\n");
+        }
+        let g = sample(&mut c, 3);
+        assert_eq!(
+            sensor(&g, "rapl/intel-rapl:0:0").text("name"),
+            Some("RAPL core (intel-rapl:0:0)")
+        );
+        assert_eq!(
+            sensor(&g, "rapl/intel-rapl-mmio:0").f64("value"),
+            Some(10.0)
+        );
+        assert_eq!(
+            g.node(&EntityId::host())
+                .unwrap()
+                .f64("cpu_package_power_w"),
+            Some(20.0)
+        );
+    }
+}
