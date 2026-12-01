@@ -9,8 +9,7 @@
 //! brief spikes stay visible after downsampling. Gaps (unavailable samples)
 //! are stored explicitly rather than as zero.
 
-use std::collections::{HashMap, VecDeque};
-use std::hash::Hash;
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::time::Timestamp;
 
@@ -139,14 +138,16 @@ impl TieredSeries {
 /// evicted, so per-process history for exited processes cannot accumulate.
 #[derive(Debug, Clone)]
 pub struct HistoryStore<K> {
-    series: HashMap<K, TieredSeries>,
+    /// Ordered, so the least recently updated series is chosen the same way
+    /// on every run: among equally old ones, the smallest key.
+    series: BTreeMap<K, TieredSeries>,
     max_series: usize,
     live_capacity: usize,
     factor: usize,
     coarse_capacity: usize,
 }
 
-impl<K: Hash + Eq + Clone> HistoryStore<K> {
+impl<K: Ord + Clone> HistoryStore<K> {
     pub fn new(
         max_series: usize,
         live_capacity: usize,
@@ -154,7 +155,7 @@ impl<K: Hash + Eq + Clone> HistoryStore<K> {
         coarse_capacity: usize,
     ) -> Self {
         HistoryStore {
-            series: HashMap::new(),
+            series: BTreeMap::new(),
             max_series: max_series.max(1),
             live_capacity,
             factor,
@@ -222,6 +223,21 @@ mod tests {
         h.push("c", Some(1.0), Timestamp(4));
         assert_eq!(h.len(), 2);
         assert!(h.get(&"b").is_none());
+    }
+
+    #[test]
+    fn eviction_among_equally_old_series_is_the_same_on_every_run() {
+        // At capacity, every series updated in the same tick is equally
+        // old: the smallest key goes, whatever the insertion order.
+        for order in [["b", "a", "c"], ["c", "b", "a"], ["a", "c", "b"]] {
+            let mut h = HistoryStore::new(3, 4, 2, 2);
+            for k in order {
+                h.push(k, Some(1.0), Timestamp(1));
+            }
+            h.push("d", Some(1.0), Timestamp(1));
+            assert!(h.get(&"a").is_none(), "{order:?}");
+            assert!(["b", "c", "d"].iter().all(|k| h.get(k).is_some()));
+        }
     }
 
     #[test]
