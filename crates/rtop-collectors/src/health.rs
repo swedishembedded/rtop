@@ -125,7 +125,11 @@ impl Collector for HealthCollector {
                 .read_dir(&format!("/sys/class/nvme/{ctrl}"))
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|n| n.starts_with(&ctrl) && n.contains('n'))
+                // `<controller>n<id>`; not path devices (`<controller>c<path>n<id>`).
+                .filter(|n| {
+                    n.strip_prefix(ctrl.as_str())
+                        .is_some_and(|id| id.starts_with('n'))
+                })
                 .collect();
             let result = self.env.disk_health.nvme(&ctrl);
             let firmware = fs
@@ -575,7 +579,9 @@ mod tests {
         let fs = MemoryKernelFs::new();
         // The controller directory also holds a hardware monitor and
         // transport attributes, some of whose names contain an "n".
-        nvme_controller(&fs, "nvme0", &["nvme0n1"]);
+        // With native multipath it also holds path devices (nvme0c0n1),
+        // which are not the block devices users see.
+        nvme_controller(&fs, "nvme0", &["nvme0n1", "nvme0c0n1"]);
         nvme_controller(&fs, "nvme1", &[]);
         let mut drives = FakeDrives::default();
         drives.nvme.insert("nvme0".into(), Ok(healthy_nvme()));
