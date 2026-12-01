@@ -8,6 +8,8 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-01
+
 ### Added
 
 - `rtop --capabilities`: per resource, every measurement with its status and
