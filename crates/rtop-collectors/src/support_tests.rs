@@ -5,7 +5,10 @@
 //! Helpers the collectors' tests share: sampling a collector at a chosen
 //! second and reading the resulting graph.
 
-use rtop_core::{EntityId, Metric, Node, SystemGraph, Timestamp, Unavailable};
+use rtop_core::{
+    CollectorId, EntityId, GraphPatch, Metric, Node, NodeUpdate, SystemGraph, Timestamp,
+    Unavailable,
+};
 
 use crate::{Collector, CollectorError, Sample, SampleContext};
 
@@ -38,4 +41,14 @@ pub fn host(g: &SystemGraph) -> &Node {
 /// A metric that is unavailable for `reason`.
 pub fn na(reason: Unavailable) -> Option<Metric> {
     Some(Metric::unavailable(reason))
+}
+
+/// The node `update` makes in an empty graph.
+pub fn node_of(update: NodeUpdate) -> Node {
+    let id = update.id.clone();
+    let mut patch = GraphPatch::new(CollectorId("test"), 1, Timestamp::from_millis(1000));
+    patch.node(update);
+    let mut g = SystemGraph::default();
+    g.apply(patch);
+    g.node(&id).expect("the node was created").clone()
 }
