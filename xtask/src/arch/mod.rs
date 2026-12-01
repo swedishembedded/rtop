@@ -5,7 +5,7 @@
 //! The architecture ratchet: every rule of `architecture.toml` against the
 //! live tree. A violation is a message; a broken tree or file is an error.
 
-mod config;
+pub mod config;
 pub mod deps;
 mod duplicates;
 mod size;

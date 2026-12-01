@@ -88,6 +88,7 @@ impl Totals {
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub crates: BTreeMap<String, Totals>,
+    /// The product: every crate outside the tooling tier.
     pub total: Totals,
     pub functions: Vec<Function>,
     /// Duplicated tokens per function.
@@ -125,8 +126,22 @@ pub fn analyze(root: &Path) -> arch::Result<Report> {
             t.duplicate_tokens += n;
         }
     }
+    // The product is everything but the tooling tier (all of a tree
+    // without an architecture).
+    let tooling: Vec<String> = match root.join("architecture.toml").exists() {
+        true => arch::config::load(root)?
+            .crates
+            .into_iter()
+            .filter(|(_, tier)| tier == "tooling")
+            .map(|(k, _)| k)
+            .collect(),
+        false => Vec::new(),
+    };
     let mut total = Totals::default();
-    crates.values().for_each(|t| total.add(t));
+    crates
+        .iter()
+        .filter(|(k, _)| !tooling.contains(k))
+        .for_each(|(_, t)| total.add(t));
     Ok(Report {
         crates,
         total,
@@ -189,10 +204,10 @@ pub fn complexity(root: &Path, json: &Path) -> arch::Result<()> {
         .crates
         .iter()
         .map(|(k, v)| (k.as_str(), v))
-        .chain([("total", &r.total)]);
+        .chain([("product", &r.total)]);
     for (name, t) in rows {
         let then = base.as_ref().and_then(|b| {
-            if name == "total" {
+            if name == "product" {
                 Some(b.total)
             } else {
                 b.crates.get(name).copied()

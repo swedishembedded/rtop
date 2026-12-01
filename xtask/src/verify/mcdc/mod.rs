@@ -194,21 +194,19 @@ pub fn summarize<'a>(outcomes: impl IntoIterator<Item = &'a Outcome>) -> Summary
 }
 
 /// `make verify/mcdc`: MC/DC of the workspace's tests, per crate, with the
-/// full result in `target/verification/mcdc.json`.
-pub fn workspace(root: &Path) -> Result<bool> {
+/// full result in `target/verification/mcdc.json`. With a package, only its
+/// own tests run and only its decisions are reported.
+pub fn workspace(root: &Path, package: Option<&str>) -> Result<bool> {
     let work = root.join("target/verification/mcdc");
-    let outcomes = run(
-        root,
-        &work,
-        &[
-            "test",
-            "--workspace",
-            "--lib",
-            "--bins",
-            "--tests",
-            "--quiet",
-        ],
-    )?;
+    let mut test = vec!["test", "--lib", "--bins", "--tests", "--quiet"];
+    match package {
+        Some(p) => test.extend(["-p", p]),
+        None => test.push("--workspace"),
+    }
+    let outcomes: Vec<Outcome> = run(root, &work, &test)?
+        .into_iter()
+        .filter(|o| package.is_none_or(|p| o.crate_name == p))
+        .collect();
     let mut by_crate: BTreeMap<&str, Vec<&Outcome>> = BTreeMap::new();
     for o in &outcomes {
         by_crate.entry(o.crate_name.as_str()).or_default().push(o);
@@ -220,7 +218,7 @@ pub fn workspace(root: &Path) -> Result<bool> {
     let rows = by_crate
         .iter()
         .map(|(k, v)| (*k, summarize(v.iter().copied())))
-        .chain([("total", summarize(&outcomes))]);
+        .chain([("all", summarize(&outcomes))]);
     for (name, s) in rows {
         println!(
             "{name:<18} {:>10} {:>10} {:>11} {:>9} {:>7.1}%",

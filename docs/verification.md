@@ -63,6 +63,15 @@ record and are reported apart. Results: `target/verification/mcdc.json`;
 `make verify/complexity` adds each function's uncovered conditions to its
 hotspot score.
 
+## Mutation
+
+`make verify/mutation` (cargo-mutants, pinned) changes the code one operator,
+return value or match arm at a time and runs the tests: a mutant that
+survives is behaviour no test asserts. Every survivor gets an assertion, or
+an entry in `.cargo/mutants.toml` stating why it is equivalent or cannot be
+observed on any supported test host. Results land in
+`target/verification/mutants.out`.
+
 ## The ratchet
 
 `verification.toml` (`make check/complexity`, part of `make check`):

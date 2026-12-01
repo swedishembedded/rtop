@@ -34,7 +34,7 @@ RELEASE_TESTS ?= check test test/leak
 .DEFAULT_GOAL := build
 .PHONY: generate generate/roadmap check/roadmap all build build/debug build/release install uninstall run run/stats \
 	test test/unit test/e2e test/leak test/performance test/soak test/fuzz check check/arch check/arch/bless \
-	check/complexity verify verify/complexity verify/mcdc verify/mcdc/conformance verify/baseline verify/bless hooks hooks/install check/fmt check/clippy check/doc check/privacy check/audit \
+	check/complexity verify verify/complexity verify/mcdc verify/mcdc/conformance verify/mutation verify/baseline verify/bless hooks hooks/install check/fmt check/clippy check/doc check/privacy check/audit \
 	fmt shots package/dist release release/patch release/minor release/major \
 	_release clean help
 
@@ -178,13 +178,19 @@ verify:
 verify/complexity:
 	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- verify complexity
 
-## verify/mcdc - MC/DC of every decision under the test suite (instrumented copy in target/verification/mcdc); report in target/verification/mcdc.json
+## verify/mcdc - MC/DC of every decision under the test suite (CRATE=name: one crate's tests and decisions); report in target/verification/mcdc.json
 verify/mcdc: verify/mcdc/conformance
-	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- verify mcdc
+	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- verify mcdc $(if $(CRATE),-p $(CRATE))
 
 ## verify/mcdc/conformance - the MC/DC backend against constructs with known answers (verification/conformance)
 verify/mcdc/conformance:
 	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- verify mcdc conformance
+
+MUTANTS_VERSION := 27.1.0
+## verify/mutation - mutation testing (CRATE=name for one crate); every surviving mutant is a missing assertion or a justified entry in .cargo/mutants.toml
+verify/mutation:
+	@$(CARGO) mutants --version 2>/dev/null | grep -q "$(MUTANTS_VERSION)" || { echo "verify/mutation: needs cargo install --locked cargo-mutants --version $(MUTANTS_VERSION)" >&2; exit 2; }
+	$(CARGO) mutants --no-shuffle --jobs 4 --output target/verification $(if $(CRATE),-p $(CRATE),--workspace)
 
 BASELINE_REV ?= v1.4.0
 ## verify/baseline - measure BASELINE_REV (default v1.4.0) from a clean export into verification/baseline.json

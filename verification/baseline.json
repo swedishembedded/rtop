@@ -163,19 +163,19 @@
     }
   },
   "total": {
-    "files": 106,
-    "lines": 25387,
-    "functions": 892,
-    "statements": 6790,
-    "decisions": 1103,
-    "conditions": 1406,
-    "cyclomatic": 4091,
-    "cognitive": 3366,
-    "matches": 324,
-    "arms": 1435,
-    "panics": 341,
+    "files": 97,
+    "lines": 24779,
+    "functions": 868,
+    "statements": 6580,
+    "decisions": 1064,
+    "conditions": 1352,
+    "cyclomatic": 3951,
+    "cognitive": 3251,
+    "matches": 318,
+    "arms": 1413,
+    "panics": 325,
     "unsafe_blocks": 50,
     "duplicate_tokens": 12104,
-    "pub_items": 555
+    "pub_items": 529
   }
 }

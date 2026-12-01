@@ -125,12 +125,12 @@ panics = 105
 unsafe_blocks = 2
 
 [totals.xtask]
-lines = 2239
+lines = 2249
 decisions = 106
 conditions = 141
-cyclomatic = 468
-cognitive = 315
-duplicate_tokens = 457
+cyclomatic = 472
+cognitive = 317
+duplicate_tokens = 456
 panics = 25
 unsafe_blocks = 0
 
@@ -838,7 +838,7 @@ params = 3
 
 [[allow.function]]
 id = "xtask::main"
-cyclomatic = 19
+cyclomatic = 20
 cognitive = 17
 nesting = 3
 statements = 24
