@@ -90,3 +90,93 @@ impl Collector for MonitorCollector {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::support_tests::{host, na, sample, try_sample};
+    use rtop_linux::{KernelError, MemoryKernelFs};
+    use std::sync::Arc;
+
+    /// A stat line: utime and stime in ticks, nice, threads and start time.
+    fn stat(utime: u64, stime: u64) -> String {
+        format!("42 (rtop) S 1 42 42 0 -1 0 0 0 0 0 {utime} {stime} 0 0 20 -5 7 0 500 0 0\n")
+    }
+
+    fn collector(fs: &Arc<MemoryKernelFs>, pid: Option<u32>) -> MonitorCollector {
+        let mut env = Env::simulated(fs.clone(), Arc::default());
+        env.self_pid = pid;
+        MonitorCollector::new(env)
+    }
+
+    #[test]
+    fn rtops_own_cost_is_published() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        fs.file("/proc/42/stat", stat(100, 50))
+            .file("/proc/42/status", "Name:\trtop\nVmRSS:\t   2048 kB\n");
+        let mut c = collector(&fs, Some(42));
+        let first = sample(&mut c, 1);
+        assert_eq!(
+            host(&first).metric("rtop_cpu_percent").copied(),
+            na(Unavailable::Pending)
+        );
+        assert_eq!(
+            [
+                host(&first).f64("rtop_rss_bytes"),
+                host(&first).f64("rtop_threads"),
+                host(&first).f64("rtop_nice")
+            ],
+            [Some(2048.0 * 1024.0), Some(7.0), Some(-5.0)]
+        );
+        // 100 ticks of 1/100 s CPU over 2 s of wall time: 50 %.
+        fs.file("/proc/42/stat", stat(150, 100));
+        let second = sample(&mut c, 3);
+        assert_eq!(host(&second).f64("rtop_cpu_percent"), Some(50.0));
+    }
+
+    #[test]
+    fn the_cpu_percent_follows_the_clock_tick_rate() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        fs.file("/proc/42/stat", stat(0, 0));
+        let mut env = Env::simulated(fs.clone(), Arc::default());
+        env.self_pid = Some(42);
+        env.clock_ticks = 250;
+        let mut c = MonitorCollector::new(env);
+        sample(&mut c, 1);
+        fs.file("/proc/42/stat", stat(200, 50));
+        assert_eq!(
+            host(&sample(&mut c, 2)).f64("rtop_cpu_percent"),
+            Some(100.0)
+        );
+    }
+
+    #[test]
+    fn a_missing_status_leaves_only_the_resident_size_unavailable() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        fs.file("/proc/42/stat", stat(1, 1));
+        let g = sample(&mut collector(&fs, Some(42)), 1);
+        assert_eq!(
+            host(&g).metric("rtop_rss_bytes").copied(),
+            na(Unavailable::Unsupported)
+        );
+        assert_eq!(host(&g).f64("rtop_threads"), Some(7.0));
+    }
+
+    #[test]
+    fn it_observes_only_the_live_system_and_a_readable_stat() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        let e = try_sample(&mut collector(&fs, None), 1).unwrap_err();
+        assert_eq!(e.reason, Unavailable::NotMeasurable);
+        let e = try_sample(&mut collector(&fs, Some(42)), 1).unwrap_err();
+        assert_eq!(e.reason, Unavailable::Unsupported);
+        fs.fail("/proc/42/stat", KernelError::PermissionDenied);
+        let e = try_sample(&mut collector(&fs, Some(42)), 1).unwrap_err();
+        assert_eq!(e.reason, Unavailable::PermissionDenied);
+        fs.file("/proc/42/stat", "garbage");
+        let e = try_sample(&mut collector(&fs, Some(42)), 1).unwrap_err();
+        assert_eq!(
+            (e.reason, e.detail.as_str()),
+            (Unavailable::InvalidData, "/proc/self/stat")
+        );
+    }
+}
