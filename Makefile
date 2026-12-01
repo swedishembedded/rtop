@@ -34,7 +34,7 @@ RELEASE_TESTS ?= check test test/leak
 .DEFAULT_GOAL := build
 .PHONY: generate generate/roadmap check/roadmap all build build/debug build/release install uninstall run run/stats \
 	test test/unit test/e2e test/leak test/performance test/soak test/fuzz check check/arch check/arch/bless \
-	check/complexity verify verify/complexity verify/mcdc verify/mcdc/conformance verify/mutation verify/baseline verify/bless hooks hooks/install check/fmt check/clippy check/doc check/privacy check/audit \
+	check/complexity verify verify/complexity verify/mcdc verify/mcdc/conformance verify/mutation verify/equivalence verify/baseline verify/bless hooks hooks/install check/fmt check/clippy check/doc check/privacy check/audit \
 	fmt shots package/dist release release/patch release/minor release/major \
 	_release clean help
 
@@ -185,6 +185,10 @@ verify/mcdc: verify/mcdc/conformance
 ## verify/mcdc/conformance - the MC/DC backend against constructs with known answers (verification/conformance)
 verify/mcdc/conformance:
 	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- verify mcdc conformance
+
+## verify/equivalence - documents, CLI behaviour and every rendered screen of the demo machine against the baseline release (verification/equivalence.toml)
+verify/equivalence:
+	$(CARGO) run $(CARGO_FLAGS) --quiet -p xtask -- verify equivalence
 
 MUTANTS_VERSION := 27.1.0
 ## verify/mutation - mutation testing (CRATE=name for one crate); every surviving mutant is a missing assertion or a justified entry in .cargo/mutants.toml

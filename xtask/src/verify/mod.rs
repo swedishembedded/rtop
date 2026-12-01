@@ -16,6 +16,7 @@
 
 mod clones;
 mod decisions;
+mod equivalence;
 mod mcdc;
 mod metrics;
 mod ratchet;
@@ -28,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::arch::{self, deps, tree};
 use metrics::{Function, Located};
 
+pub use equivalence::equivalence;
 pub use mcdc::{conformance as mcdc_conformance, workspace as mcdc};
 pub use ratchet::{bless, check};
 

@@ -62,6 +62,7 @@ fn main() -> ExitCode {
         ["verify", "mcdc"] => verify::mcdc(root, None),
         ["verify", "mcdc", "-p", package] => verify::mcdc(root, Some(package)),
         ["verify", "mcdc", "conformance"] => verify::mcdc_conformance(root),
+        ["verify", "equivalence"] => verify::equivalence(root),
         ["verify", "bless"] => verify::bless(root, false).map(|()| true),
         ["verify", "bless", "--grow"] => verify::bless(root, true).map(|()| true),
         ["verify", "baseline", tree, revision] => {
@@ -69,7 +70,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "usage: cargo run -p xtask -- arch [--bless] | roadmap [--check]\n       | verify complexity | verify check | verify mcdc [conformance | -p <crate>] | verify bless [--grow] | verify baseline <tree> <revision>"
+                "usage: cargo run -p xtask -- arch [--bless] | roadmap [--check]\n       | verify complexity | verify check | verify mcdc [conformance | -p <crate>] | verify equivalence | verify bless [--grow] | verify baseline <tree> <revision>"
             );
             return ExitCode::from(2);
         }

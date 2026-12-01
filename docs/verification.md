@@ -70,6 +70,19 @@ record and are reported apart. Results: `target/verification/mcdc.json`;
 `make verify/complexity` adds each function's uncovered conditions to its
 hotspot score.
 
+## Equivalence
+
+`make verify/equivalence` builds the baseline release
+(`verification/equivalence.toml`) from a clean export next to the working
+tree and compares what both observably do: `--stats` and `--capabilities`
+of the demo machine in YAML and JSON, `--strict`, `--help` and an unknown
+flag (status, stdout, stderr), and every screen of the screenshot example
+at every size. The baseline gets only `verification/baseline/determinism.patch`,
+which gives its demo machine its own clock and its screenshots invented
+durations; nothing else of it changes. A refactoring leaves every
+observation byte for byte the same. An intended change of behaviour is an
+approved `[[difference]]` with its reason, in the commit that makes it.
+
 ## Mutation
 
 `make verify/mutation` (cargo-mutants, pinned) changes the code one operator,

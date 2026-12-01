@@ -20,8 +20,9 @@ with a regression test.
 - Line, region and branch coverage with a pinned `cargo-llvm-cov`.
 - Surviving mutants (`make verify/mutation CRATE=...`): `rtop-core`, then
   the remaining crates.
-- Behavioural equivalence: scenario replay of the reducer, graph and export
-  against the v1.4.0 build.
+- Equivalence covers what the demo machine shows (`make verify/equivalence`);
+  add interaction sessions (key and mouse sequences with the effects they
+  emit) before simplifying the reducer.
 
 ## Simplification, in hotspot order
 

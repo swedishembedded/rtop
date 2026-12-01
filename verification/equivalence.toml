@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# make verify/equivalence: the release every refactoring must observably
+# match, and the reviewed changes that only make its output deterministic.
+# An intended change of behaviour is a [[difference]] with its reason, in
+# the commit that makes it; an entry that no longer differs fails.
+
+baseline = "v1.4.0"
+# The demo machine's own clock for --stats, and invented collector
+# durations in the screenshot example: nothing else.
+patch = "verification/baseline/determinism.patch"
