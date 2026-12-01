@@ -8,7 +8,7 @@ use ratatui::style::{Modifier, Style};
 use rtop_app::view::{RowId, SortKey};
 use rtop_core::{CollectorState, Severity, SystemGraph};
 
-use super::{m, node};
+use super::{node, num};
 use crate::fmt::Fmt;
 use crate::theme;
 use crate::widgets::Column;
@@ -49,18 +49,10 @@ pub fn firewall(g: &SystemGraph) -> Vec<Column<'_>> {
             };
             (v, st)
         }),
-        Column::new("PKT/S", 9, m(g, "packets_per_second", Fmt::PerSecond))
-            .right()
-            .sort(SortKey::Net),
-        Column::new("RATE", 10, m(g, "bytes_per_second", Fmt::Rate))
-            .right()
-            .prio(5),
-        Column::new("PACKETS", 10, m(g, "packets_total", Fmt::Count))
-            .right()
-            .prio(3),
-        Column::new("BYTES", 9, m(g, "bytes_total", Fmt::Bytes))
-            .right()
-            .prio(2),
+        num(g, "PKT/S", 9, "packets_per_second", Fmt::PerSecond).sort(SortKey::Net),
+        num(g, "RATE", 10, "bytes_per_second", Fmt::Rate).prio(5),
+        num(g, "PACKETS", 10, "packets_total", Fmt::Count).prio(3),
+        num(g, "BYTES", 9, "bytes_total", Fmt::Bytes).prio(2),
     ]
 }
 

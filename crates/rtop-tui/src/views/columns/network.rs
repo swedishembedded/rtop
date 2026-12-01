@@ -9,7 +9,7 @@ use rtop_app::project::label_of;
 use rtop_app::view::{RowId, SortKey};
 use rtop_core::{EdgeKind, SystemGraph};
 
-use super::{edge_endpoints, edge_metric, m, node, pair, text};
+use super::{edge_endpoints, edge_metric, node, num, pair, text};
 use crate::fmt::{self, Fmt};
 use crate::theme;
 use crate::widgets::Column;
@@ -57,10 +57,8 @@ pub fn interfaces(g: &SystemGraph) -> Vec<Column<'_>> {
             };
             (s, st)
         }),
-        Column::new("RX", 10, m(g, "rx_bytes_per_second", Fmt::Rate))
-            .right()
-            .sort(SortKey::Net),
-        Column::new("TX", 10, m(g, "tx_bytes_per_second", Fmt::Rate)).right(),
+        num(g, "RX", 10, "rx_bytes_per_second", Fmt::Rate).sort(SortKey::Net),
+        num(g, "TX", 10, "tx_bytes_per_second", Fmt::Rate),
         // Fabric NICs (Slingshot/CXI): all traffic, RDMA included.
         Column::new("FABRIC ↓", 10, fabric(g, "fabric_rx_bytes_per_second"))
             .right()
@@ -68,12 +66,8 @@ pub fn interfaces(g: &SystemGraph) -> Vec<Column<'_>> {
         Column::new("FABRIC ↑", 10, fabric(g, "fabric_tx_bytes_per_second"))
             .right()
             .prio(4),
-        Column::new("RX PKT", 8, m(g, "rx_packets_per_second", Fmt::PerSecond))
-            .right()
-            .prio(2),
-        Column::new("TX PKT", 8, m(g, "tx_packets_per_second", Fmt::PerSecond))
-            .right()
-            .prio(2),
+        num(g, "RX PKT", 8, "rx_packets_per_second", Fmt::PerSecond).prio(2),
+        num(g, "TX PKT", 8, "tx_packets_per_second", Fmt::PerSecond).prio(2),
         Column::new(
             "DROPS",
             7,
@@ -181,13 +175,10 @@ pub fn sockets(g: &SystemGraph) -> Vec<Column<'_>> {
             (s, st)
         })
         .prio(5),
-        Column::new("RX", 10, m(g, "rx_bytes_per_second", Fmt::Rate))
-            .right()
+        num(g, "RX", 10, "rx_bytes_per_second", Fmt::Rate)
             .prio(4)
             .sort(SortKey::Net),
-        Column::new("TX", 10, m(g, "tx_bytes_per_second", Fmt::Rate))
-            .right()
-            .prio(4),
+        num(g, "TX", 10, "tx_bytes_per_second", Fmt::Rate).prio(4),
         Column::new("OWNER", 16, move |r, _, _| (owner_of(g, r), theme::dim())).prio(7),
     ]
 }

@@ -9,7 +9,7 @@ use rtop_app::project::label_of;
 use rtop_app::view::{RowId, SortKey};
 use rtop_core::{Node, SystemGraph};
 
-use super::{colored_pct, edge_endpoints, edge_metric, m, node, text};
+use super::{colored_pct, edge_endpoints, edge_metric, node, num, text};
 use crate::fmt::{self, Fmt};
 use crate::theme;
 use crate::widgets::Column;
@@ -75,15 +75,9 @@ pub fn gpus(g: &SystemGraph) -> Vec<Column<'_>> {
         )
         .right()
         .prio(4),
-        Column::new("POWER", 8, m(g, "power_w", Fmt::Watts))
-            .right()
-            .prio(4),
-        Column::new("LIMIT", 8, m(g, "power_limit_w", Fmt::Watts))
-            .right()
-            .prio(1),
-        Column::new("CLOCK", 9, m(g, "frequency_mhz", Fmt::Mhz))
-            .right()
-            .prio(1),
+        num(g, "POWER", 8, "power_w", Fmt::Watts).prio(4),
+        num(g, "LIMIT", 8, "power_limit_w", Fmt::Watts).prio(1),
+        num(g, "CLOCK", 9, "frequency_mhz", Fmt::Mhz).prio(1),
         Column::new("P", 3, text(g, "performance_state")).prio(1),
     ]
 }

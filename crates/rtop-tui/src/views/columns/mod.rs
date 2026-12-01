@@ -40,6 +40,17 @@ fn text<'g>(
     }
 }
 
+/// A right-aligned column of one metric of the row's node.
+fn num<'g>(
+    g: &'g SystemGraph,
+    title: &'static str,
+    width: u16,
+    key: &'static str,
+    f: Fmt,
+) -> Column<'g> {
+    Column::new(title, width, m(g, key, f)).right()
+}
+
 fn m<'g>(
     g: &'g SystemGraph,
     key: &'static str,
@@ -121,16 +132,13 @@ pub fn processes<'g>(g: &'g SystemGraph, ncpu: f64) -> Vec<Column<'g>> {
         .right()
         .prio(9)
         .sort(SortKey::Cpu),
-        Column::new("MEM", 9, m(g, "rss_bytes", Fmt::Bytes))
-            .right()
+        num(g, "MEM", 9, "rss_bytes", Fmt::Bytes)
             .prio(8)
             .sort(SortKey::Mem),
-        Column::new("VIRT", 9, m(g, "virtual_bytes", Fmt::Bytes))
-            .right()
+        num(g, "VIRT", 9, "virtual_bytes", Fmt::Bytes)
             .prio(1)
             .sort(SortKey::Virt),
-        Column::new("THR", 4, m(g, "threads", Fmt::Count))
-            .right()
+        num(g, "THR", 4, "threads", Fmt::Count)
             .prio(2)
             .sort(SortKey::Threads),
         Column::new(
@@ -159,8 +167,7 @@ pub fn processes<'g>(g: &'g SystemGraph, ncpu: f64) -> Vec<Column<'g>> {
         .right()
         .prio(3)
         .sort(SortKey::Net),
-        Column::new("AGE", 7, m(g, "age_seconds", Fmt::Duration))
-            .right()
+        num(g, "AGE", 7, "age_seconds", Fmt::Duration)
             .prio(2)
             .sort(SortKey::Age),
         Column::new("COMMAND", 18, move |r, depth, _| {
@@ -224,9 +231,7 @@ pub fn cpus(g: &SystemGraph) -> Vec<Column<'_>> {
         Column::new("%", 6, colored_pct(g, "cpu_usage_percent", 1.0))
             .right()
             .sort(SortKey::Cpu),
-        Column::new("FREQ", 9, m(g, "frequency_mhz", Fmt::Mhz))
-            .right()
-            .prio(3),
+        num(g, "FREQ", 9, "frequency_mhz", Fmt::Mhz).prio(3),
     ]
 }
 
@@ -248,34 +253,19 @@ pub fn block_devices(g: &SystemGraph) -> Vec<Column<'_>> {
         })
         .sort(SortKey::Name),
         Column::new("MODEL", 12, text(g, "model")).flex().prio(1),
-        Column::new("READ", 10, m(g, "read_bytes_per_second", Fmt::Rate))
-            .right()
+        num(g, "READ", 10, "read_bytes_per_second", Fmt::Rate)
             .prio(8)
             .sort(SortKey::Io),
-        Column::new("WRITE", 10, m(g, "write_bytes_per_second", Fmt::Rate))
-            .right()
-            .prio(8),
-        Column::new("R IOPS", 7, m(g, "read_iops", Fmt::Float1))
-            .right()
-            .prio(3),
-        Column::new("W IOPS", 7, m(g, "write_iops", Fmt::Float1))
-            .right()
-            .prio(3),
-        Column::new("R LAT", 9, m(g, "read_latency_ms", Fmt::Ms))
-            .right()
-            .prio(4),
-        Column::new("W LAT", 9, m(g, "write_latency_ms", Fmt::Ms))
-            .right()
-            .prio(4),
+        num(g, "WRITE", 10, "write_bytes_per_second", Fmt::Rate).prio(8),
+        num(g, "R IOPS", 7, "read_iops", Fmt::Float1).prio(3),
+        num(g, "W IOPS", 7, "write_iops", Fmt::Float1).prio(3),
+        num(g, "R LAT", 9, "read_latency_ms", Fmt::Ms).prio(4),
+        num(g, "W LAT", 9, "write_latency_ms", Fmt::Ms).prio(4),
         Column::new("BUSY", 6, colored_pct(g, "utilization_percent", 1.0))
             .right()
             .prio(6),
-        Column::new("QD", 5, m(g, "queue_depth", Fmt::Float1))
-            .right()
-            .prio(2),
-        Column::new("SIZE", 9, m(g, "size_bytes", Fmt::Bytes))
-            .right()
-            .prio(2),
+        num(g, "QD", 5, "queue_depth", Fmt::Float1).prio(2),
+        num(g, "SIZE", 9, "size_bytes", Fmt::Bytes).prio(2),
         Column::new("HEALTH", 8, move |r, _, _| {
             let h = node(g, r)
                 .and_then(|n| n.text("health"))
@@ -292,12 +282,8 @@ pub fn block_devices(g: &SystemGraph) -> Vec<Column<'_>> {
             (h, st)
         })
         .prio(7),
-        Column::new("WEAR", 6, m(g, "wear_percent", Fmt::Percent))
-            .right()
-            .prio(3),
-        Column::new("TEMP", 5, m(g, "temperature_celsius", Fmt::Celsius))
-            .right()
-            .prio(3),
+        num(g, "WEAR", 6, "wear_percent", Fmt::Percent).prio(3),
+        num(g, "TEMP", 5, "temperature_celsius", Fmt::Celsius).prio(3),
     ]
 }
 
@@ -318,15 +304,9 @@ pub fn mounts(g: &SystemGraph) -> Vec<Column<'_>> {
         Column::new("%", 6, colored_pct(g, "used_percent", 1.0))
             .right()
             .sort(SortKey::Mem),
-        Column::new("USED", 9, m(g, "used_bytes", Fmt::Bytes))
-            .right()
-            .prio(5),
-        Column::new("FREE", 9, m(g, "available_bytes", Fmt::Bytes))
-            .right()
-            .prio(6),
-        Column::new("SIZE", 9, m(g, "capacity_bytes", Fmt::Bytes))
-            .right()
-            .prio(4),
+        num(g, "USED", 9, "used_bytes", Fmt::Bytes).prio(5),
+        num(g, "FREE", 9, "available_bytes", Fmt::Bytes).prio(6),
+        num(g, "SIZE", 9, "capacity_bytes", Fmt::Bytes).prio(4),
         Column::new("SOURCE", 14, text(g, "source")).prio(1),
     ]
 }
@@ -376,18 +356,10 @@ pub fn workloads(g: &SystemGraph) -> Vec<Column<'_>> {
         Column::new("CPU%", 6, colored_pct(g, "cpu_usage_percent", 1.0))
             .right()
             .sort(SortKey::Cpu),
-        Column::new("MEMORY", 9, m(g, "memory_current_bytes", Fmt::Bytes))
-            .right()
-            .sort(SortKey::Mem),
-        Column::new("WORKSET", 9, m(g, "memory_working_set_bytes", Fmt::Bytes))
-            .right()
-            .prio(3),
-        Column::new("LIMIT", 9, m(g, "memory_limit_bytes", Fmt::Bytes))
-            .right()
-            .prio(2),
-        Column::new("THROTTLE", 8, m(g, "cpu_throttled_percent", Fmt::Percent))
-            .right()
-            .prio(4),
+        num(g, "MEMORY", 9, "memory_current_bytes", Fmt::Bytes).sort(SortKey::Mem),
+        num(g, "WORKSET", 9, "memory_working_set_bytes", Fmt::Bytes).prio(3),
+        num(g, "LIMIT", 9, "memory_limit_bytes", Fmt::Bytes).prio(2),
+        num(g, "THROTTLE", 8, "cpu_throttled_percent", Fmt::Percent).prio(4),
         Column::new(
             "NET",
             10,
@@ -414,9 +386,7 @@ pub fn workloads(g: &SystemGraph) -> Vec<Column<'_>> {
         .right()
         .prio(5)
         .sort(SortKey::Io),
-        Column::new("PIDS", 5, m(g, "pids_current", Fmt::Count))
-            .right()
-            .prio(1),
+        num(g, "PIDS", 5, "pids_current", Fmt::Count).prio(1),
         Column::new("IMAGE / UNIT", 14, move |r, _, _| {
             (
                 node(g, r)
@@ -474,12 +444,8 @@ pub fn sensors(g: &SystemGraph) -> Vec<Column<'_>> {
         })
         .right()
         .sort(SortKey::Value),
-        Column::new("HIGH", 7, m(g, "max", Fmt::Float1))
-            .right()
-            .prio(3),
-        Column::new("CRIT", 7, m(g, "critical", Fmt::Float1))
-            .right()
-            .prio(3),
+        num(g, "HIGH", 7, "max", Fmt::Float1).prio(3),
+        num(g, "CRIT", 7, "critical", Fmt::Float1).prio(3),
     ]
 }
 
@@ -522,19 +488,11 @@ pub fn power(g: &SystemGraph) -> Vec<Column<'_>> {
             )
         })
         .flex(),
-        Column::new("%", 5, m(g, "capacity_percent", Fmt::Count)).right(),
-        Column::new("POWER", 8, m(g, "power_w", Fmt::Watts))
-            .right()
-            .prio(4),
-        Column::new("LEFT", 7, m(g, "time_remaining_seconds", Fmt::Duration))
-            .right()
-            .prio(5),
-        Column::new("HEALTH", 7, m(g, "health_percent", Fmt::Percent))
-            .right()
-            .prio(3),
-        Column::new("CYCLES", 6, m(g, "cycle_count", Fmt::Count))
-            .right()
-            .prio(2),
+        num(g, "%", 5, "capacity_percent", Fmt::Count),
+        num(g, "POWER", 8, "power_w", Fmt::Watts).prio(4),
+        num(g, "LEFT", 7, "time_remaining_seconds", Fmt::Duration).prio(5),
+        num(g, "HEALTH", 7, "health_percent", Fmt::Percent).prio(3),
+        num(g, "CYCLES", 6, "cycle_count", Fmt::Count).prio(2),
     ]
 }
 
