@@ -20,7 +20,7 @@ mod tui;
 use clap::Parser;
 use rtop_collectors::demo::DemoMachine;
 use rtop_collectors::{Collector, Env, Subscriptions};
-use rtop_core::{CollectorState, MonotonicClock, units};
+use rtop_core::{Clock, CollectorState, MonotonicClock, units};
 
 #[derive(Debug, Parser)]
 #[command(name = "rtop", version, about = "Real-time Linux telemetry graph and process manager", long_about = None)]
@@ -237,19 +237,18 @@ fn target(cli: &Cli, subscriptions: Arc<Subscriptions>) -> Target {
 
 fn stats(cli: &Cli) -> ExitCode {
     let t = target(cli, Subscriptions::all());
-    // The demo machine has no clock of its own: advance it between rounds.
+    // The demo machine advances one second between the rounds, on its own
+    // clock, so its document is the same on every run.
     let demo = t.demo.clone();
-    let graph = rtop_runtime::snapshot(
-        t.collectors,
-        Arc::new(MonotonicClock::new()),
-        cli.interval,
-        cli.timeout,
-        move || {
-            if let Some(m) = demo {
-                m.advance(1.0);
-            }
-        },
-    );
+    let clock: Arc<dyn Clock> = match &demo {
+        Some(m) => Arc::new(m.clock()),
+        None => Arc::new(MonotonicClock::new()),
+    };
+    let graph = rtop_runtime::snapshot(t.collectors, clock, cli.interval, cli.timeout, move || {
+        if let Some(m) = demo {
+            m.advance(1.0);
+        }
+    });
     let doc = if cli.capabilities {
         rtop_export::capabilities(
             &graph,

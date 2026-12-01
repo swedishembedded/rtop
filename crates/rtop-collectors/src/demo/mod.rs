@@ -28,6 +28,7 @@ use crate::docker::{DockerApi, DockerCollector};
 use crate::{Collector, CollectorError, Env, Subscriptions};
 
 mod accel;
+mod clock;
 
 pub use accel::DemoNvidia;
 
@@ -1103,13 +1104,12 @@ impl DemoMachine {
     /// runs a pinned busy loop, so a saturated core is always present.
     pub fn with_cpus(cpus: u32) -> Self {
         let cpus = cpus.max(2);
-        let procs = procs();
         let socks = sockets();
         let state = State {
             t: 0.0,
             cpus,
             tcp_bytes: vec![(1e6, 1e6); socks.len()],
-            procs,
+            procs: procs(),
             socks,
             cpu_ticks: vec![[0.0; 4]; cpus as usize],
             disk: [0.0; 6],
