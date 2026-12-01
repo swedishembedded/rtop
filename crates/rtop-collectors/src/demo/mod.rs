@@ -643,8 +643,7 @@ impl DemoMachine {
             }
             let total_cpu: f64 = s.procs.iter().map(|p| cpu_at(p, t)).sum();
             let n = s.cpus as usize;
-            #[allow(clippy::needless_range_loop)]
-            for c in 0..n {
+            for (c, tk) in s.cpu_ticks.iter_mut().enumerate() {
                 // Spread process load over CPUs; P-cores (first half) take
                 // more; the last CPU is pinned at saturation.
                 let share = if c < n / 2 {
@@ -659,7 +658,6 @@ impl DemoMachine {
                         .clamp(0.01, 0.98)
                 };
                 let ticks = TICKS * dt;
-                let tk = &mut s.cpu_ticks[c];
                 tk[0] += ticks * busy * 0.75;
                 tk[1] += ticks * busy * 0.25;
                 tk[2] += ticks * (1.0 - busy) * 0.97;

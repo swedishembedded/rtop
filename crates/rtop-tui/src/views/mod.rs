@@ -29,7 +29,7 @@ use crate::hits::{Axis, HitMap, Splitter, boundary_at};
 use crate::theme;
 use crate::widgets::{self, Fill, framed, kv_line, panel, table};
 
-#[allow(missing_debug_implementations)]
+#[derive(Debug)]
 pub struct Ctx<'a> {
     pub s: &'a AppState,
     pub g: &'a SystemGraph,

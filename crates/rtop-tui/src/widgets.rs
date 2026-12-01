@@ -162,8 +162,10 @@ pub fn framed(f: &mut Frame, area: Rect, block: Block<'static>) -> Rect {
     inner
 }
 
+/// Renders a column's cell: the row, its tree depth and the width it gets.
+pub type Cell<'a> = Box<dyn Fn(&RowId, usize, usize) -> (String, Style) + 'a>;
+
 /// A table column.
-#[allow(missing_debug_implementations)]
 pub struct Column<'a> {
     pub title: &'static str,
     pub width: u16,
@@ -173,8 +175,16 @@ pub struct Column<'a> {
     /// Lower is dropped first when space is short (0 = never dropped).
     pub priority: u8,
     pub sort: Option<SortKey>,
-    #[allow(clippy::type_complexity)]
-    pub cell: Box<dyn Fn(&RowId, usize, usize) -> (String, Style) + 'a>,
+    pub cell: Cell<'a>,
+}
+
+impl std::fmt::Debug for Column<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Column")
+            .field("title", &self.title)
+            .field("width", &self.width)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> Column<'a> {
@@ -255,7 +265,6 @@ fn pad(s: &str, w: usize, right: bool) -> String {
 }
 
 /// Draws the table of panel `idx` of the current location.
-#[allow(clippy::too_many_arguments)]
 pub fn table(
     f: &mut Frame,
     area: Rect,
