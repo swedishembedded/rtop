@@ -777,7 +777,499 @@ fn live(f: &Fns, dev: &mut DeviceState) -> NvidiaDevice {
 
 #[cfg(test)]
 mod tests {
+    use super::super::fake::{self, Driver, Gpu};
     use super::*;
+
+    const GIB: u64 = 1 << 30;
+
+    /// A GPU answering every query the session makes.
+    fn full_gpu() -> Gpu {
+        let mut g = Gpu {
+            pci: Some([0, 0x41, 0, 0x2330_10de, 0x16c1_10de]),
+            ..Gpu::default()
+        }
+        .text("nvmlDeviceGetName", "Example GPU 80GB")
+        .text(
+            "nvmlDeviceGetUUID",
+            "GPU-00000000-1111-2222-3333-444444444444",
+        )
+        .text("nvmlDeviceGetGspFirmwareVersion", "570.10")
+        .ok("nvmlDeviceGetArchitecture", 9)
+        .ok("nvmlDeviceGetBrand", 2)
+        .ok2("nvmlDeviceGetCudaComputeCapability", 9, 0)
+        .ok("nvmlDeviceGetMaxClockInfo/0", 1980)
+        .ok("nvmlDeviceGetMaxClockInfo/2", 0)
+        .ok("nvmlDeviceGetTemperatureThreshold/1", 88)
+        .ok2(
+            "nvmlDeviceGetPowerManagementLimitConstraints",
+            200_000,
+            700_000,
+        )
+        .ok("nvmlDeviceGetDisplayMode", 0)
+        .ok("nvmlDeviceGetPersistenceMode", 1)
+        .ok("nvmlDeviceGetComputeMode", 3)
+        .ok2("nvmlDeviceGetMigMode", 0, 0)
+        .ok2("nvmlDeviceGetEccMode", 1, 1)
+        .ok2("nvmlDeviceGetUtilizationRates", 87, 41)
+        .ok2("nvmlDeviceGetMemoryInfo_v2", 80 * GIB, 30 * GIB)
+        .ok("nvmlDeviceGetTemperature/0", 61)
+        .ok("nvmlDeviceGetPowerUsage", 412_500)
+        .ok("nvmlDeviceGetEnforcedPowerLimit", 700_000)
+        .ok("nvmlDeviceGetClockInfo/0", 1755)
+        .ok("nvmlDeviceGetClockInfo/2", 2619)
+        .ok("nvmlDeviceGetPerformanceState", 0)
+        .ok("nvmlDeviceGetCurrentClocksEventReasons", 0x4)
+        .ok2("nvmlDeviceGetEncoderUtilization", 12, 167)
+        .ok("nvmlDeviceGetCurrPcieLinkGeneration", 5)
+        .ok("nvmlDeviceGetCurrPcieLinkWidth", 16)
+        .ok("nvmlDeviceGetTotalEnergyConsumption", 9_000_000)
+        .field(FI_MEMORY_TEMP, SUCCESS, 1, 70)
+        .field(FI_NVLINK_LINK_COUNT, SUCCESS, 1, 4)
+        .field(FI_ECC_SBE_VOL_TOTAL, SUCCESS, 3, 2)
+        .field(FI_PCIE_REPLAY_COUNTER, SUCCESS, 3, 5)
+        .field(FI_REMAPPED_PENDING, SUCCESS, 1, 0)
+        .field(FI_NVLINK_THROUGHPUT_DATA_TX, SUCCESS, 3, 1000)
+        .field(FI_NVLINK_THROUGHPUT_DATA_RX, SUCCESS, 3, 2000);
+        for link in 0..4 {
+            g = g.ok(
+                &format!("nvmlDeviceGetNvLinkState/{link}"),
+                u64::from(link != 2),
+            );
+        }
+        g
+    }
+
+    fn driver(gpus: Vec<Gpu>) -> Driver {
+        Driver {
+            gpus,
+            ..Driver::default()
+        }
+    }
+
+    fn session(d: Driver) -> Session {
+        fake::install(d);
+        Session::with(&fake::lookup).expect("session opens")
+    }
+
+    #[test]
+    fn opening_needs_nvml_to_initialise_and_the_identity_entry_points() {
+        fake::install(Driver {
+            init: 999,
+            ..Driver::default()
+        });
+        let e = Session::with(&fake::lookup).unwrap_err();
+        assert!(e.starts_with("nvmlInit_v2 failed"), "{e}");
+        for missing in [
+            "nvmlInit_v2",
+            "nvmlDeviceGetCount_v2",
+            "nvmlDeviceGetHandleByIndex_v2",
+            "nvmlDeviceGetName",
+            "nvmlDeviceGetPciInfo_v3",
+        ] {
+            fake::install(Driver {
+                missing: vec![missing],
+                ..Driver::default()
+            });
+            let e = Session::with(&fake::lookup).unwrap_err();
+            assert_eq!(e, format!("{missing} missing"));
+        }
+    }
+
+    #[test]
+    fn driver_versions_are_read_once_at_open() {
+        let mut d = driver(vec![]);
+        d.strings.insert("nvmlSystemGetDriverVersion", "570.86.15");
+        d.cuda = Some(12080);
+        let mut s = session(d);
+        let sys = s.sample(false).unwrap().system;
+        assert_eq!(sys.driver_version.as_deref(), Some("570.86.15"));
+        assert_eq!(sys.cuda_driver_version.as_deref(), Some("12.8"));
+        assert_eq!(sys.nvml_version, None);
+        let mut d = driver(vec![]);
+        d.cuda = Some(0);
+        assert_eq!(session(d).system.cuda_driver_version, None);
+    }
+
+    #[test]
+    fn devices_are_enumerated_again_only_when_their_count_changes() {
+        let mut s = session(driver(vec![full_gpu()]));
+        let out = s.sample(false).unwrap();
+        assert_eq!(out.devices.len(), 1);
+        assert!(out.problems.is_empty());
+        s.sample(false).unwrap();
+        assert_eq!(fake::calls("nvmlDeviceGetName"), 1);
+        // A GPU that cannot be opened is a problem, not a device.
+        fake::change(|d| {
+            d.gpus.push(Gpu {
+                open: 999,
+                ..full_gpu()
+            })
+        });
+        let out = s.sample(false).unwrap();
+        assert_eq!(out.devices.len(), 1);
+        assert_eq!(fake::calls("nvmlDeviceGetName"), 2);
+        assert!(
+            out.problems[0].starts_with("NVML cannot open GPU 1:"),
+            "{:?}",
+            out.problems
+        );
+        // None at all is reported as such.
+        fake::change(|d| d.gpus.clear());
+        let out = s.sample(false).unwrap();
+        assert!(out.devices.is_empty());
+        assert!(
+            out.problems[0].starts_with("NVML reports no GPU"),
+            "{:?}",
+            out.problems
+        );
+        fake::change(|d| d.count = 999);
+        assert!(
+            s.sample(false)
+                .unwrap_err()
+                .starts_with("nvmlDeviceGetCount failed")
+        );
+    }
+
+    #[test]
+    fn identity_reads_names_limits_and_links() {
+        let mut s = session(driver(vec![full_gpu()]));
+        let info = s.sample(false).unwrap().devices[0].info.clone();
+        assert_eq!(info.name, "Example GPU 80GB");
+        assert_eq!(info.pci, "0000:41:00.0");
+        assert_eq!(info.pci_device_id.as_deref(), Some("0x233010de"));
+        assert_eq!(info.pci_subsystem_id.as_deref(), Some("0x16c110de"));
+        assert_eq!(info.architecture, Some("Hopper"));
+        assert_eq!(info.brand, Some("Tesla"));
+        assert_eq!(info.compute_capability.as_deref(), Some("9.0"));
+        // A zero maximum clock is no maximum.
+        assert_eq!(info.graphics_clock_max_mhz, Some(1980));
+        assert_eq!(info.memory_clock_max_mhz, None);
+        assert_eq!(info.temperature_slowdown_celsius, Some(88));
+        assert_eq!(
+            (info.power_limit_min_w, info.power_limit_max_w),
+            (Some(200.0), Some(700.0))
+        );
+        assert_eq!(info.nvlink_links, Some(4));
+        assert_eq!(info.gsp_firmware_version.as_deref(), Some("570.10"));
+        assert_eq!(info.display_mode, Some(false));
+        assert_eq!(
+            (info.c2c_links, info.c2c_link_bandwidth_bytes_per_second),
+            (None, None)
+        );
+        assert_eq!(info.serial, None);
+    }
+
+    #[test]
+    fn identity_falls_back_without_pci_or_name_and_reads_c2c() {
+        let gpu = Gpu::default()
+            .field(FI_C2C_LINK_COUNT, SUCCESS, 1, 10)
+            .field(FI_C2C_LINK_GET_MAX_BW, SUCCESS, 1, 45_000);
+        let mut s = session(driver(vec![gpu]));
+        let info = s.sample(false).unwrap().devices[0].info.clone();
+        assert_eq!(info.name, "NVIDIA GPU 0");
+        assert_eq!(info.pci, "nvml0");
+        assert_eq!(info.pci_device_id, None);
+        assert_eq!(info.c2c_links, Some(10));
+        assert_eq!(
+            info.c2c_link_bandwidth_bytes_per_second,
+            Some(45_000_000_000)
+        );
+        // No links: no bandwidth either; a failed call: neither.
+        for gpu in [
+            Gpu::default()
+                .field(FI_C2C_LINK_COUNT, SUCCESS, 1, 0)
+                .field(FI_C2C_LINK_GET_MAX_BW, SUCCESS, 1, 45_000),
+            Gpu {
+                fields_call: 999,
+                ..Gpu::default()
+                    .field(FI_C2C_LINK_COUNT, SUCCESS, 1, 10)
+                    .field(FI_C2C_LINK_GET_MAX_BW, SUCCESS, 1, 45_000)
+            },
+        ] {
+            let mut s = session(driver(vec![gpu]));
+            let info = s.sample(false).unwrap().devices[0].info.clone();
+            assert_eq!(
+                (info.c2c_links, info.c2c_link_bandwidth_bytes_per_second),
+                (None, None)
+            );
+        }
+    }
+
+    #[test]
+    fn a_sample_reads_every_live_value() {
+        let mut s = session(driver(vec![full_gpu()]));
+        let d = s.sample(false).unwrap().devices.remove(0);
+        assert_eq!(
+            (d.gpu_usage_percent, d.memory_busy_percent),
+            (Some(87.0), Some(41.0))
+        );
+        assert_eq!(d.vram_total_bytes, Some(80 * GIB));
+        assert_eq!(d.vram_used_bytes, Some(30 * GIB));
+        assert_eq!(d.vram_reserved_bytes, Some(80 * GIB / 100));
+        assert_eq!(d.temperature_celsius, Some(61.0));
+        assert_eq!(d.memory_temperature_celsius, Some(70.0));
+        assert_eq!((d.power_w, d.power_limit_w), (Some(412.5), Some(700.0)));
+        assert_eq!(
+            (d.graphics_clock_mhz, d.memory_clock_mhz),
+            (Some(1755), Some(2619))
+        );
+        assert_eq!((d.sm_clock_mhz, d.fan_speed_percent), (None, None));
+        assert_eq!(d.performance_state, Some(0));
+        assert_eq!(d.clock_event_reasons, Some(0x4));
+        assert_eq!(
+            (d.encoder_usage_percent, d.decoder_usage_percent),
+            (Some(12.0), None)
+        );
+        assert_eq!((d.pcie_generation, d.pcie_width), (Some(5), Some(16)));
+        assert_eq!(d.error, None);
+        // Not detailed: no processes, no NVLink traffic.
+        assert!(d.processes.is_empty());
+        assert_eq!(d.nvlink_tx_kib_total, None);
+    }
+
+    #[test]
+    fn an_unsupported_query_is_dropped_and_a_failing_one_is_retried() {
+        let gpu = full_gpu()
+            .answer("nvmlDeviceGetUtilizationRates", 15, 0, 0)
+            .answer("nvmlDeviceGetPowerUsage", 4, 0, 0);
+        let mut s = session(driver(vec![gpu]));
+        let d = s.sample(false).unwrap().devices.remove(0);
+        assert_eq!(d.gpu_usage_percent, None);
+        assert!(
+            d.error
+                .as_deref()
+                .unwrap()
+                .starts_with("utilisation query failed")
+        );
+        assert_eq!(d.power_w, None);
+        s.sample(false).unwrap();
+        assert_eq!(fake::calls("nvmlDeviceGetUtilizationRates"), 2);
+        assert_eq!(fake::calls("nvmlDeviceGetPowerUsage"), 2);
+        // "Not supported" is final and is no error.
+        assert_eq!(fake::calls("nvmlDeviceGetFanSpeed"), 1);
+        assert_eq!(fake::calls("nvmlDeviceGetClockInfo/1"), 1);
+        let gpu = full_gpu().answer("nvmlDeviceGetUtilizationRates", ERROR_NOT_SUPPORTED, 0, 0);
+        let mut s = session(driver(vec![gpu]));
+        assert_eq!(s.sample(false).unwrap().devices[0].error, None);
+        s.sample(false).unwrap();
+        assert_eq!(fake::calls("nvmlDeviceGetUtilizationRates"), 1);
+    }
+
+    #[test]
+    fn memory_falls_back_to_the_first_structure_version_for_good() {
+        let gpu = full_gpu()
+            .answer(
+                "nvmlDeviceGetMemoryInfo_v2",
+                ERROR_ARGUMENT_VERSION_MISMATCH,
+                0,
+                0,
+            )
+            .ok2("nvmlDeviceGetMemoryInfo", 16 * GIB, 4 * GIB);
+        let mut s = session(driver(vec![gpu]));
+        for _ in 0..2 {
+            let d = s.sample(false).unwrap().devices.remove(0);
+            assert_eq!(
+                (d.vram_total_bytes, d.vram_used_bytes),
+                (Some(16 * GIB), Some(4 * GIB))
+            );
+            assert_eq!(d.vram_reserved_bytes, None);
+        }
+        assert_eq!(fake::calls("nvmlDeviceGetMemoryInfo_v2"), 1);
+        // With the second version answering, the first is never asked.
+        let gpu = full_gpu().ok2("nvmlDeviceGetMemoryInfo", 16 * GIB, 4 * GIB);
+        session(driver(vec![gpu])).sample(false).unwrap();
+        assert_eq!(fake::calls("nvmlDeviceGetMemoryInfo"), 0);
+    }
+
+    #[test]
+    fn out_of_range_states_and_absent_memory_temperatures_are_not_reported() {
+        let gpu =
+            full_gpu()
+                .ok("nvmlDeviceGetPerformanceState", 32)
+                .field(FI_MEMORY_TEMP, SUCCESS, 1, 0);
+        let d = session(driver(vec![gpu]))
+            .sample(false)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(d.performance_state, None);
+        assert_eq!(d.memory_temperature_celsius, None);
+        let gpu = Gpu {
+            fields_call: ERROR_NOT_SUPPORTED,
+            ..full_gpu()
+        };
+        let mut s = session(driver(vec![gpu]));
+        assert_eq!(
+            s.sample(false).unwrap().devices[0].memory_temperature_celsius,
+            None
+        );
+    }
+
+    #[test]
+    fn configuration_and_health_are_read_every_periodic_refresh() {
+        let mut s = session(driver(vec![full_gpu()]));
+        let d = s.sample(false).unwrap().devices.remove(0);
+        assert_eq!(d.config.persistence_mode, Some(true));
+        assert_eq!(d.config.compute_mode, Some("exclusive_process"));
+        assert_eq!(
+            (d.config.mig_mode, d.config.ecc_mode),
+            (Some(false), Some(true))
+        );
+        assert_eq!(d.config.nvlink_links_active, Some(3));
+        assert_eq!(d.health.ecc_corrected_volatile_total, Some(2));
+        assert_eq!(d.health.pcie_replays_total, Some(5));
+        assert_eq!(d.health.remapping_pending, Some(false));
+        assert_eq!(d.health.energy_mj_total, Some(9_000_000));
+        for _ in 1..PERIODIC_REFRESH_SAMPLES {
+            s.sample(false).unwrap();
+        }
+        assert_eq!(fake::calls("nvmlDeviceGetPersistenceMode"), 1);
+        s.sample(false).unwrap();
+        assert_eq!(fake::calls("nvmlDeviceGetPersistenceMode"), 2);
+        assert_eq!(fake::calls("nvmlDeviceGetTotalEnergyConsumption"), 2);
+    }
+
+    #[test]
+    fn ecc_counters_are_hidden_while_ecc_is_off() {
+        let gpu = full_gpu().ok2("nvmlDeviceGetEccMode", 0, 1);
+        let d = session(driver(vec![gpu]))
+            .sample(false)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(d.config.ecc_mode, Some(false));
+        assert_eq!(d.health.ecc_corrected_volatile_total, None);
+        assert_eq!(d.health.pcie_replays_total, Some(5));
+    }
+
+    #[test]
+    fn health_needs_the_field_call_and_counts_active_links_until_one_fails() {
+        let gpu = Gpu {
+            fields_call: 999,
+            ..full_gpu()
+        };
+        let d = session(driver(vec![gpu]))
+            .sample(false)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(d.health, NvidiaHealth::default());
+        // A link beyond the last ends the count; any other failure voids it.
+        let gpu = full_gpu().answer("nvmlDeviceGetNvLinkState/1", ERROR_INVALID_ARGUMENT, 0, 0);
+        let d = session(driver(vec![gpu]))
+            .sample(false)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(d.config.nvlink_links_active, Some(1));
+        let gpu = full_gpu().answer("nvmlDeviceGetNvLinkState/1", 999, 0, 0);
+        let d = session(driver(vec![gpu]))
+            .sample(false)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(d.config.nvlink_links_active, None);
+    }
+
+    #[test]
+    fn c2c_link_state_is_read_only_for_a_gpu_with_c2c_links() {
+        let with_links = |n| {
+            full_gpu().field(FI_C2C_LINK_COUNT, SUCCESS, 1, n).field(
+                FI_C2C_LINK_GET_STATUS,
+                SUCCESS,
+                1,
+                1,
+            )
+        };
+        let d = session(driver(vec![with_links(2)]))
+            .sample(false)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(d.health.c2c_active, Some(true));
+        let d = session(driver(vec![with_links(0)]))
+            .sample(false)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(d.health.c2c_active, None);
+    }
+
+    #[test]
+    fn a_detailed_sample_lists_processes_once_with_their_sm_share() {
+        let mut gpu = full_gpu().ok("nvmlDeviceGetDisplayMode", 1);
+        gpu.compute = vec![(100, GIB), (200, u64::MAX)];
+        // 100 also renders: listed once, as compute, memory summed.
+        gpu.graphics = vec![(100, GIB), (300, 2 * GIB)];
+        gpu.utils = vec![(100, 40, 10), (100, 60, 20), (300, 250, 30)];
+        let mut s = session(driver(vec![gpu]));
+        let d = s.sample(true).unwrap().devices.remove(0);
+        let procs: Vec<_> = d
+            .processes
+            .iter()
+            .map(|p| (p.pid, p.used_memory_bytes, p.graphics, p.sm_usage_percent))
+            .collect();
+        assert_eq!(
+            procs,
+            [
+                (100, Some(2 * GIB), false, Some(50.0)),
+                (200, None, false, Some(0.0)),
+                (300, Some(2 * GIB), true, Some(100.0)),
+            ]
+        );
+        assert_eq!(
+            (d.nvlink_tx_kib_total, d.nvlink_rx_kib_total),
+            (Some(1000), Some(2000))
+        );
+        // Without a display the graphics list is not asked for.
+        let mut gpu = full_gpu();
+        gpu.graphics = vec![(300, GIB)];
+        let d = session(driver(vec![gpu]))
+            .sample(true)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert!(d.processes.is_empty());
+        assert_eq!(fake::calls("nvmlDeviceGetGraphicsRunningProcesses_v3"), 0);
+        assert_eq!(fake::calls("nvmlDeviceGetProcessUtilization"), 0);
+    }
+
+    #[test]
+    fn process_buffers_grow_when_the_driver_has_more() {
+        let mut gpu = full_gpu();
+        gpu.compute = (1..=100).map(|pid| (pid, GIB)).collect();
+        gpu.utils = (1..=100).map(|pid| (pid, 10, 1)).collect();
+        let d = session(driver(vec![gpu]))
+            .sample(true)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(d.processes.len(), 100);
+        assert!(d.processes.iter().all(|p| p.sm_usage_percent == Some(10.0)));
+        assert_eq!(fake::calls("nvmlDeviceGetComputeRunningProcesses_v3"), 2);
+        assert_eq!(fake::calls("nvmlDeviceGetProcessUtilization"), 2);
+    }
+
+    #[test]
+    fn no_new_utilisation_samples_means_idle_and_unsupported_means_unknown() {
+        let mut gpu = full_gpu();
+        gpu.compute = vec![(100, GIB)];
+        gpu.utils_call = Some(ERROR_NOT_FOUND);
+        let d = session(driver(vec![gpu.clone()]))
+            .sample(true)
+            .unwrap()
+            .devices
+            .remove(0);
+        assert_eq!(d.processes[0].sm_usage_percent, Some(0.0));
+        gpu.utils_call = Some(ERROR_NOT_SUPPORTED);
+        let mut s = session(driver(vec![gpu]));
+        assert_eq!(
+            s.sample(true).unwrap().devices[0].processes[0].sm_usage_percent,
+            None
+        );
+        s.sample(true).unwrap();
+        assert_eq!(fake::calls("nvmlDeviceGetProcessUtilization"), 1);
+    }
 
     #[test]
     fn struct_layouts_match_nvml_h() {

@@ -355,6 +355,8 @@ pub fn compute_mode_name(mode: u32) -> Option<&'static str> {
     })
 }
 
+#[cfg(test)]
+mod fake;
 mod ffi;
 mod sys;
 
