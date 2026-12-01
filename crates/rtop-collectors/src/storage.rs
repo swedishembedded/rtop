@@ -683,4 +683,23 @@ mod tests {
         let h = g.node(&EntityId::host()).unwrap();
         assert_eq!(h.metric("disk_write_bytes_per_second"), pending().as_ref());
     }
+
+    #[test]
+    fn utilization_is_pending_after_its_counter_resets() {
+        let mut rig = Rig::new();
+        rig.stats(&[Row {
+            io_ms: 900,
+            weighted_ms: 900,
+            ..row("sda")
+        }]);
+        rig.sample(1);
+        rig.stats(&[row("sda")]);
+        let g = rig.sample(2);
+        let d = dev(&g, "sda");
+        assert_eq!(d.metric("utilization_percent"), pending().as_ref());
+        assert_eq!(
+            d.metric("queue_depth"),
+            Some(&Metric::unavailable(Unavailable::CounterReset))
+        );
+    }
 }
