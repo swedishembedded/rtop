@@ -261,3 +261,306 @@ impl Collector for CpuCollector {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::support_tests::{host, na, sample, try_sample};
+    use rtop_core::SystemGraph;
+    use rtop_linux::{KernelError, MemoryKernelFs};
+    use std::sync::Arc;
+
+    /// `/proc/stat` with the aggregate line and one line per `(cpu, times)`.
+    fn stat(total: &str, cpus: &[(u32, &str)], tail: &str) -> String {
+        let mut s = format!("cpu  {total}\n");
+        for (i, t) in cpus {
+            s += &format!("cpu{i} {t}\n");
+        }
+        s + tail
+    }
+
+    /// `(source, target)` of every `Contains` edge, sorted.
+    fn contains(g: &SystemGraph) -> Vec<(String, String)> {
+        let mut v: Vec<_> = g
+            .edges_of(EdgeKind::Contains)
+            .map(|e| (e.key.source.to_string(), e.key.target.to_string()))
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn collector(fs: &Arc<MemoryKernelFs>) -> CpuCollector {
+        CpuCollector::new(Env::simulated(fs.clone(), Arc::default()))
+    }
+
+    fn cpu(g: &SystemGraph, i: u32) -> &rtop_core::Node {
+        g.node(&EntityId::new(EntityKind::LogicalCpu, i)).unwrap()
+    }
+
+    fn topology(fs: &MemoryKernelFs, cpu: u32, package: u32, core: u32) {
+        let t = format!("/sys/devices/system/cpu/cpu{cpu}/topology");
+        fs.file(&format!("{t}/physical_package_id"), format!("{package}\n"))
+            .file(&format!("{t}/core_id"), format!("{core}\n"));
+    }
+
+    #[test]
+    fn utilisation_is_the_share_of_the_ticks_between_two_samples() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        let times = "100 10 100 770 0 10 10 0";
+        fs.file("/proc/stat", stat(times, &[(0, times)], ""));
+        let mut c = collector(&fs);
+        let g = sample(&mut c, 1);
+        let keys = [
+            "cpu_usage_percent",
+            "cpu_user_percent",
+            "cpu_system_percent",
+            "cpu_iowait_percent",
+            "cpu_steal_percent",
+        ];
+        for key in keys {
+            assert_eq!(
+                host(&g).metric(key).copied(),
+                na(Unavailable::Pending),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            cpu(&g, 0).metric("cpu_usage_percent").copied(),
+            na(Unavailable::Pending)
+        );
+        // Over 200 ticks: user 60 + nice 20, system 30 + irq 5 + softirq 5,
+        // steal 10 (all busy, 130), iowait 20 and idle 50.
+        let times = "160 30 130 820 20 15 15 10";
+        fs.file("/proc/stat", stat(times, &[(0, times)], ""));
+        let g = sample(&mut c, 2);
+        assert_eq!(
+            keys.map(|k| host(&g).f64(k)),
+            [Some(65.0), Some(40.0), Some(20.0), Some(10.0), Some(5.0)]
+        );
+        assert_eq!(cpu(&g, 0).f64("cpu_usage_percent"), Some(65.0));
+    }
+
+    #[test]
+    fn an_interval_without_ticks_or_with_counters_going_back_has_no_utilisation() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        let times = "100 0 100 800 0 0 0 0";
+        fs.file("/proc/stat", stat(times, &[], ""));
+        let mut c = collector(&fs);
+        sample(&mut c, 1);
+        let g = sample(&mut c, 2);
+        assert_eq!(
+            host(&g).metric("cpu_usage_percent").copied(),
+            na(Unavailable::Pending),
+            "no tick passed"
+        );
+        fs.file("/proc/stat", stat("200 0 100 800 50 0 0 0", &[], ""));
+        assert_eq!(
+            host(&sample(&mut c, 3)).f64("cpu_usage_percent"),
+            Some(100.0 * 100.0 / 150.0)
+        );
+        // The total moves forward but iowait went back: no share can be
+        // told honestly.
+        fs.file("/proc/stat", stat("300 0 100 850 40 0 0 0", &[], ""));
+        assert_eq!(
+            host(&sample(&mut c, 4)).metric("cpu_user_percent").copied(),
+            na(Unavailable::Pending)
+        );
+        fs.file("/proc/stat", stat("10 0 10 80 0 0 0 0", &[], ""));
+        assert_eq!(
+            host(&sample(&mut c, 5))
+                .metric("cpu_usage_percent")
+                .copied(),
+            na(Unavailable::Pending),
+            "everything went back"
+        );
+    }
+
+    #[test]
+    fn kernel_rates_the_model_and_blocked_tasks_are_published_when_present() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        let kernel = |n: u64| {
+            format!(
+                "ctxt {}\nintr {} 1 2 3\nprocesses {}\nprocs_blocked 4\n",
+                1000 * n,
+                500 * n,
+                10 * n
+            )
+        };
+        fs.file("/proc/stat", stat("1 0 1 8 0 0 0 0", &[], &kernel(1)))
+            .file(
+                "/proc/cpuinfo",
+                "processor\t: 0\nvendor_id\t: DemoVendor\nmodel name\t: Demo CPU @ 3.00GHz\n",
+            );
+        let mut c = collector(&fs);
+        let g = sample(&mut c, 1);
+        assert_eq!(host(&g).text("cpu_model"), Some("Demo CPU @ 3.00GHz"));
+        assert_eq!(host(&g).f64("procs_blocked"), Some(4.0));
+        assert_eq!(host(&g).f64("logical_cpus"), Some(0.0));
+        assert_eq!(
+            host(&g).metric("forks_per_second").copied(),
+            na(Unavailable::Pending)
+        );
+        fs.file("/proc/stat", stat("2 0 2 16 0 0 0 0", &[], &kernel(3)));
+        let g = sample(&mut c, 3);
+        assert_eq!(
+            [
+                "context_switches_per_second",
+                "interrupts_per_second",
+                "forks_per_second"
+            ]
+            .map(|k| host(&g).f64(k)),
+            [Some(1000.0), Some(500.0), Some(10.0)]
+        );
+    }
+
+    #[test]
+    fn what_the_kernel_does_not_report_is_absent_or_unsupported() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        fs.file("/proc/stat", stat("1 0 1 8 0 0 0 0", &[], ""))
+            // An architecture whose cpuinfo has no "model name".
+            .file("/proc/cpuinfo", "processor\t: 0\nBogoMIPS\t: 48.00\n");
+        let g = sample(&mut collector(&fs), 1);
+        let h = host(&g);
+        assert_eq!(h.text("cpu_model"), None);
+        assert!(h.metric("procs_blocked").is_none());
+        for key in [
+            "context_switches_per_second",
+            "interrupts_per_second",
+            "forks_per_second",
+        ] {
+            assert_eq!(
+                h.metric(key).copied(),
+                na(Unavailable::Unsupported),
+                "{key}"
+            );
+        }
+        fs.remove("/proc/cpuinfo");
+        assert_eq!(
+            host(&sample(&mut collector(&fs), 1)).text("cpu_model"),
+            None
+        );
+    }
+
+    #[test]
+    fn the_cpu_table_is_required_and_needs_its_aggregate_line() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        let e = try_sample(&mut collector(&fs), 1).unwrap_err();
+        assert_eq!(e.reason, Unavailable::Unsupported);
+        fs.fail("/proc/stat", KernelError::PermissionDenied);
+        let e = try_sample(&mut collector(&fs), 1).unwrap_err();
+        assert_eq!(e.reason, Unavailable::PermissionDenied);
+        fs.file("/proc/stat", "ctxt 5\n");
+        let e = try_sample(&mut collector(&fs), 1).unwrap_err();
+        assert_eq!(
+            (e.reason, e.detail.as_str()),
+            (Unavailable::InvalidData, "/proc/stat has no cpu line")
+        );
+    }
+
+    #[test]
+    fn topology_frequency_and_core_types_come_from_sysfs() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        let t = "10 0 10 80 0 0 0 0";
+        // Sparse numbering: CPU 1 is offline. CPU 5 has no topology files.
+        fs.file("/proc/stat", stat(t, &[(0, t), (2, t), (3, t), (5, t)], ""));
+        topology(&fs, 0, 0, 0);
+        topology(&fs, 2, 0, 0);
+        topology(&fs, 3, 0, 8);
+        // The core id file exists, the package id does not.
+        fs.file("/sys/devices/system/cpu/cpu5/topology/core_id", "1\n");
+        fs.file("/sys/devices/cpu_core/cpus", "0,2\n")
+            .file("/sys/devices/cpu_atom/cpus", "3-4\n")
+            .file(
+                "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq",
+                "3200000\n",
+            );
+        let g = sample(&mut collector(&fs), 1);
+        assert_eq!(host(&g).f64("logical_cpus"), Some(4.0));
+        assert_eq!(
+            cpu(&g, 0).metric("frequency_mhz").map(|m| m.as_f64()),
+            Some(Some(3200.0))
+        );
+        assert_eq!(
+            cpu(&g, 2).metric("frequency_mhz").copied(),
+            na(Unavailable::Unsupported)
+        );
+        assert_eq!(
+            [0, 2, 3, 5].map(|i| cpu(&g, i).text("core_type")),
+            [
+                Some("performance"),
+                Some("performance"),
+                Some("efficiency"),
+                None
+            ]
+        );
+        let core = |id: &str| {
+            g.node(&EntityId::new(EntityKind::CpuCore, id))
+                .unwrap_or_else(|| panic!("core {id}"))
+        };
+        assert_eq!(core("0.0").text("core_type"), Some("performance"));
+        assert_eq!(core("0.8").text("core_type"), Some("efficiency"));
+        assert_eq!(g.nodes_of(EntityKind::CpuCore).count(), 2);
+        assert_eq!(g.nodes_of(EntityKind::CpuPackage).count(), 1);
+        assert_eq!(
+            contains(&g),
+            [
+                ("cpu_core:0.0", "cpu:0"),
+                ("cpu_core:0.0", "cpu:2"),
+                ("cpu_core:0.8", "cpu:3"),
+                ("cpu_package:0", "cpu_core:0.0"),
+                ("cpu_package:0", "cpu_core:0.8"),
+                ("host:local", "cpu_package:0"),
+            ]
+            .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        );
+    }
+
+    #[test]
+    fn topology_is_cached_and_refreshed_on_a_change_of_cpus_or_after_thirty_passes() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        let t = "10 0 10 80 0 0 0 0";
+        fs.file("/proc/stat", stat(t, &[(0, t)], ""));
+        topology(&fs, 0, 0, 0);
+        let mut c = collector(&fs);
+        let core_of_cpu = |g: &SystemGraph| {
+            contains(g)
+                .into_iter()
+                .find(|(_, cpu)| cpu == "cpu:0")
+                .unwrap()
+                .0
+        };
+        assert_eq!(core_of_cpu(&sample(&mut c, 1)), "cpu_core:0.0");
+        topology(&fs, 0, 0, 7);
+        // Passes 2 to 31 still show what was read on the first.
+        for pass in 2..=31 {
+            assert_eq!(core_of_cpu(&sample(&mut c, pass)), "cpu_core:0.0", "{pass}");
+        }
+        assert_eq!(core_of_cpu(&sample(&mut c, 32)), "cpu_core:0.7");
+        // A CPU coming online is discovered at once.
+        topology(&fs, 0, 0, 9);
+        topology(&fs, 1, 0, 9);
+        fs.file("/proc/stat", stat(t, &[(0, t), (1, t)], ""));
+        assert_eq!(core_of_cpu(&sample(&mut c, 33)), "cpu_core:0.9");
+    }
+
+    #[test]
+    fn a_cpu_that_goes_offline_loses_its_baseline() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        let t0 = "100 0 100 800 0 0 0 0";
+        fs.file("/proc/stat", stat(t0, &[(0, t0), (1, t0)], ""));
+        let mut c = collector(&fs);
+        sample(&mut c, 1);
+        fs.file("/proc/stat", stat(t0, &[(0, t0)], ""));
+        sample(&mut c, 2);
+        // CPU 1 returns with counters that look like a continuation of the
+        // old ones; without a baseline its first reading has no rate.
+        let t1 = "150 0 150 900 0 0 0 0";
+        fs.file("/proc/stat", stat(t1, &[(0, t1), (1, t1)], ""));
+        let g = sample(&mut c, 3);
+        assert_eq!(
+            cpu(&g, 1).metric("cpu_usage_percent").copied(),
+            na(Unavailable::Pending)
+        );
+        assert_eq!(cpu(&g, 0).f64("cpu_usage_percent"), Some(50.0));
+    }
+}
