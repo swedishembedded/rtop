@@ -16,6 +16,7 @@ use rtop_core::counter::{CounterWidth, RateTracker};
 use rtop_core::{CollectorId, EntityId, EntityKind, Metric, NodeUpdate, Scope, Unavailable};
 use rtop_linux::KernelError;
 
+use crate::totals::PairTotal;
 use crate::{Collector, CollectorError, Descriptor, Env, Isolation, Sample, SampleContext};
 
 pub const ID: CollectorId = CollectorId("firewall");
@@ -59,7 +60,8 @@ impl Collector for FirewallCollector {
         let mut patch = ctx
             .patch(ID)
             .complete(Scope::Nodes(EntityKind::FirewallRule));
-        let (mut pps, mut drop_pps, mut counted) = (0.0, 0.0, 0u64);
+        // All packets and dropped packets per second.
+        let (mut totals, mut counted) = (PairTotal::default(), 0u64);
         self.rates.begin();
         for r in rules.iter().take(MAX_RULES) {
             let key = format!("{}/{}/{}/{}", r.family, r.table, r.chain, r.handle);
@@ -91,12 +93,12 @@ impl Collector for FirewallCollector {
                     let b = self
                         .rates
                         .metric((key, true), bytes, ctx.now, CounterWidth::Bits64);
-                    if let Some(v) = p.as_f64() {
-                        pps += v;
-                        if verdict == "drop" {
-                            drop_pps += v;
-                        }
-                    }
+                    let dropped = if verdict == "drop" {
+                        p
+                    } else {
+                        Metric::f64(0.0)
+                    };
+                    totals.add(&p, &dropped);
                     n.push_metric("packets_total", Metric::u64(packets));
                     n.push_metric("bytes_total", Metric::u64(bytes));
                     n.push_metric("packets_per_second", p);
@@ -117,19 +119,17 @@ impl Collector for FirewallCollector {
             patch.node(n);
         }
         self.rates.sweep();
-        let counted_metric = |v: f64| {
-            if counted > 0 {
-                Metric::f64(v)
-            } else {
-                Metric::unavailable(Unavailable::NotMeasurable)
-            }
+        // Without a counted rule, traffic cannot be measured at all.
+        let [pps, drop_pps] = match counted {
+            0 => [Metric::unavailable(Unavailable::NotMeasurable); 2],
+            _ => totals.metrics(),
         };
         patch.node(
             NodeUpdate::new(EntityKind::Host, EntityId::host())
                 .metric("firewall_rules", Metric::u64(rules.len() as u64))
                 .metric("firewall_counted_rules", Metric::u64(counted))
-                .metric("firewall_packets_per_second", counted_metric(pps))
-                .metric("firewall_drop_packets_per_second", counted_metric(drop_pps)),
+                .metric("firewall_packets_per_second", pps)
+                .metric("firewall_drop_packets_per_second", drop_pps),
         );
         let degraded = (rules.len() > MAX_RULES)
             .then(|| format!("only the first {MAX_RULES} rules are tracked"));
@@ -307,7 +307,25 @@ mod tests {
                 .copied(),
             na(Unavailable::CounterReset)
         );
-        assert_eq!(host(&g).f64("firewall_packets_per_second"), Some(0.0));
+        // An unknown rate is not a zero in the host totals.
+        assert_eq!(
+            host(&g).metric("firewall_packets_per_second").copied(),
+            na(Unavailable::Pending)
+        );
+    }
+
+    #[test]
+    fn host_totals_wait_for_a_known_rate() {
+        let (_, mut c) = setup(vec![rule(5, Some((5, 5)), Some("drop"))]);
+        let h = host(&sample(&mut c, 1)).clone();
+        assert_eq!(
+            [
+                h.metric("firewall_packets_per_second").copied(),
+                h.metric("firewall_drop_packets_per_second").copied()
+            ],
+            [na(Unavailable::Pending); 2]
+        );
+        assert_eq!(h.f64("firewall_counted_rules"), Some(1.0));
     }
 
     #[test]

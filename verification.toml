@@ -65,11 +65,11 @@ panics = 23
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 8860
-decisions = 378
-conditions = 444
-cyclomatic = 1188
-cognitive = 1112
+lines = 8858
+decisions = 376
+conditions = 442
+cyclomatic = 1187
+cognitive = 1107
 duplicate_tokens = 2416
 panics = 100
 unsafe_blocks = 0
@@ -329,15 +329,6 @@ cyclomatic = 10
 cognitive = 20
 nesting = 4
 statements = 35
-conditions = 1
-params = 1
-
-[[allow.function]]
-id = "rtop_collectors::firewall::<FirewallCollector as Collector>::sample"
-cyclomatic = 9
-cognitive = 18
-nesting = 4
-statements = 32
 conditions = 1
 params = 1
 
