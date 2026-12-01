@@ -19,3 +19,9 @@ decision = "rtop_runtime::Runtime::dispatch#if:91ec3f9f"
 category = "environment"
 reason = "try_send fails only when the worker thread never started: the request slot is empty whenever no request is in flight."
 evidence = "Coupled to the thread-creation exception above; a request that cannot be sent leaves the collector idle and retried each interval."
+
+[[exception]]
+decision = "rtop_core::history::HistoryStore::push#if:90e4b227"
+category = "infeasible"
+reason = "The oldest series is looked up only when the store is full, and it holds at least one series (max_series >= 1), so the lookup always finds one."
+evidence = "history tests: eviction of the least recently updated series at the budget, update of an existing series without eviction."

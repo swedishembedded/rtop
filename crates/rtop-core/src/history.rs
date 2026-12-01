@@ -27,7 +27,8 @@ pub struct Bucket {
 }
 
 impl Bucket {
-    fn from_samples(samples: impl Iterator<Item = Option<f64>>) -> Option<Bucket> {
+    /// The summary of a full batch of samples.
+    fn from_samples(samples: impl Iterator<Item = Option<f64>>) -> Bucket {
         let (mut min, mut max, mut sum, mut count, mut gaps) =
             (f64::INFINITY, f64::NEG_INFINITY, 0.0, 0u32, 0u32);
         for s in samples {
@@ -41,27 +42,24 @@ impl Bucket {
                 None => gaps += 1,
             }
         }
-        if count == 0 && gaps == 0 {
-            return None;
-        }
         if count == 0 {
-            return Some(Bucket {
+            return Bucket {
                 min: f64::NAN,
                 max: f64::NAN,
                 mean: f64::NAN,
                 count,
                 gaps,
-            });
+            };
         }
         // Clamp guards against float rounding putting the mean outside [min, max].
         let mean = (sum / f64::from(count)).clamp(min, max);
-        Some(Bucket {
+        Bucket {
             min,
             max,
             mean,
             count,
             gaps,
-        })
+        }
     }
 }
 
@@ -101,14 +99,14 @@ impl TieredSeries {
         }
         self.live.push_back(sample);
         self.pending.push(sample);
-        if self.pending.len() >= self.factor
-            && let Some(b) = Bucket::from_samples(self.pending.drain(..))
-            && self.coarse_capacity > 0
-        {
-            if self.coarse.len() == self.coarse_capacity {
-                self.coarse.pop_front();
+        if self.pending.len() >= self.factor {
+            let b = Bucket::from_samples(self.pending.drain(..));
+            if self.coarse_capacity > 0 {
+                if self.coarse.len() == self.coarse_capacity {
+                    self.coarse.pop_front();
+                }
+                self.coarse.push_back(b);
             }
-            self.coarse.push_back(b);
         }
         self.last_update = at;
     }
@@ -228,11 +226,10 @@ mod tests {
 
     #[test]
     fn bucket_summarises_values_and_counts_gaps() {
-        assert_eq!(Bucket::from_samples(std::iter::empty()), None);
-        let all_gaps = Bucket::from_samples([None, None].into_iter()).unwrap();
+        let all_gaps = Bucket::from_samples([None, None].into_iter());
         assert_eq!((all_gaps.count, all_gaps.gaps), (0, 2));
         assert!(all_gaps.min.is_nan() && all_gaps.max.is_nan() && all_gaps.mean.is_nan());
-        let mixed = Bucket::from_samples([Some(2.0), None, Some(6.0)].into_iter()).unwrap();
+        let mixed = Bucket::from_samples([Some(2.0), None, Some(6.0)].into_iter());
         assert_eq!(
             mixed,
             Bucket {
@@ -243,7 +240,7 @@ mod tests {
                 gaps: 1
             }
         );
-        let no_gaps = Bucket::from_samples([Some(3.0)].into_iter()).unwrap();
+        let no_gaps = Bucket::from_samples([Some(3.0)].into_iter());
         assert_eq!((no_gaps.count, no_gaps.gaps), (1, 0));
     }
 

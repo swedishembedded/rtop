@@ -108,4 +108,4 @@ path = "crates/rtop-app/src/reducer/mod.rs"
 lines = 1400
 [[allow.large_file]]
 path = "crates/rtop-core/src/graph.rs"
-lines = 889
+lines = 885

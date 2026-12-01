@@ -60,35 +60,27 @@ impl From<RateError> for Unavailable {
 
 /// Delta between two observations, honouring wraparound for 32-bit counters.
 ///
-/// A decrease of a 32-bit counter is accepted as one wrap only when the
-/// previous value was in the upper half of the range and the implied delta is
-/// below half the range; anything else is a reset. 64-bit counters never wrap
-/// in practice, so a decrease is always a reset.
+/// A decrease of a counter that wraps (at 2^32, or at a stated range) is
+/// accepted as one wrap only when the implied delta, what was left to the
+/// range plus the new value, is below half the range; anything else is a
+/// reset. That bound also means the previous value was in the upper half.
+/// 64-bit counters never wrap in practice, so a decrease is always a reset.
 pub fn counter_delta(prev: u64, cur: u64, width: CounterWidth) -> Result<u64, RateError> {
     if cur >= prev {
         return Ok(cur - prev);
     }
-    match width {
-        CounterWidth::Bits64 => Err(RateError::Reset),
-        // As for 32 bits: a wrap only when it implies less than half a range.
-        CounterWidth::WrapsAt(max) => max
-            .checked_sub(prev)
-            .map(|rest| rest.saturating_add(cur))
-            .filter(|delta| prev >= max / 2 && *delta < max / 2)
-            .ok_or(RateError::Reset),
-        CounterWidth::Bits32 => {
-            const RANGE: u64 = 1 << 32;
-            if prev >= RANGE || cur >= RANGE || prev < RANGE / 2 {
-                return Err(RateError::Reset);
-            }
-            let delta = RANGE - prev + cur;
-            if delta < RANGE / 2 {
-                Ok(delta)
-            } else {
-                Err(RateError::Reset)
-            }
-        }
-    }
+    let range = match width {
+        CounterWidth::Bits64 => return Err(RateError::Reset),
+        CounterWidth::WrapsAt(max) => max,
+        // A 32-bit counter never holds 2^32 itself.
+        CounterWidth::Bits32 if prev < 1 << 32 => 1 << 32,
+        CounterWidth::Bits32 => return Err(RateError::Reset),
+    };
+    range
+        .checked_sub(prev)
+        .map(|rest| rest.saturating_add(cur))
+        .filter(|delta| *delta < range / 2)
+        .ok_or(RateError::Reset)
 }
 
 /// Per-second rate between two samples.
@@ -281,6 +273,7 @@ mod tests {
         assert_eq!(counter_delta(7, 9, w), Ok(2));
         // Values outside the 32-bit range cannot be a 32-bit counter.
         assert_eq!(counter_delta(RANGE + 5, 3, w), Err(RateError::Reset));
+        assert_eq!(counter_delta(RANGE, 3, w), Err(RateError::Reset));
         // Smallest accepted previous value and the largest accepted delta.
         assert_eq!(counter_delta(RANGE - 1, 0, w), Ok(1));
         assert_eq!(counter_delta(HALF + 1, 0, w), Ok(HALF - 1));

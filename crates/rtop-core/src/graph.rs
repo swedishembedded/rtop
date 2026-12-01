@@ -544,10 +544,6 @@ impl SystemGraph {
                     contributors: BTreeMap::new(),
                 }
             });
-            if node.kind != upd.kind {
-                rejected += 1;
-                continue;
-            }
             node.contributors.insert(src, seq);
             node.last_seen = node.last_seen.max(at);
             for (k, v) in upd.attrs {
