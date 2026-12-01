@@ -430,21 +430,7 @@ pub fn overview(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
     let all = cards(c);
     let (w, h) = (area.width, area.height);
     if w < 60 || h < 18 {
-        // Compact: one summary line per resource, then the table.
-        let lines: Vec<Line<'static>> = all
-            .iter()
-            .take(4)
-            .map(|k| {
-                Line::from(vec![
-                    Span::styled(format!("{:<8}", k.title), theme::dim()),
-                    Span::styled(k.value.clone(), Style::default().fg(k.value_color)),
-                ])
-            })
-            .collect();
-        let n = lines.len() as u16;
-        let r = rows(area, [Constraint::Length(n), Constraint::Min(3)]);
-        f.render_widget(Paragraph::new(lines), r[0]);
-        return panel_table(f, r[1], c, 0, hits);
+        return compact(f, area, c, &all, hits);
     }
     let per_row: usize = if w >= 100 { 4 } else { 2 };
     let card_h: u16 = if h >= 40 {
@@ -458,7 +444,6 @@ pub fn overview(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
     let card_rows = (all.len().div_ceil(per_row))
         .min(max_rows)
         .min(CARD_ROW_IDS.len() + 1);
-    let shown = card_rows * per_row;
     let mut constraints: Vec<Constraint> =
         (0..card_rows).map(|_| Constraint::Length(card_h)).collect();
     // Boundaries: between card rows, below the cards, above the table.
@@ -479,36 +464,18 @@ pub fn overview(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
     } else {
         &CARD_COL_IDS_2
     };
-    for (row, chunk) in all
-        .into_iter()
-        .take(shown)
-        .collect::<Vec<_>>()
-        .chunks_mut(per_row)
-        .enumerate()
-    {
+    let mut shown = all.into_iter().take(card_rows * per_row);
+    for &row in &r[..card_rows] {
         let cells = resizable(
             Axis::Horizontal,
-            r[row],
+            row,
             (0..per_row).map(|_| Constraint::Ratio(1, per_row as u32)),
             col_ids,
             c.s,
             hits,
         );
-        for (i, k) in chunk.iter_mut().enumerate() {
-            let k = std::mem::replace(
-                k,
-                Card {
-                    view: View::Overview,
-                    title: "",
-                    value: String::new(),
-                    value_color: theme::TEXT,
-                    lanes: false,
-                    series: Vec::new(),
-                    series_max: 0.0,
-                    lines: Vec::new(),
-                },
-            );
-            card(f, cells[i], k, hits);
+        for (&cell, k) in cells.iter().zip(shown.by_ref().take(per_row)) {
+            card(f, cell, k, hits);
         }
     }
     let mut next = card_rows;
@@ -539,6 +506,26 @@ pub fn overview(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
     } else {
         panel_table(f, bottom, c, 0, hits);
     }
+}
+
+/// For small terminals: one summary line per resource, then the table.
+fn compact(f: &mut Frame, area: Rect, c: &Ctx<'_>, all: &[Card], hits: &mut HitMap) {
+    let lines: Vec<Line<'static>> = all
+        .iter()
+        .take(4)
+        .map(|k| {
+            Line::from(vec![
+                Span::styled(format!("{:<8}", k.title), theme::dim()),
+                Span::styled(k.value.clone(), Style::default().fg(k.value_color)),
+            ])
+        })
+        .collect();
+    let r = rows(
+        area,
+        [Constraint::Length(lines.len() as u16), Constraint::Min(3)],
+    );
+    f.render_widget(Paragraph::new(lines), r[0]);
+    panel_table(f, r[1], c, 0, hits);
 }
 
 /// Emergency layout: a minimal summary and the process table, nothing that
