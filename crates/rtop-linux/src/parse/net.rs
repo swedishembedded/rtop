@@ -254,4 +254,323 @@ mod tests {
             let _ = snmp(&s);
         }
     }
+
+    fn counters(n: usize) -> String {
+        (1..=n).map(|i| i.to_string()).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn net_dev_maps_receive_and_transmit_columns() {
+        let d = &net_dev(&format!("eth0: {}\n", counters(16)))[0];
+        assert_eq!(
+            [
+                d.rx_bytes,
+                d.rx_packets,
+                d.rx_errors,
+                d.rx_dropped,
+                d.tx_bytes,
+                d.tx_packets,
+                d.tx_errors,
+                d.tx_dropped
+            ],
+            [1, 2, 3, 4, 9, 10, 11, 12]
+        );
+        assert_eq!(d.name, "eth0");
+    }
+
+    #[test]
+    fn net_dev_tolerates_padding_extra_columns_and_bad_lines() {
+        // Long names run into the first counter; no separating space.
+        let run_together = &net_dev(&format!("veth0123456789:{}\n", counters(16)))[0];
+        assert_eq!(
+            (run_together.name.as_str(), run_together.rx_bytes),
+            ("veth0123456789", 1)
+        );
+        let extra = net_dev(&format!("  lo: {} 99\n", counters(17)));
+        assert_eq!((extra[0].name.as_str(), extra[0].tx_dropped), ("lo", 12));
+        let t = format!(
+            "hdr: not numbers\neth0: {}\nno colon {}\neth1: {} x 16\neth2: {}\n: {}\n",
+            counters(15),
+            counters(16),
+            counters(15),
+            counters(16),
+            counters(16)
+        );
+        let names: Vec<_> = net_dev(&t).into_iter().map(|d| d.name).collect();
+        assert_eq!(names, ["eth2", ""]);
+        assert!(net_dev("").is_empty());
+        // A counter beyond u64 ends the numeric run, leaving too few columns.
+        assert!(net_dev(&format!("eth0: {} 18446744073709551616", counters(15))).is_empty());
+    }
+
+    #[test]
+    fn tcp_states_follow_the_kernel_numbering() {
+        let names = [
+            "unknown",
+            "established",
+            "syn_sent",
+            "syn_recv",
+            "fin_wait1",
+            "fin_wait2",
+            "time_wait",
+            "close",
+            "close_wait",
+            "last_ack",
+            "listen",
+            "closing",
+            "new_syn_recv",
+            "unknown",
+        ];
+        for (state, name) in names.iter().enumerate() {
+            assert_eq!(tcp_state_name(state as u8), *name, "{state}");
+        }
+        assert_eq!(tcp_state_name(255), "unknown");
+    }
+
+    const INET_HEADER: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+
+    fn inet_row(
+        local: &str,
+        remote: &str,
+        st: &str,
+        queues: &str,
+        uid: &str,
+        inode: &str,
+    ) -> String {
+        format!("   0: {local} {remote} {st} {queues} 00:00000000 00000000 {uid} 0 {inode} 1 0\n")
+    }
+
+    #[test]
+    fn inet_rows_map_every_field() {
+        let t = format!(
+            "{INET_HEADER}{}",
+            inet_row(
+                "0100007F:1538",
+                "0200A8C0:01BB",
+                "01",
+                "0000001F:000000A0",
+                "1000",
+                "424242"
+            )
+        );
+        let r = &inet_table(&t)[0];
+        assert_eq!(r.local, "127.0.0.1:5432".parse().unwrap());
+        assert_eq!(r.remote, "192.168.0.2:443".parse().unwrap());
+        assert_eq!((r.state, r.tx_queue, r.rx_queue), (1, 0x1f, 0xa0));
+        assert_eq!((r.uid, r.inode), (1000, 424_242));
+    }
+
+    #[test]
+    fn inet_v6_words_are_decoded_independently() {
+        let local = "B80D0120000000000000000001000000";
+        let remote = "00000000000000000000000000000000";
+        let t = format!(
+            "{INET_HEADER}{}",
+            inet_row(
+                &format!("{local}:01BB"),
+                &format!("{remote}:0000"),
+                "0A",
+                "0:0",
+                "0",
+                "1"
+            )
+        );
+        // Only little-endian hosts print words this way.
+        let r = &inet_table(&t)[0];
+        assert_eq!(r.local, "[2001:db8::1]:443".parse().unwrap());
+        assert!(r.remote.ip().is_unspecified());
+    }
+
+    #[test]
+    fn inet_table_skips_the_header_and_bad_rows() {
+        let ok = inet_row("0100007F:0050", "00000000:0000", "0A", "0:0", "0", "5");
+        let bad_rows = [
+            // too few columns
+            "   0: 0100007F:0050 00000000:0000 0A 0:0 00:0 0 0 0\n".to_owned(),
+            inet_row("0100007F", "00000000:0000", "0A", "0:0", "0", "5"),
+            inet_row("0100007F:0050", "00000000", "0A", "0:0", "0", "5"),
+            inet_row("0100007:0050", "00000000:0000", "0A", "0:0", "0", "5"),
+            inet_row("0100007F00:0050", "00000000:0000", "0A", "0:0", "0", "5"),
+            inet_row("0100007G:0050", "00000000:0000", "0A", "0:0", "0", "5"),
+            inet_row("0100007F:10000", "00000000:0000", "0A", "0:0", "0", "5"),
+            inet_row("0100007F:zz", "00000000:0000", "0A", "0:0", "0", "5"),
+            inet_row(
+                &format!("{}:0050", "0".repeat(31)),
+                "00000000:0000",
+                "0A",
+                "0:0",
+                "0",
+                "5",
+            ),
+            inet_row(
+                &format!("{}G:0050", "0".repeat(31)),
+                "00000000:0000",
+                "0A",
+                "0:0",
+                "0",
+                "5",
+            ),
+            inet_row("0100007F:0050", "00000000:0000", "100", "0:0", "0", "5"),
+            inet_row("0100007F:0050", "00000000:0000", "xx", "0:0", "0", "5"),
+            inet_row("0100007F:0050", "00000000:0000", "0A", "00", "0", "5"),
+            inet_row("0100007F:0050", "00000000:0000", "0A", "x:0", "0", "5"),
+            inet_row("0100007F:0050", "00000000:0000", "0A", "0:x", "0", "5"),
+            inet_row("0100007F:0050", "00000000:0000", "0A", "0:0", "-1", "5"),
+            inet_row(
+                "0100007F:0050",
+                "00000000:0000",
+                "0A",
+                "0:0",
+                "4294967296",
+                "5",
+            ),
+            inet_row("0100007F:0050", "00000000:0000", "0A", "0:0", "0", "x"),
+            // 33 bytes of non-ASCII: a word boundary falls inside a character.
+            inet_row(
+                &format!("0{}0:0050", "é".repeat(15)),
+                "00000000:0000",
+                "0A",
+                "0:0",
+                "0",
+                "5",
+            ),
+        ];
+        for bad in &bad_rows {
+            let t = format!("{INET_HEADER}{bad}{ok}");
+            assert_eq!(inet_table(&t).len(), 1, "{bad:?}");
+        }
+        // Ten columns end at the inode; trailing columns are optional.
+        let minimal = "   0: 0100007F:0050 00000000:0000 0A 0:0 00:0 0 0 0 5\n";
+        assert_eq!(inet_table(&format!("{INET_HEADER}{minimal}"))[0].inode, 5);
+        // The first line is always a header, even when it looks like a row.
+        assert!(inet_table(&ok).is_empty());
+        assert!(inet_table("").is_empty());
+        assert_eq!(inet_table(&format!("{INET_HEADER}\n\n{ok}")).len(), 1);
+    }
+
+    const UNIX_HEADER: &str = "Num       RefCount Protocol Flags    Type St Inode Path\n";
+
+    #[test]
+    fn unix_rows_map_every_field() {
+        let t = format!(
+            "{UNIX_HEADER}0000000000000000: 00000002 00000000 00010000 0005 03 77777 /run/x.sock\n"
+        );
+        assert_eq!(
+            unix_table(&t),
+            [UnixRow {
+                inode: 77_777,
+                sock_type: 5,
+                state: 3,
+                listening: true,
+                path: "/run/x.sock".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn unix_listening_is_the_accept_connection_flag() {
+        for (flags, listening) in [
+            ("00010000", true),
+            ("00010001", true),
+            ("FFFFFFFF", true),
+            ("00000000", false),
+            ("00000001", false),
+            ("00008000", false),
+            ("0000FFFF", false),
+            ("00020000", false),
+            ("FFFEFFFF", false),
+        ] {
+            let t = format!("{UNIX_HEADER}0: 00000002 00000000 {flags} 0001 01 12345\n");
+            assert_eq!(unix_table(&t)[0].listening, listening, "{flags}");
+        }
+    }
+
+    #[test]
+    fn unix_paths_keep_inner_spaces_and_drop_padding() {
+        for (tail, path) in [
+            ("", ""),
+            (" ", ""),
+            ("   ", ""),
+            (" /a b/c d", "/a b/c d"),
+            (" /tmp/x  ", "/tmp/x"),
+            ("  /tmp/x", "/tmp/x"),
+            (" @abstract", "@abstract"),
+        ] {
+            let t = format!("{UNIX_HEADER}0: 00000002 00000000 00000000 0001 01 12345{tail}\n");
+            let u = unix_table(&t);
+            assert_eq!(u.len(), 1, "{tail:?}");
+            assert_eq!(u[0].path, path, "{tail:?}");
+        }
+    }
+
+    #[test]
+    fn unix_table_skips_the_header_and_bad_rows() {
+        let ok = "0: 00000002 00000000 00000000 0001 01 12345 /x\n";
+        for bad in [
+            "0: 00000002 00000000 00000000 0001 01\n",
+            "0: 00000002 00000000 zz 0001 01 12345\n",
+            "0: 00000002 00000000 100000000 0001 01 12345\n",
+            "0: 00000002 00000000 00000000 zz 01 12345\n",
+            "0: 00000002 00000000 00000000 10000 01 12345\n",
+            "0: 00000002 00000000 00000000 0001 zz 12345\n",
+            "0: 00000002 00000000 00000000 0001 100 12345\n",
+            "0: 00000002 00000000 00000000 0001 01 x\n",
+            "0: 00000002 00000000 00000000 0001 01 -1\n",
+            "\n",
+        ] {
+            let t = format!("{UNIX_HEADER}{bad}{ok}");
+            assert_eq!(unix_table(&t).len(), 1, "{bad:?}");
+        }
+        assert!(unix_table(ok).is_empty());
+        assert!(unix_table("").is_empty());
+    }
+
+    #[test]
+    fn unix_types_are_named() {
+        for (t, name) in [
+            (1, "stream"),
+            (2, "dgram"),
+            (5, "seqpacket"),
+            (0, "unknown"),
+            (3, "unknown"),
+            (4, "unknown"),
+            (6, "unknown"),
+            (u16::MAX, "unknown"),
+        ] {
+            assert_eq!(unix_type_name(t), name, "{t}");
+        }
+    }
+
+    #[test]
+    fn snmp_keeps_signed_values_and_skips_unusable_pairs() {
+        let t = "Ip: Forwarding DefaultTTL\n\
+                 Ip: 1 64\n\
+                 Tcp: MaxConn RtoMin\n\
+                 Tcp: -1 200\n\
+                 Udp: InDatagrams\n\
+                 Tcp: 5\n\
+                 Icmp: InMsgs OutMsgs\n\
+                 Icmp: 3\n\
+                 Raw: A B\n\
+                 Raw: 7 x\n\
+                 NoColon here\n\
+                 NoColon 1\n\
+                 Big: V W\n\
+                 Big: 9223372036854775808 9223372036854775807\n\
+                 Dangling: A\n";
+        let got = snmp(t);
+        let want: Vec<(String, String, i64)> = [
+            ("Ip", "Forwarding", 1),
+            ("Ip", "DefaultTTL", 64),
+            ("Tcp", "MaxConn", -1),
+            ("Tcp", "RtoMin", 200),
+            ("Raw", "A", 7),
+            ("Big", "W", i64::MAX),
+        ]
+        .map(|(p, f, v)| (p.to_owned(), f.to_owned(), v))
+        .into();
+        assert_eq!(got, want);
+        assert!(snmp("").is_empty());
+        assert!(snmp("Tcp: A\n").is_empty());
+    }
 }

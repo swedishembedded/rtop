@@ -222,4 +222,244 @@ mod tests {
             let _ = unescape_octal(&s);
         }
     }
+
+    /// A diskstats line whose field `i` (0-based) holds `i * 10`, except the
+    /// device name.
+    fn stats_line(fields: usize) -> String {
+        (0..fields)
+            .map(|i| {
+                if i == 2 {
+                    "dev".to_owned()
+                } else {
+                    (i * 10).to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn diskstats_maps_every_column() {
+        let d = &diskstats(&stats_line(20))[0];
+        assert_eq!((d.major, d.minor, d.name.as_str()), (0, 10, "dev"));
+        assert_eq!(
+            [
+                d.reads,
+                d.reads_merged,
+                d.sectors_read,
+                d.read_ms,
+                d.writes,
+                d.writes_merged,
+                d.sectors_written,
+                d.write_ms,
+                d.in_flight,
+                d.io_ms,
+                d.weighted_io_ms,
+            ],
+            [30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130]
+        );
+        // Column 15 (discards merged) is not kept.
+        assert_eq!(
+            (
+                d.discards,
+                d.sectors_discarded,
+                d.discard_ms,
+                d.flushes,
+                d.flush_ms
+            ),
+            (Some(140), Some(160), Some(170), Some(180), Some(190))
+        );
+    }
+
+    #[test]
+    fn diskstats_optional_columns_follow_kernel_generations() {
+        // 14 fields: pre-4.18. 18: with discards. 20: with flushes.
+        let old = &diskstats(&stats_line(14))[0];
+        assert_eq!((old.discards, old.flushes), (None, None));
+        let mid = &diskstats(&stats_line(18))[0];
+        assert_eq!(
+            (
+                mid.discards,
+                mid.sectors_discarded,
+                mid.discard_ms,
+                mid.flushes
+            ),
+            (Some(140), Some(160), Some(170), None)
+        );
+        let new = &diskstats(&stats_line(19))[0];
+        assert_eq!(
+            (new.discard_ms, new.flushes, new.flush_ms),
+            (Some(170), Some(180), None)
+        );
+        let extra = &diskstats(&format!("{} 1 2 3", stats_line(20)))[0];
+        assert_eq!(extra.flush_ms, Some(190));
+        // A garbled optional column costs only that column.
+        let bad = stats_line(20).replace("140", "x");
+        let d = &diskstats(&bad)[0];
+        assert_eq!((d.discards, d.sectors_discarded), (None, Some(160)));
+    }
+
+    #[test]
+    fn diskstats_drops_lines_with_unreadable_mandatory_columns() {
+        assert!(diskstats(&stats_line(13)).is_empty());
+        assert!(diskstats("").is_empty());
+        assert!(diskstats("\n  \n").is_empty());
+        for col in [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] {
+            let mut f: Vec<String> = stats_line(20).split(' ').map(str::to_owned).collect();
+            f[col] = "x".into();
+            assert!(diskstats(&f.join(" ")).is_empty(), "column {col}");
+            f[col] = "-1".into();
+            assert!(diskstats(&f.join(" ")).is_empty(), "column {col}");
+        }
+        // Several lines: one bad line does not hide its neighbours.
+        let t = format!("{}\nbroken\n{}\n", stats_line(14), stats_line(15));
+        assert_eq!(diskstats(&t).len(), 2);
+    }
+
+    #[test]
+    fn aggregate_devices_exclude_virtual_block_devices() {
+        for name in [
+            "sda", "sda1", "nvme0n1", "vda", "dm-0", "md0", "xvdb", "", "lo", "ra",
+        ] {
+            assert!(is_aggregate_device(name), "{name:?}");
+        }
+        for name in ["loop0", "loop", "ram0", "ram", "zram0", "zram"] {
+            assert!(!is_aggregate_device(name), "{name:?}");
+        }
+        // Only a prefix counts.
+        assert!(is_aggregate_device("sloop0"));
+        assert!(is_aggregate_device("dram0"));
+    }
+
+    #[test]
+    fn octal_escapes_decode_to_bytes() {
+        for (raw, want) in [
+            ("", ""),
+            ("plain", "plain"),
+            ("a\\040b", "a b"),
+            ("\\040", " "),
+            ("\\011\\012", "\t\n"),
+            ("\\134", "\\"),
+            ("\\101\\110\\111", "AHI"),
+            ("\\000x", "\0x"),
+            ("\\303\\251", "é"),
+            ("é\\040é", "é é"),
+            ("\\377", "\u{fffd}"),
+            // Not escapes: kept verbatim.
+            ("\\", "\\"),
+            ("a\\", "a\\"),
+            ("\\0", "\\0"),
+            ("\\04", "\\04"),
+            ("\\0x0", "\\0x0"),
+            ("\\089", "\\089"),
+            ("\\/00", "\\/00"),
+            ("\\400", "\\400"),
+            ("\\777", "\\777"),
+            ("\\\\040", "\\ "),
+        ] {
+            assert_eq!(unescape_octal(raw), want, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn mountinfo_maps_every_field() {
+        let t = "101 77 8:17 /sub\\040dir /mnt/a\\011b rw,relatime shared:3 master:2 - ext4 /dev/disk\\040x rw,errors=remount-ro\n";
+        assert_eq!(
+            mountinfo(t),
+            [MountInfo {
+                mount_id: 101,
+                parent_id: 77,
+                major: 8,
+                minor: 17,
+                root: "/sub dir".into(),
+                mount_point: "/mnt/a\tb".into(),
+                options: "rw,relatime".into(),
+                fs_type: "ext4".into(),
+                source: "/dev/disk x".into(),
+            }]
+        );
+        let none = "25 1 0:22 / /proc rw - proc proc rw\n";
+        assert_eq!(mountinfo(none)[0].options, "rw");
+        // The super options after the source are not needed.
+        let bare = &mountinfo("25 1 0:22 / /proc rw - proc proc\n")[0];
+        assert_eq!(
+            (bare.fs_type.as_str(), bare.source.as_str()),
+            ("proc", "proc")
+        );
+    }
+
+    #[test]
+    fn mountinfo_drops_malformed_lines_only() {
+        let good = "25 1 0:22 / /proc rw - proc proc rw";
+        for bad in [
+            "",
+            "no separator at all",
+            "25 1 0:22 / /proc - proc proc rw",
+            "25 1 0:22 / /proc rw - proc",
+            "25 1 0:22 / /proc rw -proc proc rw",
+            "25 1 022 / /proc rw - proc proc rw",
+            "x 1 0:22 / /proc rw - proc proc rw",
+            "25 x 0:22 / /proc rw - proc proc rw",
+            "25 1 x:22 / /proc rw - proc proc rw",
+            "25 1 0:x / /proc rw - proc proc rw",
+            "4294967296 1 0:22 / /proc rw - proc proc rw",
+        ] {
+            let t = format!("{bad}\n{good}\n");
+            assert_eq!(mountinfo(&t).len(), 1, "{bad:?}");
+            assert_eq!(mountinfo(bad).len(), 0, "{bad:?}");
+        }
+        assert!(mountinfo("").is_empty());
+    }
+
+    #[test]
+    fn pseudo_and_remote_filesystems_are_told_apart() {
+        for fs in [
+            "proc",
+            "sysfs",
+            "devtmpfs",
+            "devpts",
+            "cgroup",
+            "cgroup2",
+            "securityfs",
+            "debugfs",
+            "tracefs",
+            "pstore",
+            "bpf",
+            "mqueue",
+            "hugetlbfs",
+            "configfs",
+            "fusectl",
+            "binfmt_misc",
+            "autofs",
+            "rpc_pipefs",
+            "nsfs",
+            "efivarfs",
+            "ramfs",
+            "selinuxfs",
+        ] {
+            assert!(is_pseudo_fs(fs), "{fs}");
+            assert!(!is_remote_fs(fs), "{fs}");
+        }
+        for fs in [
+            "nfs",
+            "nfs4",
+            "cifs",
+            "smb3",
+            "sshfs",
+            "fuse.sshfs",
+            "9p",
+            "ceph",
+            "glusterfs",
+            "fuse.glusterfs",
+            "afs",
+        ] {
+            assert!(is_remote_fs(fs), "{fs}");
+            assert!(!is_pseudo_fs(fs), "{fs}");
+        }
+        for fs in [
+            "ext4", "xfs", "btrfs", "tmpfs", "overlay", "vfat", "fuse", "", "PROC", "proc ",
+        ] {
+            assert!(!is_pseudo_fs(fs) && !is_remote_fs(fs), "{fs:?}");
+        }
+    }
 }

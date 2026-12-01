@@ -325,4 +325,381 @@ mod tests {
             let _ = fd_target(&s);
         }
     }
+
+    /// A `/proc/PID/stat` line where field `n` (3..=52) holds `n * 10`,
+    /// except the state, with `overrides` applied by field number.
+    fn numbered_stat(fields: usize, overrides: &[(usize, &str)]) -> String {
+        let rest: Vec<String> = (3..=fields)
+            .map(|n| {
+                overrides.iter().find(|(f, _)| *f == n).map_or_else(
+                    || {
+                        if n == 3 {
+                            "R".to_owned()
+                        } else {
+                            (n * 10).to_string()
+                        }
+                    },
+                    |(_, v)| (*v).to_owned(),
+                )
+            })
+            .collect();
+        format!("42 (name) {}\n", rest.join(" "))
+    }
+
+    #[test]
+    fn stat_maps_every_field_by_its_kernel_number() {
+        let s = stat(numbered_stat(52, &[]).as_bytes()).unwrap();
+        assert_eq!(s.pid, 42);
+        assert_eq!(s.comm, b"name");
+        assert_eq!(s.state, b'R');
+        assert_eq!((s.ppid, s.pgrp, s.session, s.tty_nr), (40, 50, 60, 70));
+        assert_eq!((s.minflt, s.majflt, s.utime, s.stime), (100, 120, 140, 150));
+        assert_eq!((s.priority, s.nice, s.num_threads), (180, 190, 200));
+        assert_eq!((s.starttime, s.vsize, s.rss_pages), (220, 230, 240));
+        assert_eq!(
+            (s.processor, s.delayacct_blkio_ticks),
+            (Some(390), Some(420))
+        );
+    }
+
+    #[test]
+    fn stat_accepts_signed_values_where_the_kernel_prints_them() {
+        let s = stat(
+            numbered_stat(
+                52,
+                &[(5, "-1"), (6, "-2"), (7, "-3"), (18, "-100"), (19, "-20")],
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!((s.pgrp, s.session, s.tty_nr), (-1, -2, -3));
+        assert_eq!((s.priority, s.nice), (-100, -20));
+        // A negative resident count is clamped, not rejected.
+        let s = stat(numbered_stat(52, &[(24, "-7")]).as_bytes()).unwrap();
+        assert_eq!(s.rss_pages, 0);
+    }
+
+    #[test]
+    fn stat_optional_trailing_fields_are_none_when_absent_or_invalid() {
+        let short = stat(numbered_stat(24, &[]).as_bytes()).unwrap();
+        assert_eq!((short.processor, short.delayacct_blkio_ticks), (None, None));
+        let mid = stat(numbered_stat(41, &[]).as_bytes()).unwrap();
+        assert_eq!(
+            (mid.processor, mid.delayacct_blkio_ticks),
+            (Some(390), None)
+        );
+        let bad = stat(numbered_stat(52, &[(39, "4294967296"), (42, "x")]).as_bytes()).unwrap();
+        assert_eq!((bad.processor, bad.delayacct_blkio_ticks), (None, None));
+        let neg = stat(numbered_stat(52, &[(39, "-1")]).as_bytes()).unwrap();
+        assert_eq!(neg.processor, None);
+        // Unused fields may hold anything.
+        let junk = stat(numbered_stat(52, &[(8, "x"), (9, "y"), (25, "z")]).as_bytes());
+        assert!(junk.is_some());
+    }
+
+    #[test]
+    fn stat_rejects_each_unreadable_mandatory_field() {
+        for field in [4, 5, 6, 7, 10, 12, 14, 15, 18, 19, 20, 22, 23, 24] {
+            for bad in ["x", "1.5"] {
+                let text = numbered_stat(52, &[(field, bad)]);
+                assert!(stat(text.as_bytes()).is_none(), "field {field} {bad:?}");
+            }
+            assert!(
+                stat(numbered_stat(field - 1, &[]).as_bytes()).is_none(),
+                "{field}"
+            );
+        }
+        for (field, over) in [
+            (4, "4294967296"),
+            (5, "2147483648"),
+            (6, "-2147483649"),
+            (7, "2147483648"),
+        ] {
+            assert!(
+                stat(numbered_stat(52, &[(field, over)]).as_bytes()).is_none(),
+                "{field}"
+            );
+        }
+        assert!(
+            stat(numbered_stat(52, &[(4, "4294967295"), (5, "2147483647")]).as_bytes()).is_some()
+        );
+    }
+
+    #[test]
+    fn stat_rejects_unframed_or_non_utf8_input() {
+        let tail = numbered_stat(52, &[]);
+        let tail = tail.split_once(") ").unwrap().1;
+        for buf in [
+            b"".to_vec(),
+            b"(".to_vec(),
+            b")".to_vec(),
+            b")(".to_vec(),
+            b"42 name) R 1".to_vec(),
+            b"42 (name R 1".to_vec(),
+            format!("x (name) {tail}").into_bytes(),
+            format!("-1 (name) {tail}").into_bytes(),
+            format!(" (name) {tail}").into_bytes(),
+            format!("4294967296 (name) {tail}").into_bytes(),
+            b"42 (name)".to_vec(),
+            b"42 (name) ".to_vec(),
+            [b"42\xff (name) ".as_slice(), tail.as_bytes()].concat(),
+            [b"42 (name) ".as_slice(), b"\xff ", tail.as_bytes()].concat(),
+        ] {
+            assert!(stat(&buf).is_none(), "{:?}", String::from_utf8_lossy(&buf));
+        }
+    }
+
+    #[test]
+    fn stat_keeps_raw_comm_bytes_and_tolerates_whitespace_around_pid() {
+        let tail = numbered_stat(52, &[]);
+        let tail = tail.split_once(") ").unwrap().1;
+        let buf = [b" 42 (".as_slice(), b"\xff\xfe (", b") ", tail.as_bytes()].concat();
+        let s = stat(&buf).unwrap();
+        assert_eq!((s.pid, s.comm.as_slice()), (42, b"\xff\xfe (".as_slice()));
+        let big = [
+            b"1 (".as_slice(),
+            &vec![b'a'; 1 << 16],
+            b") ",
+            tail.as_bytes(),
+        ]
+        .concat();
+        assert_eq!(stat(&big).unwrap().comm.len(), 1 << 16);
+    }
+
+    #[test]
+    fn state_letters_have_names() {
+        for (state, name) in [
+            (b'R', "running"),
+            (b'S', "sleeping"),
+            (b'D', "disk_sleep"),
+            (b'Z', "zombie"),
+            (b'T', "stopped"),
+            (b't', "tracing_stop"),
+            (b'X', "dead"),
+            (b'x', "dead"),
+            (b'I', "idle"),
+            (b'P', "parked"),
+            (b'W', "waking"),
+            (b'K', "wakekill"),
+            (b'r', "unknown"),
+            (b'?', "unknown"),
+            (0, "unknown"),
+        ] {
+            assert_eq!(state_name(state), name, "{}", state as char);
+        }
+    }
+
+    #[test]
+    fn status_maps_every_counter() {
+        let st = status(
+            "Name:\tx\nUid:\t10\t11\t12\t13\nThreads:\t2\nVmRSS:\t3 kB\nRssAnon:\t4 kB\nRssFile:\t5 kB\nRssShmem:\t6 kB\nVmSwap:\t7 kB\nvoluntary_ctxt_switches:\t8\nnonvoluntary_ctxt_switches:\t9\nNSpid:\t100\t200\t300\n",
+        );
+        assert_eq!(
+            st,
+            PidStatus {
+                real_uid: Some(10),
+                effective_uid: Some(11),
+                threads: Some(2),
+                vm_rss: Some(3 << 10),
+                rss_anon: Some(4 << 10),
+                rss_file: Some(5 << 10),
+                rss_shmem: Some(6 << 10),
+                vm_swap: Some(7 << 10),
+                voluntary_ctxt_switches: Some(8),
+                nonvoluntary_ctxt_switches: Some(9),
+                ns_pid: Some(300),
+            }
+        );
+        assert_eq!(status(""), PidStatus::default());
+    }
+
+    #[test]
+    fn status_leaves_unreadable_fields_unset_independently() {
+        for (text, real, effective) in [
+            ("Uid:\t5\n", Some(5), None),
+            ("Uid:\t5 6\n", Some(5), Some(6)),
+            ("Uid:\tx 6\n", None, Some(6)),
+            ("Uid:\t5 x\n", Some(5), None),
+            ("Uid:\t-1 6\n", None, Some(6)),
+            ("Uid:\t\n", None, None),
+            ("Uid:\n", None, None),
+            ("Uid 5 6\n", None, None),
+            ("uid:\t5 6\n", None, None),
+        ] {
+            let st = status(text);
+            assert_eq!(
+                (st.real_uid, st.effective_uid),
+                (real, effective),
+                "{text:?}"
+            );
+        }
+        for (text, ns) in [
+            ("NSpid:\t7\n", Some(7)),
+            ("NSpid:\tx\n", None),
+            ("NSpid:\t\n", None),
+            ("NSpid:\t1 x\n", None),
+        ] {
+            assert_eq!(status(text).ns_pid, ns, "{text:?}");
+        }
+        let huge = format!("VmRSS:\t{} kB\nThreads:\tx\nVmSwap:\tx\n", u64::MAX);
+        let st = status(&huge);
+        assert_eq!((st.vm_rss, st.threads, st.vm_swap), (None, None, None));
+        // The last occurrence of a key wins.
+        assert_eq!(status("Threads:\t1\nThreads:\t2\n").threads, Some(2));
+    }
+
+    #[test]
+    fn io_needs_six_counters_and_defaults_the_seventh() {
+        let full = "rchar: 1\nwchar: 2\nsyscr: 3\nsyscw: 4\nread_bytes: 5\nwrite_bytes: 6\ncancelled_write_bytes: 7\n";
+        let want = PidIo {
+            rchar: 1,
+            wchar: 2,
+            syscr: 3,
+            syscw: 4,
+            read_bytes: 5,
+            write_bytes: 6,
+            cancelled_write_bytes: 7,
+        };
+        assert_eq!(io(full), Some(want));
+        let without_cancelled = full.replace("cancelled_write_bytes: 7\n", "");
+        assert_eq!(
+            io(&without_cancelled),
+            Some(PidIo {
+                cancelled_write_bytes: 0,
+                ..want
+            })
+        );
+        for key in [
+            "rchar",
+            "wchar",
+            "syscr",
+            "syscw",
+            "read_bytes",
+            "write_bytes",
+        ] {
+            let missing: String = full
+                .lines()
+                .filter(|l| !l.starts_with(&format!("{key}:")))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            assert_eq!(io(&missing), None, "{key}");
+            let garbled = full.replace(&format!("{key}: "), &format!("{key}: x"));
+            assert_eq!(io(&garbled), None, "{key}");
+        }
+        assert_eq!(io(""), None);
+    }
+
+    #[test]
+    fn cmdline_joins_arguments_with_spaces() {
+        for (raw, want) in [
+            (&b""[..], ""),
+            (b"\0", ""),
+            (b"\0\0", " "),
+            (b"sh", "sh"),
+            (b"sh\0", "sh"),
+            (b"sh\0-c\0echo hi\0", "sh -c echo hi"),
+            (b"a\0\0b", "a  b"),
+            (b"a\0b\0\0", "a b "),
+            (b"\xff\xfe\0ok", "\u{fffd}\u{fffd} ok"),
+            ("é\0ü".as_bytes(), "é ü"),
+        ] {
+            assert_eq!(cmdline(raw), want, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn cgroup_v2_path_ignores_v1_hierarchies() {
+        for (text, want) in [
+            ("0::/user.slice/app.scope\n", Some("/user.slice/app.scope")),
+            ("0::/\n", Some("/")),
+            ("0::\n", Some("")),
+            ("0::/x  \n", Some("/x")),
+            ("0::/a b\n", Some("/a b")),
+            ("12:cpu,cpuacct:/old\n0::/new\n", Some("/new")),
+            ("0::/first\n0::/second\n", Some("/first")),
+            ("1:name=systemd:/old\n", None),
+            ("10::/not-v2\n", None),
+            ("0:cpu:/x\n", None),
+            ("  0::/x\n", None),
+            ("", None),
+        ] {
+            assert_eq!(cgroup_v2_path(text), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn smaps_rollup_maps_keys_and_sums_pairs() {
+        let r = smaps_rollup(
+            "Rss: 1 kB\nPss: 2 kB\nPss_Anon: 3 kB\nPss_File: 4 kB\nShared_Clean: 5 kB\nShared_Dirty: 6 kB\nPrivate_Clean: 7 kB\nPrivate_Dirty: 8 kB\nSwap: 9 kB\nSwapPss: 10 kB\nReferenced: 11 kB\n",
+        );
+        assert_eq!(
+            r,
+            SmapsRollup {
+                rss: Some(1 << 10),
+                pss: Some(2 << 10),
+                pss_anon: Some(3 << 10),
+                pss_file: Some(4 << 10),
+                shared: Some(11 << 10),
+                private: Some(15 << 10),
+                swap: Some(9 << 10),
+                swap_pss: Some(10 << 10),
+            }
+        );
+        assert_eq!(smaps_rollup(""), SmapsRollup::default());
+    }
+
+    #[test]
+    fn smaps_rollup_sums_need_both_halves() {
+        for (text, shared, private) in [
+            ("Shared_Clean: 1 kB\n", None, None),
+            ("Shared_Dirty: 1 kB\n", None, None),
+            ("Private_Clean: 1 kB\n", None, None),
+            ("Private_Dirty: 1 kB\n", None, None),
+            ("Shared_Clean: 1 kB\nPrivate_Dirty: 2 kB\n", None, None),
+            ("Shared_Clean: 1 kB\nShared_Dirty: x kB\n", None, None),
+            (
+                "Shared_Clean: 1\nShared_Dirty: 2\nPrivate_Clean: 4\n",
+                Some(3),
+                None,
+            ),
+        ] {
+            let r = smaps_rollup(text);
+            assert_eq!((r.shared, r.private), (shared, private), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn fd_targets_are_classified_by_link_text() {
+        for (link, want) in [
+            ("socket:[4242]", FdTarget::Socket(4242)),
+            ("pipe:[7]", FdTarget::Pipe(7)),
+            ("socket:[0]", FdTarget::Socket(0)),
+            (
+                "anon_inode:[eventfd]",
+                FdTarget::AnonInode("[eventfd]".into()),
+            ),
+            ("anon_inode:inotify", FdTarget::AnonInode("inotify".into())),
+            ("anon_inode:", FdTarget::AnonInode(String::new())),
+            ("/dev/null", FdTarget::Path("/dev/null".into())),
+            (
+                "/tmp/x (deleted)",
+                FdTarget::Path("/tmp/x (deleted)".into()),
+            ),
+            ("", FdTarget::Path(String::new())),
+            ("socket:[abc]", FdTarget::Path("socket:[abc]".into())),
+            ("socket:[1", FdTarget::Path("socket:[1".into())),
+            ("socket:[]", FdTarget::Path("socket:[]".into())),
+            ("socket:[-1]", FdTarget::Path("socket:[-1]".into())),
+            (
+                "socket:[18446744073709551616]",
+                FdTarget::Path("socket:[18446744073709551616]".into()),
+            ),
+            ("pipe:[x]", FdTarget::Path("pipe:[x]".into())),
+            ("pipe:7]", FdTarget::Path("pipe:7]".into())),
+            ("xsocket:[1]", FdTarget::Path("xsocket:[1]".into())),
+            ("socket:[1]x", FdTarget::Path("socket:[1]x".into())),
+        ] {
+            assert_eq!(fd_target(link), want, "{link:?}");
+        }
+    }
 }

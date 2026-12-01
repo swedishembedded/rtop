@@ -46,4 +46,53 @@ mod tests {
         let v: Vec<_> = key_values(t).collect();
         assert_eq!(v, [("MemTotal", 102_400), ("HugePages_Total", 3)]);
     }
+
+    #[test]
+    fn key_values_units_and_separators() {
+        let t = "A: 1\nB 2 kB\nC: 3 MB\nD: 4 kB extra\nE:\tf 5\n  Indented:   6\ncpu.stat_usec 7\n";
+        let v: Vec<_> = key_values(t).collect();
+        assert_eq!(
+            v,
+            [
+                ("A", 1),
+                ("B", 2048),
+                ("C", 3),
+                ("D", 4096),
+                ("Indented", 6),
+                ("cpu.stat_usec", 7),
+            ]
+        );
+    }
+
+    #[test]
+    fn key_values_rejects_unrepresentable_values() {
+        let kb_overflow = format!("Big: {} kB\n", u64::MAX / 1024 + 1);
+        let kb_edge = format!("Edge: {} kB\n", u64::MAX / 1024);
+        assert_eq!(key_values(&kb_overflow).count(), 0);
+        assert_eq!(key_values(&kb_edge).count(), 1);
+        for t in [
+            "",
+            "\n\n",
+            "Neg: -1\n",
+            "Frac: 1.5\n",
+            "Huge: 18446744073709551616\n",
+            "Word: abc\n",
+            "NoValue:\n",
+            "Only\n",
+        ] {
+            assert_eq!(key_values(t).count(), 0, "{t:?}");
+        }
+        let max = format!("Max: {}\n", u64::MAX);
+        assert_eq!(key_values(&max).next(), Some(("Max", u64::MAX)));
+    }
+
+    #[test]
+    fn find_key_returns_first_exact_match() {
+        let t = "MemTotal: 10 kB\nMemTotalX: 5\nMemFree: 3\nMemFree: 4\n";
+        assert_eq!(find_key(t, "MemTotal"), Some(10 * 1024));
+        assert_eq!(find_key(t, "MemFree"), Some(3));
+        assert_eq!(find_key(t, "Mem"), None);
+        assert_eq!(find_key(t, "Absent"), None);
+        assert_eq!(find_key("", "MemFree"), None);
+    }
 }

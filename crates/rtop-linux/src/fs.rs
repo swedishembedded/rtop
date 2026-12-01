@@ -202,7 +202,7 @@ impl KernelFs for RealKernelFs {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -234,5 +234,265 @@ mod tests {
             .read_string("/proc/self/stat", DEFAULT_READ_LIMIT)
             .unwrap();
         assert!(s.starts_with(&std::process::id().to_string()));
+    }
+
+    use crate::memfs::MemoryKernelFs;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    /// A private directory removed on drop.
+    pub(crate) struct Scratch(pub(crate) PathBuf);
+
+    impl Scratch {
+        pub(crate) fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("rtop-fs-{name}-{}", std::process::id()));
+            std::fs::remove_dir_all(&dir).ok();
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    #[test]
+    fn io_errors_map_to_kernel_errors() {
+        use io::ErrorKind;
+        let raw = io::Error::from_raw_os_error;
+        for (err, want) in [
+            (io::Error::from(ErrorKind::NotFound), KernelError::NotFound),
+            (
+                io::Error::from(ErrorKind::PermissionDenied),
+                KernelError::PermissionDenied,
+            ),
+            (raw(libc::ENOENT), KernelError::NotFound),
+            (raw(libc::ESRCH), KernelError::NotFound),
+            (raw(libc::EACCES), KernelError::PermissionDenied),
+            (raw(libc::EPERM), KernelError::PermissionDenied),
+            (raw(libc::EOPNOTSUPP), KernelError::Unsupported),
+            (raw(libc::ENOSYS), KernelError::Unsupported),
+            (raw(libc::EINVAL), KernelError::Unsupported),
+            (raw(libc::EIO), KernelError::Os(libc::EIO)),
+            (raw(libc::EISDIR), KernelError::Os(libc::EISDIR)),
+            (io::Error::other("no errno"), KernelError::Os(0)),
+        ] {
+            assert_eq!(KernelError::from_io(&err), want, "{err:?}");
+        }
+    }
+
+    #[test]
+    fn errors_display_for_humans() {
+        for (err, text) in [
+            (KernelError::NotFound, "not found"),
+            (KernelError::PermissionDenied, "permission denied"),
+            (KernelError::TooLarge { limit: 10 }, "larger than 10 bytes"),
+            (KernelError::Unsupported, "unsupported"),
+            (KernelError::Invalid("integer"), "invalid data: integer"),
+        ] {
+            assert_eq!(err.to_string(), text);
+        }
+        let os = KernelError::Os(libc::EIO).to_string();
+        assert!(os.contains("os error 5"), "{os}");
+        assert_ne!(os, KernelError::Os(libc::ENOSPC).to_string());
+    }
+
+    #[test]
+    fn default_read_limit_is_one_mebibyte() {
+        assert_eq!(DEFAULT_READ_LIMIT, 1024 * 1024);
+    }
+
+    #[test]
+    fn read_string_decodes_lossily_and_honours_the_limit() {
+        let fs = MemoryKernelFs::new();
+        fs.file("/a", b"ok\xff").file("/b", "12345");
+        assert_eq!(fs.read_string("/a", 10).unwrap(), "ok\u{fffd}");
+        assert_eq!(fs.read_string("/b", 5).unwrap(), "12345");
+        assert_eq!(
+            fs.read_string("/b", 4),
+            Err(KernelError::TooLarge { limit: 4 })
+        );
+        assert_eq!(fs.read_string("/missing", 4), Err(KernelError::NotFound));
+    }
+
+    #[test]
+    fn read_attr_trims_trailing_whitespace_only() {
+        let fs = MemoryKernelFs::new();
+        fs.file("/a", " x y \t\r\n\n")
+            .file("/blank", "\n \n")
+            .file("/edge", vec![b'a'; 64 * 1024])
+            .file("/over", vec![b'a'; 64 * 1024 + 1]);
+        assert_eq!(fs.read_attr("/a").unwrap(), " x y");
+        assert_eq!(fs.read_attr("/blank").unwrap(), "");
+        assert_eq!(fs.read_attr("/edge").unwrap().len(), 64 * 1024);
+        assert_eq!(
+            fs.read_attr("/over"),
+            Err(KernelError::TooLarge { limit: 64 * 1024 })
+        );
+        assert_eq!(fs.read_attr("/missing"), Err(KernelError::NotFound));
+    }
+
+    #[test]
+    fn integer_attributes_parse_or_report_invalid() {
+        let fs = MemoryKernelFs::new();
+        for (text, u, i) in [
+            ("42\n", Some(42), Some(42)),
+            ("  42 \n", Some(42), Some(42)),
+            ("0", Some(0), Some(0)),
+            ("-5", None, Some(-5)),
+            ("18446744073709551615", Some(u64::MAX), None),
+            ("9223372036854775807", Some(i64::MAX as u64), Some(i64::MAX)),
+            ("-9223372036854775808", None, Some(i64::MIN)),
+            ("18446744073709551616", None, None),
+            ("", None, None),
+            ("abc", None, None),
+            ("4 2", None, None),
+            ("1.5", None, None),
+            ("max", None, None),
+        ] {
+            fs.file("/n", text);
+            let invalid = KernelError::Invalid("integer");
+            assert_eq!(fs.read_u64("/n"), u.ok_or(invalid.clone()), "{text:?}");
+            assert_eq!(fs.read_i64("/n"), i.ok_or(invalid), "{text:?}");
+        }
+        assert_eq!(fs.read_u64("/missing"), Err(KernelError::NotFound));
+        assert_eq!(fs.read_i64("/missing"), Err(KernelError::NotFound));
+    }
+
+    #[derive(Debug)]
+    struct Minimal;
+
+    impl KernelFs for Minimal {
+        fn read(&self, _: &str, _: &mut Vec<u8>, _: usize) -> Result<(), KernelError> {
+            Err(KernelError::NotFound)
+        }
+        fn read_dir(&self, _: &str) -> Result<Vec<String>, KernelError> {
+            Err(KernelError::NotFound)
+        }
+        fn read_link(&self, _: &str) -> Result<String, KernelError> {
+            Err(KernelError::NotFound)
+        }
+        fn statvfs(&self, _: &str) -> Result<FsUsage, KernelError> {
+            Err(KernelError::Unsupported)
+        }
+    }
+
+    #[test]
+    fn backends_are_not_live_unless_they_say_so() {
+        assert!(!Minimal.is_live());
+        assert!(RealKernelFs::live().is_live());
+        assert!(!RealKernelFs::rooted("/nonexistent").is_live());
+    }
+
+    #[test]
+    fn rooted_paths_stay_below_the_root() {
+        let dir = Scratch::new("rooted");
+        std::fs::create_dir_all(dir.0.join("proc")).unwrap();
+        std::fs::write(dir.0.join("proc/x"), "in root").unwrap();
+        let fs = RealKernelFs::rooted(&dir.0);
+        assert_eq!(fs.read_string("/proc/x", 100).unwrap(), "in root");
+        assert_eq!(fs.read_string("proc/x", 100).unwrap(), "in root");
+        assert_eq!(fs.read_string("//proc/x", 100).unwrap(), "in root");
+        // The fixture tree has no /etc/passwd even though the host does.
+        assert_eq!(
+            fs.read_string("/etc/passwd", 100),
+            Err(KernelError::NotFound)
+        );
+    }
+
+    #[test]
+    fn reads_replace_the_buffer_and_enforce_the_limit_exactly() {
+        let dir = Scratch::new("limit");
+        std::fs::write(dir.0.join("ten"), "0123456789").unwrap();
+        std::fs::write(dir.0.join("empty"), "").unwrap();
+        let fs = RealKernelFs::rooted(&dir.0);
+        let mut buf = b"stale".to_vec();
+        fs.read("/ten", &mut buf, 10).unwrap();
+        assert_eq!(buf, b"0123456789");
+        assert_eq!(
+            fs.read("/ten", &mut buf, 9),
+            Err(KernelError::TooLarge { limit: 9 })
+        );
+        assert!(buf.is_empty());
+        fs.read("/ten", &mut buf, 10).unwrap();
+        assert_eq!(
+            fs.read("/missing", &mut buf, 10),
+            Err(KernelError::NotFound)
+        );
+        assert!(buf.is_empty());
+        fs.read("/empty", &mut buf, 0).unwrap();
+        assert!(buf.is_empty());
+        assert_eq!(
+            fs.read("/ten", &mut buf, 0),
+            Err(KernelError::TooLarge { limit: 0 })
+        );
+    }
+
+    #[test]
+    fn read_errors_keep_their_errno() {
+        let dir = Scratch::new("errno");
+        std::fs::create_dir(dir.0.join("d")).unwrap();
+        std::fs::write(dir.0.join("f"), "x").unwrap();
+        let fs = RealKernelFs::rooted(&dir.0);
+        let mut buf = Vec::new();
+        assert_eq!(
+            fs.read("/d", &mut buf, 10),
+            Err(KernelError::Os(libc::EISDIR))
+        );
+        assert_eq!(
+            fs.read("/f/below", &mut buf, 10),
+            Err(KernelError::Os(libc::ENOTDIR))
+        );
+        assert_eq!(fs.read_dir("/f"), Err(KernelError::Os(libc::ENOTDIR)));
+    }
+
+    #[test]
+    fn directories_list_entry_names_lossily() {
+        let dir = Scratch::new("dirs");
+        std::fs::create_dir(dir.0.join("d")).unwrap();
+        for name in ["b", "a"] {
+            std::fs::write(dir.0.join("d").join(name), "").unwrap();
+        }
+        std::fs::write(dir.0.join("d").join(OsStr::from_bytes(b"bad\xff")), "").unwrap();
+        std::fs::create_dir(dir.0.join("d/sub")).unwrap();
+        std::fs::create_dir(dir.0.join("empty")).unwrap();
+        let fs = RealKernelFs::rooted(&dir.0);
+        let mut names = fs.read_dir("/d").unwrap();
+        names.sort();
+        assert_eq!(names, ["a", "b", "bad\u{fffd}", "sub"]);
+        assert_eq!(fs.read_dir("/empty"), Ok(vec![]));
+        assert_eq!(fs.read_dir("/missing"), Err(KernelError::NotFound));
+    }
+
+    #[test]
+    fn links_are_read_without_following_them() {
+        let dir = Scratch::new("links");
+        std::fs::write(dir.0.join("file"), "x").unwrap();
+        std::os::unix::fs::symlink("socket:[4242]", dir.0.join("sock")).unwrap();
+        std::os::unix::fs::symlink(OsStr::from_bytes(b"/tmp/bad\xff"), dir.0.join("bad")).unwrap();
+        let fs = RealKernelFs::rooted(&dir.0);
+        assert_eq!(fs.read_link("/sock").unwrap(), "socket:[4242]");
+        assert_eq!(fs.read_link("/bad").unwrap(), "/tmp/bad\u{fffd}");
+        assert_eq!(fs.read_link("/file"), Err(KernelError::Unsupported));
+        assert_eq!(fs.read_link("/missing"), Err(KernelError::NotFound));
+    }
+
+    #[test]
+    fn capacity_comes_only_from_the_live_system() {
+        let rooted = RealKernelFs::rooted(std::env::temp_dir());
+        assert_eq!(rooted.statvfs("/"), Err(KernelError::Unsupported));
+        let live = RealKernelFs::live();
+        let u = live
+            .statvfs(std::env::temp_dir().to_str().unwrap())
+            .unwrap();
+        assert!(u.total_bytes > 0 && u.total_inodes > 0);
+        assert!(u.available_bytes <= u.free_bytes && u.free_bytes <= u.total_bytes);
+        assert!(u.free_inodes <= u.total_inodes);
+        assert_eq!(
+            live.statvfs("/nonexistent-mount"),
+            Err(KernelError::NotFound)
+        );
     }
 }

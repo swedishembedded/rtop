@@ -263,4 +263,322 @@ mod tests {
             let _ = uptime(&s);
         }
     }
+
+    #[test]
+    fn cpu_times_weigh_busy_and_idle_states_separately() {
+        // One distinct bit per state so every term is identified.
+        let t = CpuTimes {
+            user: 1,
+            nice: 2,
+            system: 4,
+            idle: 8,
+            iowait: 16,
+            irq: 32,
+            softirq: 64,
+            steal: 128,
+            guest: 256,
+            guest_nice: 512,
+        };
+        assert_eq!(t.busy(), 1 + 2 + 4 + 32 + 64 + 128);
+        assert_eq!(t.total(), t.busy() + 8 + 16);
+        assert_eq!(CpuTimes::default().total(), 0);
+    }
+
+    #[test]
+    fn cpu_lines_map_every_column() {
+        let s = proc_stat("cpu 1 2 3 4 5 6 7 8 9 10\ncpu7 11 12 13 14 15 16 17 18 19 20\n");
+        let want = |b: u64| CpuTimes {
+            user: b,
+            nice: b + 1,
+            system: b + 2,
+            idle: b + 3,
+            iowait: b + 4,
+            irq: b + 5,
+            softirq: b + 6,
+            steal: b + 7,
+            guest: b + 8,
+            guest_nice: b + 9,
+        };
+        assert_eq!(s.total, Some(want(1)));
+        assert_eq!(s.cpus, [(7, want(11))]);
+    }
+
+    #[test]
+    fn cpu_lines_fill_missing_columns_with_zero_and_stop_at_garbage() {
+        let s = proc_stat(
+            "cpu 1 2 3 4\ncpu0 1 2 3 4 5 6\ncpu1 1 2 3 4 5 x 7 8\ncpu2 1 2 3 4 5 6 7 8 9 10 11 12\n",
+        );
+        assert_eq!(s.total.unwrap().guest, 0);
+        let c: Vec<_> = s
+            .cpus
+            .iter()
+            .map(|(i, t)| (*i, t.irq, t.softirq, t.guest_nice))
+            .collect();
+        assert_eq!(c, [(0, 6, 0, 0), (1, 0, 0, 0), (2, 6, 7, 10)]);
+    }
+
+    #[test]
+    fn cpu_lines_with_too_few_or_bad_columns_are_dropped() {
+        let s = proc_stat("cpu 1 2 3\ncpu0 1 2 3\ncpu1 x 2 3 4\ncpu2\ncpu 1 2 3 4\n");
+        assert_eq!(s.total.map(|t| t.idle), Some(4));
+        assert!(s.cpus.is_empty());
+        // A later bad total line replaces an earlier good one.
+        assert_eq!(proc_stat("cpu 1 2 3 4\ncpu 1 2\n").total, None);
+    }
+
+    #[test]
+    fn cpu_indices_must_be_unsigned_integers() {
+        let line = |k: &str| format!("{k} 1 2 3 4\n");
+        let ok = proc_stat(&[line("cpu0"), line("cpu12"), line("cpu4294967295")].concat());
+        assert_eq!(
+            ok.cpus.iter().map(|c| c.0).collect::<Vec<_>>(),
+            [0, 12, u32::MAX]
+        );
+        for k in [
+            "cpux",
+            "cpu-1",
+            "cpu1x",
+            "cpu4294967296",
+            "cpu_0",
+            "cpuinfo",
+            "cpué",
+        ] {
+            assert!(proc_stat(&line(k)).cpus.is_empty(), "{k}");
+        }
+        assert!(proc_stat(&line("CPU0")).cpus.is_empty());
+        assert!(proc_stat(&line("xcpu0")).cpus.is_empty());
+        assert_eq!(proc_stat(&line("cpu")).cpus, []);
+    }
+
+    #[test]
+    fn proc_stat_scalars_take_the_first_number_only() {
+        let s = proc_stat(
+            "ctxt 1\nintr 2 3 4\nprocesses 5\nprocs_running 6\nprocs_blocked 7\nbtime 8\nsoftirq 9 9\nunknown 10\n",
+        );
+        assert_eq!(
+            (s.context_switches, s.interrupts, s.forks),
+            (Some(1), Some(2), Some(5))
+        );
+        assert_eq!(
+            (s.procs_running, s.procs_blocked, s.boot_time),
+            (Some(6), Some(7), Some(8))
+        );
+        for key in [
+            "ctxt",
+            "intr",
+            "processes",
+            "procs_running",
+            "procs_blocked",
+            "btime",
+        ] {
+            for bad in ["", " x", " -1", " 18446744073709551616"] {
+                let s = proc_stat(&format!("{key}{bad}\n"));
+                assert_eq!(
+                    (
+                        s.context_switches,
+                        s.interrupts,
+                        s.forks,
+                        s.procs_running,
+                        s.procs_blocked,
+                        s.boot_time
+                    ),
+                    (None, None, None, None, None, None),
+                    "{key}{bad}"
+                );
+            }
+        }
+        assert_eq!(proc_stat(""), ProcStat::default());
+        assert_eq!(proc_stat("\n  \n\t\n"), ProcStat::default());
+    }
+
+    #[test]
+    fn loadavg_maps_every_field() {
+        let l = loadavg("0.25 1.50 15.75 2/345 6789\n").unwrap();
+        assert_eq!(
+            l,
+            LoadAvg {
+                one: 0.25,
+                five: 1.5,
+                fifteen: 15.75,
+                runnable: 2,
+                tasks: 345
+            }
+        );
+    }
+
+    #[test]
+    fn loadavg_rejects_each_unreadable_field() {
+        for text in [
+            "",
+            "1.0",
+            "1.0 2.0",
+            "1.0 2.0 3.0",
+            "x 2.0 3.0 1/2",
+            "1.0 x 3.0 1/2",
+            "1.0 2.0 x 1/2",
+            "1.0 2.0 3.0 12",
+            "1.0 2.0 3.0 x/2",
+            "1.0 2.0 3.0 1/x",
+            "1.0 2.0 3.0 -1/2",
+            "1.0 2.0 3.0 1/18446744073709551616",
+            "1.0 2.0 3.0 /2",
+            "1.0 2.0 3.0 1/",
+        ] {
+            assert_eq!(loadavg(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn uptime_reads_two_seconds_values() {
+        assert_eq!(
+            uptime("350735.47 234388.90\n"),
+            Some((350_735.47, 234_388.9))
+        );
+        assert_eq!(uptime("1 2 3"), Some((1.0, 2.0)));
+        for text in ["", "1", "1 x", "x 2", "x", "\n"] {
+            assert_eq!(uptime(text), None, "{text:?}");
+        }
+    }
+
+    fn line(avg10: &str, avg60: &str, avg300: &str, total: &str) -> String {
+        format!("avg10={avg10} avg60={avg60} avg300={avg300} total={total}")
+    }
+
+    #[test]
+    fn pressure_maps_some_and_full_lines() {
+        let p = pressure(&format!(
+            "some {}\nfull {}\n",
+            line("1.5", "2.5", "3.5", "400"),
+            line("5.5", "6.5", "7.5", "800")
+        ));
+        let want = |a, b, c, t| {
+            Some(PressureLine {
+                avg10: a,
+                avg60: b,
+                avg300: c,
+                total_us: t,
+            })
+        };
+        assert_eq!(p.some, want(1.5, 2.5, 3.5, 400));
+        assert_eq!(p.full, want(5.5, 6.5, 7.5, 800));
+        let swapped = pressure(&format!(
+            "full {}\nsome {}\n",
+            line("0", "0", "0", "1"),
+            line("0", "0", "0", "2")
+        ));
+        assert_eq!(
+            (
+                swapped.some.unwrap().total_us,
+                swapped.full.unwrap().total_us
+            ),
+            (2, 1)
+        );
+        assert_eq!(pressure(""), Pressure::default());
+    }
+
+    #[test]
+    fn pressure_accepts_the_inclusive_percentage_range() {
+        for v in ["0", "0.00", "100", "100.00", "99.99"] {
+            let p = pressure(&format!("some {}", line(v, v, v, "0")));
+            assert!(p.some.is_some(), "{v}");
+        }
+        for v in ["-0.01", "100.01", "nan", "inf", "-inf", "x", ""] {
+            for (a, b, c) in [(v, "0", "0"), ("0", v, "0"), ("0", "0", v)] {
+                let p = pressure(&format!("some {}", line(a, b, c, "0")));
+                assert!(p.some.is_none(), "{a} {b} {c}");
+            }
+        }
+        for total in ["x", "-1", "1.5", "", "18446744073709551616"] {
+            assert!(
+                pressure(&format!("some {}", line("0", "0", "0", total)))
+                    .some
+                    .is_none(),
+                "{total}"
+            );
+        }
+        let max = pressure(&format!(
+            "some {}",
+            line("0", "0", "0", "18446744073709551615")
+        ));
+        assert_eq!(max.some.unwrap().total_us, u64::MAX);
+    }
+
+    #[test]
+    fn pressure_needs_each_of_the_four_fields_exactly_once() {
+        let ok = line("1", "2", "3", "4");
+        assert!(pressure(&format!("some {ok}")).some.is_some());
+        for missing in ["avg10=1", "avg60=2", "avg300=3", "total=4"] {
+            let partial = ok.replace(missing, "");
+            assert!(
+                pressure(&format!("some {partial}")).some.is_none(),
+                "{missing}"
+            );
+        }
+        // A repeated key cannot stand in for a missing one.
+        let dup = "avg10=1 avg10=1 avg60=2 total=4";
+        assert!(pressure(&format!("some {dup}")).some.is_none());
+        // Unknown keys and bare words neither count nor invalidate.
+        let extra = format!("some bare {ok} unknown=7 flag=");
+        assert_eq!(pressure(&extra).some.unwrap().avg300, 3.0);
+    }
+
+    #[test]
+    fn pressure_ignores_other_lines_and_keeps_the_last_valid_one() {
+        let good = line("1", "1", "1", "1");
+        let newer = line("2", "2", "2", "2");
+        let bad = line("x", "1", "1", "1");
+        let p = pressure(&format!(
+            "cpu {good}\nSOME {good}\n\nsome\nsome {good}\nsome {newer}\nsome {bad}\n"
+        ));
+        assert_eq!(p.some.unwrap().avg10, 2.0);
+        assert!(p.full.is_none());
+        assert_eq!(
+            pressure(&format!("full {good}\n")).full.unwrap().total_us,
+            1
+        );
+    }
+
+    #[test]
+    fn cpu_list_expands_ranges_and_singles() {
+        for (text, want) in [
+            ("0-3,8,10-11", vec![0, 1, 2, 3, 8, 10, 11]),
+            ("7", vec![7]),
+            ("3-3", vec![3]),
+            ("0-0,5-5", vec![0, 5]),
+            ("1,,2,", vec![1, 2]),
+            (",", vec![]),
+            ("  4-5 \n", vec![4, 5]),
+            ("\n", vec![]),
+            ("2,0", vec![2, 0]),
+        ] {
+            assert_eq!(cpu_list(text), Some(want), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn cpu_list_is_bounded_at_65536_cpus() {
+        assert_eq!(cpu_list("65535"), Some(vec![65_535]));
+        assert_eq!(cpu_list("0-65535").map(|v| v.len()), Some(65_536));
+        assert_eq!(cpu_list("65535-65535"), Some(vec![65_535]));
+        for text in [
+            "65536",
+            "0-65536",
+            "65536-65536",
+            "4294967295",
+            "0-4294967295",
+            "4294967296",
+        ] {
+            assert_eq!(cpu_list(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn cpu_list_rejects_malformed_syntax() {
+        for text in [
+            "x", "1-", "-1", "1-x", "x-1", "3-2", "1-2-3", "1, 2", "1 -2", "+", "1;2", "1.5", "-",
+            "--",
+        ] {
+            assert_eq!(cpu_list(text), None, "{text:?}");
+        }
+    }
 }
