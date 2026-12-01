@@ -304,6 +304,11 @@ mod tests {
         assert_eq!(attr(&b, 1), Some(&b"b"[..]));
         assert_eq!(attr(&b, 2), Some(&b"n"[..]));
         assert_eq!(attr(&b, 3), None);
+        // An empty payload, and a last attribute without padding, count.
+        let empty = [4u16.to_ne_bytes(), 5u16.to_ne_bytes()].concat();
+        assert_eq!(attr(&empty, 5), Some(&b""[..]));
+        let unpadded = [5u16.to_ne_bytes().as_slice(), &6u16.to_ne_bytes(), b"z"].concat();
+        assert_eq!(attr(&unpadded, 6), Some(&b"z"[..]));
         // A length below the header or past the buffer ends the walk.
         assert_eq!(attrs(&[[2, 0, 1, 0].as_slice(), &b].concat()).count(), 0);
         assert_eq!(attrs(&[9, 0, 1, 0, b'x']).count(), 0);

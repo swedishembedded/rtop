@@ -11,10 +11,6 @@ use std::time::Duration;
 
 use crate::fs::{FsUsage, KernelError};
 
-fn errno() -> i32 {
-    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
-}
-
 fn err() -> KernelError {
     KernelError::from_io(&std::io::Error::last_os_error())
 }
@@ -72,25 +68,20 @@ pub fn thread_cpu_time() -> Duration {
 
 /// Clock ticks per second (`USER_HZ`) used by `/proc/PID/stat` times.
 pub fn clock_ticks() -> u64 {
-    // SAFETY: sysconf has no memory-safety preconditions.
-    let v = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-    if v > 0 { v as u64 } else { 100 }
+    // SAFETY: sysconf has no memory-safety preconditions. On Linux this one
+    // is a constant of the C library and cannot fail.
+    unsafe { libc::sysconf(libc::_SC_CLK_TCK) as u64 }
 }
 
 pub fn page_size() -> u64 {
-    // SAFETY: as above.
-    let v = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    if v > 0 { v as u64 } else { 4096 }
+    // SAFETY: as above; the C library answers from the kernel's auxiliary
+    // vector, so it cannot fail either.
+    unsafe { libc::sysconf(libc::_SC_PAGESIZE) as u64 }
 }
 
 pub fn gettid() -> i32 {
     // SAFETY: gettid cannot fail.
     unsafe { libc::gettid() }
-}
-
-pub fn getuid() -> u32 {
-    // SAFETY: getuid cannot fail.
-    unsafe { libc::getuid() }
 }
 
 /// Sets the nice value of the calling *thread* (Linux nice is per-thread)
@@ -106,15 +97,12 @@ pub fn set_thread_nice(nice: i32) -> i32 {
     thread_nice()
 }
 
+/// The nice value of the calling thread.
 pub fn thread_nice() -> i32 {
     let tid = gettid() as libc::id_t;
-    // getpriority can legitimately return -1, so errno must be cleared.
-    // SAFETY: errno location is thread-local and valid.
-    unsafe {
-        *libc::__errno_location() = 0;
-        let v = libc::getpriority(libc::PRIO_PROCESS, tid);
-        if v == -1 && errno() != 0 { 0 } else { v }
-    }
+    // SAFETY: getpriority of our own thread id, which cannot fail; -1 is a
+    // valid nice value.
+    unsafe { libc::getpriority(libc::PRIO_PROCESS, tid) }
 }
 
 /// A stable handle to a process that cannot be redirected by PID reuse.
@@ -163,8 +151,8 @@ impl PidFd {
         };
         let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
         // SAFETY: one valid pollfd.
-        let r = unsafe { libc::poll(&mut pfd, 1, ms) };
-        r > 0 && pfd.revents & libc::POLLIN != 0
+        // A pidfd reports an event only when its process exits.
+        unsafe { libc::poll(&mut pfd, 1, ms) > 0 }
     }
 }
 
@@ -384,6 +372,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn threads_have_their_own_ids_cpu_time_and_nice() {
+        let me = gettid();
+        let (other, spun) = std::thread::spawn(|| {
+            // Spinning costs CPU time, however busy the host is.
+            let (start, deadline) = (
+                thread_cpu_time(),
+                std::time::Instant::now() + Duration::from_secs(5),
+            );
+            while thread_cpu_time() - start < Duration::from_millis(10)
+                && std::time::Instant::now() < deadline
+            {
+                std::hint::black_box(0u64);
+            }
+            (gettid(), thread_cpu_time() - start)
+        })
+        .join()
+        .unwrap();
+        assert_ne!(me, other);
+        assert!(Path::new(&format!("/proc/self/task/{me}")).exists());
+        assert!(spun >= Duration::from_millis(10), "{spun:?}");
+        // Sleeping does not.
+        let before = thread_cpu_time();
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(thread_cpu_time() - before < Duration::from_millis(10));
+        let nice = std::thread::spawn(|| (set_thread_nice(7), thread_nice()))
+            .join()
+            .unwrap();
+        assert_eq!(nice, (7, 7));
+        // Linux reports /proc times in USER_HZ, 100 on every supported
+        // architecture; pages are at least 4 KiB and a power of two.
+        assert_eq!(clock_ticks(), 100);
+        assert!(page_size() >= 4096 && page_size().is_power_of_two());
+    }
+
+    #[test]
+    fn a_child_ends_with_the_thread_that_started_it() {
+        // The death signal follows the thread that spawned the child.
+        let mut child = std::thread::spawn(|| {
+            let mut cmd = std::process::Command::new("sleep");
+            cmd.arg("30");
+            terminate_with_parent(&mut cmd);
+            cmd.spawn().unwrap()
+        })
+        .join()
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() > deadline {
+                child.kill().unwrap();
+                panic!("the child outlived the thread that started it");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&status),
+            Some(libc::SIGTERM)
+        );
+    }
+
+    #[test]
     fn a_negative_return_is_the_kernels_error() {
         assert_eq!(check(0), Ok(0));
         assert_eq!(check(7isize), Ok(7));
@@ -404,6 +455,7 @@ mod tests {
             .spawn()
             .unwrap();
         let fd = PidFd::open(child.id()).unwrap();
+        assert!(!fd.wait_exit(Duration::from_millis(10)), "still running");
         fd.send_signal(libc::SIGKILL).unwrap();
         assert!(fd.wait_exit(Duration::from_secs(5)));
         child.wait().unwrap();
