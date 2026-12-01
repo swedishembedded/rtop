@@ -13,6 +13,18 @@ interfaces covered by semantic versioning are the command-line options, the
 - Two processes talking over both TCP and Unix sockets showed one
   communication entry, which lost the TCP traffic; it now names both
   protocols (`tcp+unix`) and keeps the traffic.
+- With more than 1024 recorded series, history graphs lost a different
+  series on every run; the least recently updated one is dropped, the same
+  one every time.
+
+### Changed
+
+- `rtop --demo --stats` prints the same document on every run: the demo
+  machine has a clock of its own, and its cluster agents report in step
+  with it.
+- A cluster agent is shown stale after five seconds of rtop's sampling
+  time without a report, and a stopped one restarts thirty seconds of
+  sampling time after it started.
 
 ## [1.4.0] - 2026-12-01
 
