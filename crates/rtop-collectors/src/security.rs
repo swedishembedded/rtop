@@ -246,3 +246,168 @@ impl Collector for SecurityCollector {
         Ok(Sample { patch, degraded })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rtop_core::{Node, SystemGraph};
+    use rtop_linux::MemoryKernelFs;
+    use std::sync::Arc;
+
+    fn sample(c: &mut SecurityCollector, secs: u64) -> (SystemGraph, Option<String>) {
+        let s = c
+            .sample(&SampleContext {
+                now: Timestamp::from_millis(secs * 1000),
+                sequence: secs,
+            })
+            .unwrap();
+        let mut g = SystemGraph::default();
+        g.apply(s.patch);
+        (g, s.degraded)
+    }
+
+    fn host(g: &SystemGraph) -> &Node {
+        g.node(&EntityId::host()).unwrap()
+    }
+
+    #[test]
+    fn kernel_log_events_are_classified_counted_and_attributed() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        fs.file("/proc/stat", "cpu 1 0 0 0\nbtime 1000\n");
+        fs.file(
+            "/proc/77/stat",
+            format!(
+                "77 (victim) S {}",
+                ["0"; 49].join(" ").replacen(
+                    "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0",
+                    "1 1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 555",
+                    1
+                )
+            ),
+        );
+        let log = [
+            "3,1,2000000,-;audit: type=1400 apparmor=\"DENIED\" operation=\"open\" pid=77 comm=\"victim\"",
+            " SUBSYSTEM=continuation line",
+            "3,2,3000000,-;Out of memory: Killed process 88 (big)",
+            "6,3,4000000,-;victim[77]: segfault at 0 ip 0 sp 0 error 4",
+            "4,4,5000000,-;[UFW BLOCK] IN=eth0 OUT= MAC= SRC=192.0.2.1 PROTO=TCP",
+            "4,5,6000000,-;mce: Machine check events logged",
+            "6,6,7000000,-;usb 1-1: new device",
+            "garbage",
+        ];
+        fs.file("/dev/kmsg", log.join("\n"));
+        let mut c = SecurityCollector::new(Env::simulated(fs.clone(), Arc::default()));
+        let (g, degraded) = sample(&mut c, 10);
+        assert_eq!(degraded, None);
+        let events: Vec<_> = g.events().collect();
+        let kinds: Vec<_> = events.iter().map(|e| (e.severity, e.category)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (Severity::Warning, EventCategory::Security),
+                (Severity::Critical, EventCategory::Oom),
+                (Severity::Info, EventCategory::Kernel),
+                (Severity::Info, EventCategory::Security),
+                (Severity::Critical, EventCategory::Kernel),
+            ]
+        );
+        assert!(
+            events[0]
+                .message
+                .starts_with("AppArmor access denied: audit:")
+        );
+        assert_eq!(events[0].wall_time, Some(1002.0));
+        // A subject whose stat is readable is named by its identity.
+        let victim = ProcessIdentity {
+            pid: 77,
+            start_time_ticks: 555,
+        }
+        .entity_id();
+        assert_eq!(events[0].subjects, [victim]);
+        assert!(events[1].subjects.is_empty(), "pid 88 is gone");
+        let h = host(&g);
+        assert_eq!(
+            (
+                h.f64("security_events_total"),
+                h.f64("security_events_per_minute"),
+                h.f64("kernel_oom_events_total")
+            ),
+            (Some(2.0), Some(2.0), Some(1.0))
+        );
+        // The log is consumed once; the per-minute count forgets old events.
+        let (g, _) = sample(&mut c, 71);
+        assert_eq!(g.events().len(), 0);
+        let h = host(&g);
+        assert_eq!(
+            (
+                h.f64("security_events_total"),
+                h.f64("security_events_per_minute")
+            ),
+            (Some(2.0), Some(0.0))
+        );
+    }
+
+    #[test]
+    fn an_unreadable_kernel_log_is_reported_not_counted_as_zero() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        fs.fail("/dev/kmsg", rtop_linux::KernelError::PermissionDenied);
+        let mut c = SecurityCollector::new(Env::simulated(fs, Arc::default()));
+        let (g, degraded) = sample(&mut c, 1);
+        let denied = Metric::unavailable(Unavailable::PermissionDenied);
+        for k in [
+            "security_events_total",
+            "security_events_per_minute",
+            "kernel_oom_events_total",
+        ] {
+            assert_eq!(host(&g).metric(k).copied(), Some(denied), "{k}");
+        }
+        assert_eq!(
+            degraded.as_deref(),
+            Some(
+                "kernel log unavailable (permission_denied); needs CAP_SYSLOG when dmesg_restrict=1"
+            )
+        );
+        assert_eq!(
+            host(&g).metric("conntrack_entries").copied(),
+            Some(Metric::unavailable(Unavailable::Unsupported))
+        );
+    }
+
+    #[test]
+    fn conntrack_usage_and_per_cpu_statistics_become_metrics() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        fs.file("/dev/kmsg", "");
+        fs.file("/proc/sys/net/netfilter/nf_conntrack_count", "120\n");
+        fs.file("/proc/sys/net/netfilter/nf_conntrack_max", "65536\n");
+        let stat = |drop: u64| {
+            format!(
+                "entries searched found new invalid drop early_drop\n00000078 0 0 0 00000002 {drop:08x} 1\n00000078 0 0 0 00000001 {drop:08x} 1\n"
+            )
+        };
+        fs.file("/proc/net/stat/nf_conntrack", stat(5));
+        let mut c = SecurityCollector::new(Env::simulated(fs.clone(), Arc::default()));
+        let (g, _) = sample(&mut c, 1);
+        let h = host(&g);
+        assert_eq!(
+            (h.f64("conntrack_entries"), h.f64("conntrack_max")),
+            (Some(120.0), Some(65536.0))
+        );
+        assert_eq!(
+            h.metric("conntrack_drops_per_second").copied(),
+            Some(Metric::unavailable(Unavailable::Pending))
+        );
+        // insert_failed is not in this kernel's header: not published.
+        assert!(h.metric("conntrack_insert_failed_per_second").is_none());
+        fs.file("/proc/net/stat/nf_conntrack", stat(15));
+        let (g, _) = sample(&mut c, 3);
+        let h = host(&g);
+        // Both CPUs' drops (10 + 10) over two seconds.
+        assert_eq!(
+            (
+                h.f64("conntrack_drops_per_second"),
+                h.f64("conntrack_invalid_per_second")
+            ),
+            (Some(10.0), Some(0.0))
+        );
+    }
+}
