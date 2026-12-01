@@ -137,9 +137,12 @@ pub fn unix_table(text: &str) -> Vec<UnixRow> {
     text.lines()
         .skip(1)
         .filter_map(|line| {
-            let f: Vec<&str> = line.splitn(8, ' ').filter(|s| !s.is_empty()).collect();
-            if f.len() < 7 {
-                return None;
+            // Seven padded fields, then the path, which may hold spaces.
+            let mut rest = line.trim_start();
+            let mut f = [""; 7];
+            for field in &mut f {
+                let (word, tail) = rest.split_once(' ').unwrap_or((rest, ""));
+                (*field, rest) = (word, tail.trim_start());
             }
             let flags = u32::from_str_radix(f[3], 16).ok()?;
             Some(UnixRow {
@@ -147,7 +150,7 @@ pub fn unix_table(text: &str) -> Vec<UnixRow> {
                 state: u8::from_str_radix(f[5], 16).ok()?,
                 inode: f[6].parse().ok()?,
                 listening: flags & SO_ACCEPTCON != 0,
-                path: f.get(7).map(|p| p.trim().to_owned()).unwrap_or_default(),
+                path: rest.trim().to_owned(),
             })
         })
         .collect()
@@ -192,6 +195,28 @@ pub fn snmp(text: &str) -> Vec<(String, String, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unix_rows_with_padded_inodes_and_paths_with_spaces_parse() {
+        // The kernel prints the inode as %5lu: a short one is padded.
+        let t = "Num RefCount Protocol Flags Type St Inode Path\n\
+                 0000000000000000: 00000002 00000000 00010000 0001 01  1234 /run/x.sock\n\
+                 0000000000000000: 00000002 00000000 00000000 0001 03 56789 /tmp/a b.sock\n\
+                 0000000000000000: 00000002 00000000 00000000 0002 01   777\n";
+        let rows = unix_table(t);
+        let got: Vec<(u64, &str, bool)> = rows
+            .iter()
+            .map(|r| (r.inode, r.path.as_str(), r.listening))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (1234, "/run/x.sock", true),
+                (56789, "/tmp/a b.sock", false),
+                (777, "", false)
+            ]
+        );
+    }
     use proptest::prelude::*;
 
     #[test]

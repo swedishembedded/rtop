@@ -10,6 +10,9 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Fixed
 
+- Without netlink, Unix sockets whose inode has fewer than five digits
+  were missing: the kernel pads the column, and the padding was read as
+  part of the path.
 - Two processes talking over both TCP and Unix sockets showed one
   communication entry, which lost the TCP traffic; it now names both
   protocols (`tcp+unix`) and keeps the traffic.
