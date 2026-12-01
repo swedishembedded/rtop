@@ -36,7 +36,10 @@ pub use wire::{
     write_report,
 };
 
-use rtop_core::{CollectorId, EntityId, EntityKind, Metric, NodeUpdate, Scope, Unavailable};
+use rtop_core::{
+    CollectorId, EntityId, EntityKind, GraphPatch, Metric, NodeUpdate, Scope, Timestamp,
+    Unavailable,
+};
 use rtop_linux::fs::{KernelFs, KernelFsExt};
 
 use crate::{Collector, CollectorError, Descriptor, Env, Isolation, SMALL, Sample, SampleContext};
@@ -311,19 +314,25 @@ impl ClusterSource for SlurmCli {
 
 // ----- agents ---------------------------------------------------------------
 
+/// What an agent's reader thread has seen.
 #[derive(Debug, Default)]
 struct Shared {
-    latest: Option<(Report, Instant)>,
+    latest: Option<Report>,
     reports: u64,
     /// Why the agent stopped, when it has.
     ended: Option<String>,
 }
 
+/// An agent as the collector tracks it, on the time of its samples.
 #[derive(Debug)]
 struct Agent {
     shared: Arc<Mutex<Shared>>,
     child: Option<Child>,
-    started: Instant,
+    started: Timestamp,
+    /// Reports counted at the last sample, and the sample that last saw a
+    /// new one.
+    seen: u64,
+    fresh_at: Option<Timestamp>,
 }
 
 impl Drop for Agent {
@@ -334,6 +343,26 @@ impl Drop for Agent {
             let _ = c.kill();
             let _ = c.wait();
         }
+    }
+}
+
+impl Agent {
+    fn shared(&self) -> std::sync::MutexGuard<'_, Shared> {
+        self.shared.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Notes at `now` whether a report arrived since the last sample.
+    fn observe(&mut self, now: Timestamp) {
+        let reports = self.shared().reports;
+        if reports != self.seen {
+            self.seen = reports;
+            self.fresh_at = Some(now);
+        }
+    }
+
+    fn is_fresh(&self, now: Timestamp) -> bool {
+        self.fresh_at
+            .is_some_and(|at| now.saturating_since(at) < AGENT_STALE)
     }
 }
 
@@ -355,7 +384,7 @@ fn pump(
             Ok(_) => match decode_report(&String::from_utf8_lossy(&buf)) {
                 Ok(r) => {
                     let mut s = shared.lock().unwrap_or_else(|p| p.into_inner());
-                    s.latest = Some((r, Instant::now()));
+                    s.latest = Some(r);
                     s.reports += 1;
                 }
                 Err(e) => break e,
@@ -377,7 +406,7 @@ fn pump(
     });
 }
 
-fn start(src: &dyn ClusterSource, job: &str, node: &str, gpus: u64) -> Agent {
+fn start(src: &dyn ClusterSource, job: &str, node: &str, gpus: u64, now: Timestamp) -> Agent {
     let shared = Arc::new(Mutex::new(Shared::default()));
     let child = match src.launch(job, node, gpus) {
         Ok(p) => {
@@ -399,7 +428,24 @@ fn start(src: &dyn ClusterSource, job: &str, node: &str, gpus: u64) -> Agent {
     Agent {
         shared,
         child,
-        started: Instant::now(),
+        started: now,
+        seen: 0,
+        fresh_at: None,
+    }
+}
+
+/// Waits, at most `patience`, until the agents started by this sample have
+/// reported twice (so their rates are real) or stopped.
+fn warm_up(agents: &HashMap<String, Agent>, now: Timestamp, patience: Duration) {
+    let deadline = Instant::now() + patience;
+    let warming = || {
+        agents.values().filter(|a| a.started == now).any(|a| {
+            let s = a.shared();
+            s.ended.is_none() && s.reports < 2
+        })
+    };
+    while warming() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -414,6 +460,8 @@ pub struct ClusterCollector {
     slurm_error: Option<String>,
     samples: u32,
     agents: HashMap<String, Agent>,
+    /// How long a sample waits for agents it started ([`AGENT_WARMUP`]).
+    warmup: Duration,
 }
 
 impl ClusterCollector {
@@ -425,6 +473,7 @@ impl ClusterCollector {
             slurm_error: None,
             samples: 0,
             agents: HashMap::new(),
+            warmup: AGENT_WARMUP,
         }
     }
 
@@ -437,43 +486,10 @@ impl ClusterCollector {
         let list = job_nodelist(&text).ok_or("the job lists no nodes")?;
         Ok((job, expand_hostlist(list, 1024)))
     }
-}
 
-/// Mean of the values present.
-fn mean(v: impl Iterator<Item = f64>) -> Option<f64> {
-    let (s, n) = v.fold((0.0, 0u32), |(s, n), x| (s + x, n + 1));
-    (n > 0).then(|| s / f64::from(n))
-}
-
-impl Collector for ClusterCollector {
-    fn descriptor(&self) -> Descriptor {
-        Descriptor {
-            id: ID,
-            interval: Duration::from_secs(1),
-            timeout: Duration::from_secs(10),
-            isolation: Isolation::MayBlock,
-            essential: false,
-            nice: 5,
-        }
-    }
-
-    fn sample(&mut self, ctx: &SampleContext) -> Result<Sample, CollectorError> {
-        if self.job.is_none() {
-            self.job = Some(self.discover());
-        }
-        let (job, nodes) = match &self.job {
-            Some(Ok(j)) => j.clone(),
-            Some(Err(e)) => {
-                return Err(CollectorError::new(Unavailable::Unsupported, e.clone()));
-            }
-            None => unreachable!("discovered above"),
-        };
-        let host = self
-            .env
-            .fs
-            .read_string("/proc/sys/kernel/hostname", SMALL)
-            .map(|h| h.trim().to_owned())
-            .unwrap_or_default();
+    /// Refreshes what Slurm says about the nodes every
+    /// [`SLURM_REFRESH_SAMPLES`] samples.
+    fn refresh_slurm(&mut self, nodes: &[String]) {
         if self.samples.is_multiple_of(SLURM_REFRESH_SAMPLES) {
             let list = nodes.join(",");
             match self
@@ -489,78 +505,171 @@ impl Collector for ClusterCollector {
             }
         }
         self.samples = self.samples.wrapping_add(1);
+    }
 
-        // One agent per other node; a failed one is retried after a pause.
+    /// One agent per other node; one that stopped is restarted after
+    /// [`AGENT_RETRY`].
+    fn keep_agents(&mut self, job: &str, nodes: &[String], host: &str, now: Timestamp) {
         let src = self.env.cluster.clone();
-        for node in nodes.iter().filter(|n| **n != host) {
-            let gpus = self
-                .slurm
-                .iter()
-                .find(|s| &s.name == node)
-                .and_then(|s| s.gpus)
-                .unwrap_or(0);
+        for node in nodes.iter().filter(|n| *n != host) {
             let restart = self.agents.get(node).is_none_or(|a| {
-                let ended = a
-                    .shared
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .ended
-                    .is_some();
-                ended && a.started.elapsed() >= AGENT_RETRY
+                a.shared().ended.is_some() && now.saturating_since(a.started) >= AGENT_RETRY
             });
             if restart {
+                let slurm = self.slurm.iter().find(|s| &s.name == node);
+                let gpus = slurm.and_then(|s| s.gpus).unwrap_or(0);
                 self.agents.remove(node);
                 self.agents
-                    .insert(node.clone(), start(src.as_ref(), &job, node, gpus));
+                    .insert(node.clone(), start(src.as_ref(), job, node, gpus, now));
             }
         }
         self.agents.retain(|n, _| nodes.contains(n));
-        // Freshly started agents get a bounded moment to report twice.
-        loop {
-            let warming = self.agents.values().any(|a| {
-                let s = a.shared.lock().unwrap_or_else(|p| p.into_inner());
-                s.ended.is_none() && s.reports < 2 && a.started.elapsed() < AGENT_WARMUP
-            });
-            if !warming {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
+        warm_up(&self.agents, now, self.warmup);
+        for a in self.agents.values_mut() {
+            a.observe(now);
         }
+    }
+}
+
+/// Mean of the values present.
+fn mean(v: impl Iterator<Item = f64>) -> Option<f64> {
+    let (s, n) = v.fold((0.0, 0u32), |(s, n), x| (s + x, n + 1));
+    (n > 0).then(|| s / f64::from(n))
+}
+
+/// A node of the job with what Slurm says about it.
+fn slurm_node(name: &str, job: &str, local: bool, slurm: Option<&SlurmNode>) -> NodeUpdate {
+    let mut n = NodeUpdate::new(EntityKind::ClusterNode, node_id(name))
+        .text("name", name)
+        .attr("job", job.to_owned())
+        .attr("local", local);
+    let Some(s) = slurm else {
+        return n;
+    };
+    n = n
+        .text("slurm_state", &s.state)
+        .text("partitions", &s.partitions);
+    for (k, v) in [
+        ("slurm_cpus", s.cpus),
+        ("slurm_cpus_allocated", s.cpus_allocated),
+        ("slurm_memory_bytes", s.memory_bytes),
+        ("slurm_memory_allocated_bytes", s.memory_allocated_bytes),
+        ("slurm_memory_free_bytes", s.memory_free_bytes),
+        ("slurm_gpus", s.gpus),
+        ("slurm_gpus_allocated", s.gpus_allocated),
+    ] {
+        if let Some(v) = v {
+            n.push_metric(k, Metric::u64(v));
+        }
+    }
+    if let Some(l) = s.cpu_load {
+        n.push_metric("slurm_cpu_load", Metric::f64(l));
+    }
+    n
+}
+
+/// Host metrics summarised on a cluster node.
+const NODE_METRICS: [&str; 6] = [
+    "cpu_usage_percent",
+    "memory_used_bytes",
+    "memory_total_bytes",
+    "load_1",
+    "fabric_rx_bytes_per_second",
+    "fabric_tx_bytes_per_second",
+];
+
+/// A remote node's report: its host metrics on `n`, its GPUs as nodes of
+/// their own and their summary on `n`. Measurements of a stale report are
+/// timed out.
+fn add_report(
+    report: &Report,
+    name: &str,
+    fresh: bool,
+    n: &mut NodeUpdate,
+    patch: &mut GraphPatch,
+) {
+    let value = |m: &Metric| {
+        if fresh {
+            *m
+        } else {
+            Metric::unavailable(Unavailable::TimedOut)
+        }
+    };
+    let (mut gpu_busy, mut gpu_power) = (Vec::new(), Vec::new());
+    for r in &report.nodes {
+        match r.kind {
+            EntityKind::Host => {
+                for (k, m) in r.metrics.iter().filter(|(k, _)| NODE_METRICS.contains(k)) {
+                    n.push_metric(k, value(m));
+                }
+            }
+            EntityKind::Gpu => {
+                let mut g = NodeUpdate::new(
+                    EntityKind::Gpu,
+                    EntityId::new(EntityKind::Gpu, format!("{name}/{}", r.key)),
+                )
+                .attr("node", name.to_owned());
+                for (k, a) in &r.attrs {
+                    g.push_attr(k, a.clone());
+                }
+                for (k, m) in &r.metrics {
+                    g.push_metric(k, value(m));
+                    match (*k, m.as_f64()) {
+                        ("gpu_usage_percent", Some(v)) => gpu_busy.push(v),
+                        ("power_w", Some(v)) => gpu_power.push(v),
+                        _ => {}
+                    }
+                }
+                patch.node(g);
+            }
+            _ => {}
+        }
+    }
+    n.push_metric("gpus", Metric::u64(gpu_busy.len() as u64));
+    if let Some(m) = mean(gpu_busy.into_iter()) {
+        n.push_metric("gpu_usage_percent", Metric::f64(m));
+    }
+    if !gpu_power.is_empty() {
+        n.push_metric("gpu_power_w", Metric::f64(gpu_power.iter().sum()));
+    }
+}
+
+impl Collector for ClusterCollector {
+    fn descriptor(&self) -> Descriptor {
+        Descriptor {
+            id: ID,
+            interval: Duration::from_secs(1),
+            timeout: Duration::from_secs(10),
+            isolation: Isolation::MayBlock,
+            essential: false,
+            nice: 5,
+        }
+    }
+
+    fn sample(&mut self, ctx: &SampleContext) -> Result<Sample, CollectorError> {
+        let found = match self.job.take() {
+            Some(found) => found,
+            None => self.discover(),
+        };
+        self.job = Some(found.clone());
+        let (job, nodes) = found.map_err(|e| CollectorError::new(Unavailable::Unsupported, e))?;
+        let host = self
+            .env
+            .fs
+            .read_string("/proc/sys/kernel/hostname", SMALL)
+            .map(|h| h.trim().to_owned())
+            .unwrap_or_default();
+        self.refresh_slurm(&nodes);
+        self.keep_agents(&job, &nodes, &host, ctx.now);
 
         let mut patch = ctx
             .patch(ID)
             .complete(Scope::Nodes(EntityKind::ClusterNode))
             .complete(Scope::Nodes(EntityKind::Gpu));
-        let mut problems = Vec::new();
-        if let Some(e) = &self.slurm_error {
-            problems.push(e.clone());
-        }
+        let mut problems: Vec<String> = self.slurm_error.iter().cloned().collect();
         for name in &nodes {
-            let mut n = NodeUpdate::new(EntityKind::ClusterNode, node_id(name))
-                .text("name", name)
-                .attr("job", job.clone())
-                .attr("local", *name == host);
-            if let Some(s) = self.slurm.iter().find(|s| &s.name == name) {
-                n = n
-                    .text("slurm_state", &s.state)
-                    .text("partitions", &s.partitions);
-                for (k, v) in [
-                    ("slurm_cpus", s.cpus),
-                    ("slurm_cpus_allocated", s.cpus_allocated),
-                    ("slurm_memory_bytes", s.memory_bytes),
-                    ("slurm_memory_allocated_bytes", s.memory_allocated_bytes),
-                    ("slurm_memory_free_bytes", s.memory_free_bytes),
-                    ("slurm_gpus", s.gpus),
-                    ("slurm_gpus_allocated", s.gpus_allocated),
-                ] {
-                    if let Some(v) = v {
-                        n.push_metric(k, Metric::u64(v));
-                    }
-                }
-                if let Some(l) = s.cpu_load {
-                    n.push_metric("slurm_cpu_load", Metric::f64(l));
-                }
-            }
+            let slurm = self.slurm.iter().find(|s| &s.name == name);
+            let mut n = slurm_node(name, &job, *name == host, slurm);
             if *name == host {
                 n.push_attr("agent", "local");
                 patch.node(n);
@@ -569,84 +678,20 @@ impl Collector for ClusterCollector {
             let Some(agent) = self.agents.get(name) else {
                 continue;
             };
-            let s = agent.shared.lock().unwrap_or_else(|p| p.into_inner());
-            let fresh = s
-                .latest
-                .as_ref()
-                .filter(|(_, at)| at.elapsed() < AGENT_STALE);
-            let status = match (&s.ended, &s.latest, fresh) {
-                (Some(e), _, _) => {
+            let fresh = agent.is_fresh(ctx.now);
+            let s = agent.shared();
+            let status = match (&s.ended, &s.latest) {
+                (Some(e), _) => {
                     problems.push(format!("{name}: {e}"));
                     format!("stopped: {e}")
                 }
-                (None, None, _) => "starting".to_owned(),
-                (None, Some(_), None) => "stale".to_owned(),
-                (None, Some(_), Some(_)) => "streaming".to_owned(),
+                (None, None) => "starting".to_owned(),
+                (None, Some(_)) if fresh => "streaming".to_owned(),
+                (None, Some(_)) => "stale".to_owned(),
             };
             n.push_attr("agent", status);
-            if let Some((report, _)) = &s.latest {
-                let mut gpu_busy = Vec::new();
-                let mut gpu_power = Vec::new();
-                for r in &report.nodes {
-                    match r.kind {
-                        EntityKind::Host => {
-                            for (k, m) in &r.metrics {
-                                if matches!(
-                                    *k,
-                                    "cpu_usage_percent"
-                                        | "memory_used_bytes"
-                                        | "memory_total_bytes"
-                                        | "load_1"
-                                        | "fabric_rx_bytes_per_second"
-                                        | "fabric_tx_bytes_per_second"
-                                ) {
-                                    n.push_metric(
-                                        k,
-                                        if fresh.is_some() {
-                                            *m
-                                        } else {
-                                            Metric::unavailable(Unavailable::TimedOut)
-                                        },
-                                    );
-                                }
-                            }
-                        }
-                        EntityKind::Gpu => {
-                            let mut g = NodeUpdate::new(
-                                EntityKind::Gpu,
-                                EntityId::new(EntityKind::Gpu, format!("{name}/{}", r.key)),
-                            )
-                            .attr("node", name.clone());
-                            for (k, a) in &r.attrs {
-                                g.push_attr(k, a.clone());
-                            }
-                            for (k, m) in &r.metrics {
-                                g.push_metric(
-                                    k,
-                                    if fresh.is_some() {
-                                        *m
-                                    } else {
-                                        Metric::unavailable(Unavailable::TimedOut)
-                                    },
-                                );
-                                match (*k, m.as_f64()) {
-                                    ("gpu_usage_percent", Some(v)) => gpu_busy.push(v),
-                                    ("power_w", Some(v)) => gpu_power.push(v),
-                                    _ => {}
-                                }
-                            }
-                            patch.node(g);
-                        }
-                        _ => {}
-                    }
-                }
-                n.push_metric("gpus", Metric::u64(gpu_busy.len() as u64));
-                if let Some(m) = mean(gpu_busy.into_iter()) {
-                    n.push_metric("gpu_usage_percent", Metric::f64(m));
-                }
-                if !gpu_power.is_empty() {
-                    n.push_metric("gpu_power_w", Metric::f64(gpu_power.iter().sum()));
-                }
+            if let Some(report) = &s.latest {
+                add_report(report, name, fresh, &mut n, &mut patch);
             }
             drop(s);
             patch.node(n);
@@ -659,7 +704,7 @@ impl Collector for ClusterCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rtop_core::{Attr, SystemGraph};
+    use rtop_core::{Attr, SystemGraph, Timestamp};
 
     /// Slurm with three nodes; agents answer from canned lines.
     #[derive(Debug, Default)]
@@ -810,6 +855,8 @@ mod tests {
             job_nodelist("JobId=5 NodeList=n[1-2] BatchHost=n1"),
             Some("n[1-2]")
         );
+        assert_eq!(job_nodelist("JobId=5 NodeList=(null)"), None);
+        assert_eq!(job_nodelist("JobId=5 NodeList= BatchHost=n1"), None);
     }
 
     #[test]
@@ -849,5 +896,186 @@ mod tests {
                 .contains(&("power_w", Metric::unavailable(Unavailable::Unsupported)))
         );
         assert!(decode_report(r#"{"v":99,"host":"x","nodes":[]}"#).is_err());
+    }
+
+    /// One remote node whose agent delivers the lines a test sends, when
+    /// it sends them.
+    #[derive(Debug, Default)]
+    struct ScriptedSlurm {
+        feeds: Mutex<Vec<std::sync::mpsc::Receiver<String>>>,
+        launches: Mutex<u32>,
+        /// What the agent writes on stderr.
+        stderr: Option<&'static str>,
+    }
+
+    struct Feed(std::sync::mpsc::Receiver<String>, Vec<u8>);
+
+    impl Read for Feed {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.1.is_empty() {
+                match self.0.recv() {
+                    Ok(line) => self.1 = line.into_bytes(),
+                    Err(_) => return Ok(0),
+                }
+            }
+            let n = buf.len().min(self.1.len());
+            buf[..n].copy_from_slice(&self.1[..n]);
+            self.1.drain(..n);
+            Ok(n)
+        }
+    }
+
+    impl ClusterSource for ScriptedSlurm {
+        fn job(&self) -> Result<String, String> {
+            Ok("9".into())
+        }
+        fn scontrol(&self, args: &[&str]) -> Result<String, String> {
+            Ok(match args {
+                ["show", "job", ..] => "JobId=9 NodeList=a,b".into(),
+                _ => "NodeName=b CPUTot=4 State=IDLE\n".into(),
+            })
+        }
+        fn launch(&self, _: &str, _: &str, _: u64) -> Result<AgentProcess, String> {
+            *self.launches.lock().unwrap() += 1;
+            let feed = self.feeds.lock().unwrap().pop().ok_or("no feed left")?;
+            Ok(AgentProcess {
+                lines: Box::new(std::io::BufReader::new(Feed(feed, Vec::new()))),
+                child: None,
+                errors: self
+                    .stderr
+                    .map(|e| Box::new(std::io::Cursor::new(e)) as Box<dyn Read + Send>),
+            })
+        }
+    }
+
+    /// A report of node `b`: its host, and a GPU when `gpu` is given.
+    fn report(gpu: Option<f64>) -> String {
+        let mut g = SystemGraph::default();
+        let mut p = rtop_core::GraphPatch::new(CollectorId("t"), 1, Timestamp::from_millis(1));
+        p.node(
+            NodeUpdate::new(EntityKind::Host, EntityId::host())
+                .metric("cpu_usage_percent", Metric::f64(5.0)),
+        );
+        if let Some(busy) = gpu {
+            p.node(
+                NodeUpdate::new(
+                    EntityKind::Gpu,
+                    EntityId::new(EntityKind::Gpu, "0000:02:00.0"),
+                )
+                .metric("gpu_usage_percent", Metric::f64(busy)),
+            );
+        }
+        g.apply(p);
+        encode_report(&g, "b") + "\n"
+    }
+
+    /// A collector on host `a` of the scripted job, and the senders of the
+    /// agents it will start, in order.
+    fn scripted(
+        agents: usize,
+        stderr: Option<&'static str>,
+    ) -> (
+        ClusterCollector,
+        Arc<ScriptedSlurm>,
+        Vec<std::sync::mpsc::Sender<String>>,
+    ) {
+        let fs = rtop_linux::MemoryKernelFs::new();
+        fs.file("/proc/sys/kernel/hostname", "a\n");
+        let mut env = Env::simulated(Arc::new(fs), Arc::new(crate::Subscriptions::default()));
+        let slurm = Arc::new(ScriptedSlurm {
+            stderr,
+            ..ScriptedSlurm::default()
+        });
+        let mut senders = Vec::new();
+        for _ in 0..agents {
+            let (tx, rx) = std::sync::mpsc::channel();
+            senders.push(tx);
+            slurm.feeds.lock().unwrap().insert(0, rx);
+        }
+        env.cluster = slurm.clone();
+        let mut c = ClusterCollector::new(env);
+        c.warmup = Duration::from_millis(200);
+        (c, slurm, senders)
+    }
+
+    /// Samples at `secs` and returns node `b` and its GPU (if any).
+    fn sample_at(
+        c: &mut ClusterCollector,
+        secs: u64,
+    ) -> (rtop_core::Node, Option<rtop_core::Node>, Option<String>) {
+        let s = c
+            .sample(&SampleContext {
+                now: Timestamp::from_millis(secs * 1000),
+                sequence: secs,
+            })
+            .unwrap();
+        let mut g = SystemGraph::default();
+        g.apply(s.patch);
+        let gpu = g
+            .node(&EntityId::new(EntityKind::Gpu, "b/0000:02:00.0"))
+            .cloned();
+        (g.node(&node_id("b")).unwrap().clone(), gpu, s.degraded)
+    }
+
+    /// Waits (at most five seconds) until node `b`'s reader thread has
+    /// taken what was sent.
+    fn settle(c: &ClusterCollector, done: impl Fn(&Shared) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done(&c.agents["b"].shared()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn an_agent_is_fresh_stale_stopped_and_retried_on_sample_time() {
+        let (mut c, slurm, tx) = scripted(2, None);
+        let [first, _second] = <[_; 2]>::try_from(tx).unwrap();
+        first.send(report(Some(60.0))).unwrap();
+        first.send(report(Some(70.0))).unwrap();
+        let (b, gpu, _) = sample_at(&mut c, 1);
+        assert_eq!(b.text("agent"), Some("streaming"));
+        assert_eq!(gpu.unwrap().f64("gpu_usage_percent"), Some(70.0));
+        // No report for less than the stale time: still fresh.
+        let (b, _, _) = sample_at(&mut c, 5);
+        assert_eq!(b.text("agent"), Some("streaming"));
+        let (b, gpu, _) = sample_at(&mut c, 6);
+        assert_eq!(b.text("agent"), Some("stale"));
+        assert_eq!(
+            gpu.unwrap().metric("gpu_usage_percent").copied(),
+            Some(Metric::unavailable(Unavailable::TimedOut))
+        );
+        // A report freshens it again; a report without GPUs has no summary.
+        first.send(report(None)).unwrap();
+        settle(&c, |s| s.reports == 3);
+        let (b, gpu, _) = sample_at(&mut c, 7);
+        assert_eq!(b.text("agent"), Some("streaming"));
+        assert_eq!(
+            (b.f64("gpus"), b.f64("gpu_usage_percent")),
+            (Some(0.0), None)
+        );
+        assert!(gpu.is_none() && b.f64("gpu_power_w").is_none());
+        // The stream ends: stopped, and restarted only after the retry time.
+        drop(first);
+        settle(&c, |s| s.ended.is_some());
+        let (b, _, degraded) = sample_at(&mut c, 8);
+        assert_eq!(b.text("agent"), Some("stopped: agent exited"));
+        assert_eq!(degraded.as_deref(), Some("b: agent exited"));
+        sample_at(&mut c, 30);
+        assert_eq!(*slurm.launches.lock().unwrap(), 1);
+        let (b, _, _) = sample_at(&mut c, 31);
+        assert_eq!(*slurm.launches.lock().unwrap(), 2);
+        assert_eq!(b.text("agent"), Some("starting"));
+    }
+
+    #[test]
+    fn an_overlong_line_stops_the_agent_with_its_last_diagnostic() {
+        let (mut c, _slurm, tx) = scripted(1, Some("srun: warning\nsrun: error: no GRES\n\n"));
+        tx[0].send("x".repeat(MAX_LINE_BYTES + 1)).unwrap();
+        let (b, _, _) = sample_at(&mut c, 1);
+        // The agent's last diagnostic line says why.
+        assert_eq!(
+            b.text("agent"),
+            Some("stopped: agent line too long: srun: error: no GRES")
+        );
     }
 }

@@ -65,13 +65,13 @@ panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 8985
-decisions = 381
-conditions = 454
-cyclomatic = 1140
-cognitive = 1288
+lines = 9007
+decisions = 378
+conditions = 451
+cyclomatic = 1147
+cognitive = 1246
 duplicate_tokens = 2415
-panics = 66
+panics = 65
 unsafe_blocks = 0
 
 [totals.rtop-core]
@@ -261,13 +261,13 @@ conditions = 3
 params = 1
 
 [[allow.function]]
-id = "rtop_collectors::cluster::<ClusterCollector as Collector>::sample"
-cyclomatic = 37
-cognitive = 89
-nesting = 7
-statements = 81
-conditions = 3
-params = 1
+id = "rtop_collectors::cluster::add_report"
+cyclomatic = 12
+cognitive = 21
+nesting = 4
+statements = 21
+conditions = 1
+params = 5
 
 [[allow.function]]
 id = "rtop_collectors::cluster::expand_hostlist"

@@ -25,3 +25,27 @@ decision = "rtop_core::history::HistoryStore::push#if:90e4b227"
 category = "infeasible"
 reason = "The oldest series is looked up only when the store is full, and it holds at least one series (max_series >= 1), so the lookup always finds one."
 evidence = "history tests: eviction of the least recently updated series at the budget, update of an existing series without eviction."
+
+[[exception]]
+decision = "rtop_collectors::cluster::<SlurmCli as ClusterSource>::scontrol#if:a619276d"
+category = "hardware"
+reason = "Runs the real scontrol: needs a Slurm installation, and fails only as Slurm does."
+evidence = "The collector's handling of an scontrol error is tested through ClusterSource fakes (FakeSlurm, ScriptedSlurm)."
+
+[[exception]]
+decision = "rtop_collectors::cluster::<SlurmCli as ClusterSource>::launch#if:9bb01023"
+category = "hardware"
+reason = "Builds the real srun command line for a node with or without GPUs: needs a Slurm allocation."
+evidence = "The GPUs asked per node are tested through FakeSlurm (launches n2 with 1, n3 with 0)."
+
+[[exception]]
+decision = "rtop_collectors::cluster::<Agent as Drop>::drop#if:86ec47da"
+category = "hardware"
+reason = "Ends the srun child of a real agent; fakes run no child process."
+evidence = "Exercised on Slurm hardware; the step also ends when rtop exits (terminate_with_parent)."
+
+[[exception]]
+decision = "rtop_collectors::cluster::start#if:66b2caeb"
+category = "environment"
+reason = "The agent's reader thread cannot be created: needs the host to refuse thread creation."
+evidence = "The failure is recorded as the agent's end, which the stopped-agent tests cover."
