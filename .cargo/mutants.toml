@@ -13,4 +13,9 @@ exclude_re = [
     # Every supported test kernel has pidfd (Linux 5.3+); the probe answering
     # true is observable only on a kernel without it.
     'replace pidfd_supported -> bool with true',
+    # Netlink socket and request flags are distinct bits: | and ^ agree.
+    'replace \| with \^ in Socket::(open|dump)',
+    # A dump of exactly the bound's size cannot be arranged with the live
+    # kernel; one byte more is refused (a_dump_larger_than_its_bound_is_abandoned).
+    'replace > with >= in Socket::dump',
 ]

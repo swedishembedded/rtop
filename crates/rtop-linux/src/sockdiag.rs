@@ -218,7 +218,7 @@ mod nl {
     const UDIAG_SHOW_NAME: u32 = 1;
     const UDIAG_SHOW_PEER: u32 = 4;
     const UDIAG_SHOW_RQLEN: u32 = 16;
-    use crate::netlink::{self, attrs, u32_ne as u32_at, u64_ne as u64_at};
+    use crate::netlink::{self, attr, attrs, u32_ne as u32_at, u64_ne as u64_at};
 
     fn addr(family: u8, port_be: &[u8], ip: &[u8]) -> Option<SocketAddr> {
         let port = u16::from_be_bytes([port_be[0], port_be[1]]);
@@ -239,19 +239,15 @@ mod nl {
         let id = &m[4..52];
         let local = addr(family, &id[0..2], &id[4..20])?;
         let remote = addr(family, &id[2..4], &id[20..36])?;
-        let mut tcp = None;
-        for (ty, p) in attrs(&m[72..]) {
-            if ty == INET_DIAG_INFO && proto == InetProto::Tcp {
-                // struct tcp_info offsets; fields absent on older kernels
-                // simply stay None.
-                tcp = Some(TcpCounters {
-                    rtt_us: u32_at(p, 68),
-                    total_retrans: u32_at(p, 100),
-                    bytes_acked: u64_at(p, 120),
-                    bytes_received: u64_at(p, 128),
-                });
-            }
-        }
+        // struct tcp_info offsets; fields absent on older kernels simply
+        // stay None.
+        let info = attr(&m[72..], INET_DIAG_INFO).filter(|_| proto == InetProto::Tcp);
+        let tcp = info.map(|p| TcpCounters {
+            rtt_us: u32_at(p, 68),
+            total_retrans: u32_at(p, 100),
+            bytes_acked: u64_at(p, 120),
+            bytes_received: u64_at(p, 128),
+        });
         Some(InetSocket {
             proto,
             local,
@@ -369,7 +365,7 @@ mod tests {
         };
         let (ia, ib) = (ino(&a), ino(&b));
         // Where netlink is permitted the kernel must confirm the peer.
-        let Ok(socks) = nl::dump_unix(Duration::from_secs(2)) else {
+        let Some(socks) = crate::netlink::live(nl::dump_unix(Duration::from_secs(2))) else {
             return;
         };
         let sa = socks
@@ -391,7 +387,9 @@ mod tests {
         let mut buf = vec![0u8; 10_000];
         s.read_exact(&mut buf).unwrap();
         let socks = nl::dump_inet(libc::AF_INET as u8, InetProto::Tcp, Duration::from_secs(2));
-        let Ok(socks) = socks else { return }; // netlink unavailable in this sandbox
+        let Some(socks) = crate::netlink::live(socks) else {
+            return;
+        };
         let client = socks
             .iter()
             // Local and remote: a reused local port may also belong to an

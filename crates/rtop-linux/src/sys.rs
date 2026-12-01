@@ -19,6 +19,12 @@ fn err() -> KernelError {
     KernelError::from_io(&std::io::Error::last_os_error())
 }
 
+/// The result of a system call that returns a negative value on failure:
+/// the value, or the kernel's error (read from `errno` at once).
+pub(crate) fn check<T: Copy + PartialOrd + From<i8>>(r: T) -> Result<T, KernelError> {
+    if r < T::from(0) { Err(err()) } else { Ok(r) }
+}
+
 pub fn statvfs(path: &Path) -> Result<FsUsage, KernelError> {
     let c = CString::new(path.as_os_str().as_encoded_bytes())
         .map_err(|_| KernelError::Invalid("path"))?;
@@ -123,13 +129,7 @@ impl PidFd {
     pub fn open(pid: u32) -> Result<PidFd, KernelError> {
         let pid_t = libc::pid_t::try_from(pid).map_err(|_| KernelError::Invalid("pid"))?;
         // SAFETY: raw syscall with integer arguments.
-        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid_t, 0) };
-        if fd < 0 {
-            return Err(match errno() {
-                libc::ENOSYS => KernelError::Unsupported,
-                _ => err(),
-            });
-        }
+        let fd = check(unsafe { libc::syscall(libc::SYS_pidfd_open, pid_t, 0) })?;
         // SAFETY: the kernel returned a fresh fd we now own.
         Ok(PidFd {
             fd: unsafe { OwnedFd::from_raw_fd(fd as i32) },
@@ -150,7 +150,7 @@ impl PidFd {
                 0,
             )
         };
-        if r < 0 { Err(err()) } else { Ok(()) }
+        check(r).map(|_| ())
     }
 
     /// Waits up to `timeout` for the process to exit (pidfd becomes
@@ -382,6 +382,20 @@ pub fn signals() -> Vec<SignalInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_negative_return_is_the_kernels_error() {
+        assert_eq!(check(0), Ok(0));
+        assert_eq!(check(7isize), Ok(7));
+        // SAFETY: closing an invalid descriptor only sets errno.
+        assert_eq!(
+            check(unsafe { libc::close(-1) }),
+            Err(KernelError::Os(libc::EBADF))
+        );
+        // A kernel without pidfd_open answers ENOSYS: unsupported, not a failure.
+        let enosys = std::io::Error::from_raw_os_error(libc::ENOSYS);
+        assert_eq!(KernelError::from_io(&enosys), KernelError::Unsupported);
+    }
 
     #[test]
     fn pidfd_signals_only_the_opened_process() {

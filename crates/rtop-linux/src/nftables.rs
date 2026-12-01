@@ -14,7 +14,7 @@
 use std::time::Duration;
 
 use crate::fs::KernelError;
-use crate::netlink::{self, attrs, string, u32_be, u64_be};
+use crate::netlink::{self, attr, attrs, each, string, u32_be, u64_be};
 
 const NFNL_SUBSYS_NFTABLES: u16 = 10;
 const NFT_MSG_GETRULE: u16 = 7;
@@ -102,79 +102,56 @@ pub fn decode_rule(m: &[u8]) -> Option<Rule> {
                 r.handle = u64_be(p)?;
                 have_handle = true;
             }
-            NFTA_RULE_EXPRESSIONS => {
-                for (et, elem) in attrs(p) {
-                    if et != NFTA_LIST_ELEM {
-                        continue;
-                    }
-                    let mut name = String::new();
-                    let mut data: &[u8] = &[];
-                    for (k, v) in attrs(elem) {
-                        match k {
-                            NFTA_EXPR_NAME => name = string(v),
-                            NFTA_EXPR_DATA => data = v,
-                            _ => {}
-                        }
-                    }
-                    match name.as_str() {
-                        "counter" => {
-                            let (mut bytes, mut packets) = (None, None);
-                            for (k, v) in attrs(data) {
-                                match k {
-                                    NFTA_COUNTER_BYTES => bytes = u64_be(v),
-                                    NFTA_COUNTER_PACKETS => packets = u64_be(v),
-                                    _ => {}
-                                }
-                            }
-                            if let (Some(p), Some(b)) = (packets, bytes) {
-                                r.counter = Some((p, b));
-                            }
-                        }
-                        "immediate" => {
-                            for (k, v) in attrs(data) {
-                                if k != NFTA_IMMEDIATE_DATA {
-                                    continue;
-                                }
-                                for (dk, dv) in attrs(v) {
-                                    if dk != NFTA_DATA_VERDICT {
-                                        continue;
-                                    }
-                                    let (mut code, mut chain) = (None, None);
-                                    for (vk, vv) in attrs(dv) {
-                                        match vk {
-                                            NFTA_VERDICT_CODE => {
-                                                code = u32_be(vv).map(|c| c as i32)
-                                            }
-                                            NFTA_VERDICT_CHAIN => chain = Some(string(vv)),
-                                            _ => {}
-                                        }
-                                    }
-                                    if let Some(c) = code {
-                                        r.verdict = Some(verdict_name(c, chain));
-                                    }
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
+            NFTA_RULE_EXPRESSIONS => each(p, NFTA_LIST_ELEM).for_each(|e| expression(e, &mut r)),
             NFTA_RULE_USERDATA => {
-                // TLVs: type u8, length u8, value.
-                let mut u = p;
-                while u.len() >= 2 {
-                    let (t, l) = (u[0], u[1] as usize);
-                    let Some(v) = u.get(2..2 + l) else { break };
-                    if t == NFTNL_UDATA_RULE_COMMENT {
-                        r.comment = Some(crate::netlink::string(v));
-                    }
-                    u = &u[2 + l..];
+                if let Some(c) = comment(p) {
+                    r.comment = Some(c);
                 }
             }
             _ => {}
         }
     }
     (have_handle && !r.table.is_empty()).then_some(r)
+}
+
+/// Records what `r` needs of one expression: a counter's packets and
+/// bytes, an immediate verdict.
+fn expression(e: &[u8], r: &mut Rule) {
+    let data = attr(e, NFTA_EXPR_DATA).unwrap_or_default();
+    match attr(e, NFTA_EXPR_NAME).map(string).as_deref() {
+        Some("counter") => {
+            let packets = attr(data, NFTA_COUNTER_PACKETS).and_then(u64_be);
+            if let (Some(p), Some(b)) = (packets, attr(data, NFTA_COUNTER_BYTES).and_then(u64_be)) {
+                r.counter = Some((p, b));
+            }
+        }
+        Some("immediate") => {
+            let verdicts = each(data, NFTA_IMMEDIATE_DATA).flat_map(|d| each(d, NFTA_DATA_VERDICT));
+            for v in verdicts {
+                if let Some(code) = attr(v, NFTA_VERDICT_CODE).and_then(u32_be) {
+                    let chain = attr(v, NFTA_VERDICT_CHAIN).map(string);
+                    r.verdict = Some(verdict_name(code as i32, chain));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The last comment in libnftnl rule user data (TLVs: type u8, length u8,
+/// value).
+fn comment(mut u: &[u8]) -> Option<String> {
+    let mut found = None;
+    while let [t, l, rest @ ..] = u {
+        let Some(v) = rest.get(..usize::from(*l)) else {
+            break;
+        };
+        if *t == NFTNL_UDATA_RULE_COMMENT {
+            found = Some(string(v));
+        }
+        u = &rest[v.len()..];
+    }
+    found
 }
 
 /// Source of firewall rules.
@@ -217,23 +194,28 @@ impl FirewallSource for NoFirewall {
     }
 }
 
+/// One netlink attribute, padded, marked nested when it holds attributes.
+fn nla(ty: u16, payload: &[u8], nested: bool) -> Vec<u8> {
+    let len = 4 + payload.len();
+    let mut v = Vec::with_capacity((len + 3) & !3);
+    v.extend_from_slice(&(len as u16).to_ne_bytes());
+    v.extend_from_slice(&(ty | if nested { 0x8000 } else { 0 }).to_ne_bytes());
+    v.extend_from_slice(payload);
+    v.resize((len + 3) & !3, 0);
+    v
+}
+
+/// A NUL-terminated string attribute payload.
+fn cstr(s: &str) -> Vec<u8> {
+    let mut b = s.as_bytes().to_vec();
+    b.push(0);
+    b
+}
+
 /// Encodes a rule the way the kernel does; used by tests and the demo
 /// machine to produce realistic messages.
 pub fn encode_rule(r: &Rule) -> Vec<u8> {
-    fn attr(ty: u16, payload: &[u8], nested: bool) -> Vec<u8> {
-        let len = 4 + payload.len();
-        let mut v = Vec::with_capacity((len + 3) & !3);
-        v.extend_from_slice(&(len as u16).to_ne_bytes());
-        v.extend_from_slice(&(ty | if nested { 0x8000 } else { 0 }).to_ne_bytes());
-        v.extend_from_slice(payload);
-        v.resize((len + 3) & !3, 0);
-        v
-    }
-    let cstr = |s: &str| {
-        let mut b = s.as_bytes().to_vec();
-        b.push(0);
-        b
-    };
+    let attr = nla;
     let family = match r.family {
         "inet" => 1,
         "ip" => 2,
@@ -310,6 +292,107 @@ mod tests {
         }
     }
 
+    /// A rule message from raw attributes: what the encoder never writes.
+    fn message(attrs: &[Vec<u8>]) -> Vec<u8> {
+        [vec![1, 0, 0, 0], attrs.concat()].concat()
+    }
+
+    fn table() -> Vec<u8> {
+        nla(NFTA_RULE_TABLE, &cstr("filter"), false)
+    }
+
+    fn handle() -> Vec<u8> {
+        nla(NFTA_RULE_HANDLE, &7u64.to_be_bytes(), false)
+    }
+
+    fn expression(name: &str, data: &[Vec<u8>]) -> Vec<u8> {
+        let e = [
+            nla(NFTA_EXPR_NAME, &cstr(name), false),
+            nla(NFTA_EXPR_DATA, &data.concat(), true),
+        ];
+        let list = nla(NFTA_LIST_ELEM, &e.concat(), true);
+        nla(NFTA_RULE_EXPRESSIONS, &list, true)
+    }
+
+    fn verdict(code: i32, chain: Option<&str>) -> Vec<u8> {
+        let mut v = nla(NFTA_VERDICT_CODE, &(code as u32).to_be_bytes(), false);
+        v.extend(chain.map_or_else(Vec::new, |c| nla(NFTA_VERDICT_CHAIN, &cstr(c), false)));
+        let data = nla(NFTA_DATA_VERDICT, &v, true);
+        nla(NFTA_IMMEDIATE_DATA, &data, true)
+    }
+
+    #[test]
+    fn a_rule_is_identified_by_its_table_and_handle() {
+        assert!(decode_rule(&message(&[table(), handle()])).is_some());
+        assert_eq!(decode_rule(&message(&[table()])), None);
+        assert_eq!(decode_rule(&message(&[handle()])), None);
+        let truncated_handle = nla(NFTA_RULE_HANDLE, &[0, 7], false);
+        assert_eq!(decode_rule(&message(&[table(), truncated_handle])), None);
+    }
+
+    #[test]
+    fn incomplete_counters_and_verdicts_are_not_guessed() {
+        let decode = |e: Vec<u8>| decode_rule(&message(&[table(), handle(), e])).unwrap();
+        let bytes = nla(NFTA_COUNTER_BYTES, &9u64.to_be_bytes(), false);
+        let packets = nla(NFTA_COUNTER_PACKETS, &3u64.to_be_bytes(), false);
+        assert_eq!(
+            decode(expression("counter", std::slice::from_ref(&bytes))).counter,
+            None
+        );
+        assert_eq!(
+            decode(expression("counter", std::slice::from_ref(&packets))).counter,
+            None
+        );
+        assert_eq!(
+            decode(expression("counter", &[bytes, packets])).counter,
+            Some((3, 9))
+        );
+        let no_code = {
+            let v = nla(NFTA_VERDICT_CHAIN, &cstr("log"), false);
+            nla(NFTA_IMMEDIATE_DATA, &nla(NFTA_DATA_VERDICT, &v, true), true)
+        };
+        assert_eq!(decode(expression("immediate", &[no_code])).verdict, None);
+        let jump = decode(expression("immediate", &[verdict(-3, Some("log"))]));
+        assert_eq!(jump.verdict.as_deref(), Some("jump log"));
+        // A jump that names no chain is reported by its code.
+        let bare = decode(expression("immediate", &[verdict(-3, None)]));
+        assert_eq!(bare.verdict.as_deref(), Some("verdict -3"));
+        // Other expressions say nothing about hits or verdicts.
+        let meta = decode(expression("meta", &[verdict(1, None)]));
+        assert_eq!((meta.counter, meta.verdict), (None, None));
+    }
+
+    #[test]
+    fn the_comment_is_the_comment_entry_of_the_user_data() {
+        let decode = |u: &[u8]| {
+            let data = nla(NFTA_RULE_USERDATA, u, false);
+            decode_rule(&message(&[table(), handle(), data]))
+                .unwrap()
+                .comment
+        };
+        assert_eq!(decode(&[1, 3, b'x', b'y', 0]), None, "another entry type");
+        assert_eq!(
+            decode(&[1, 2, b'x', 0, 0, 3, b'o', b'k', 0]).as_deref(),
+            Some("ok")
+        );
+        assert_eq!(
+            decode(&[0, 9, b's', b's', b'h']),
+            None,
+            "entry longer than the data"
+        );
+        assert_eq!(
+            [
+                "drop", "accept", "stolen", "queue", "repeat", "continue", "break", "return"
+            ],
+            [0, 1, 2, 3, 4, -1, -2, -5].map(|c| verdict_name(c, None))
+        );
+        assert_eq!(verdict_name(-4, Some("out".into())), "goto out");
+        assert_eq!(
+            [1, 2, 3, 5, 7, 10, 4].map(family_name),
+            ["inet", "ip", "arp", "netdev", "bridge", "ip6", "unknown"]
+        );
+    }
+
     #[test]
     fn rule_without_counter_has_no_hit_count() {
         assert_eq!(
@@ -321,10 +404,11 @@ mod tests {
     }
 
     #[test]
-    fn live_dump_is_permission_checked_not_fatal() {
-        // Whatever the privileges here, the call returns rules or an error;
-        // it never panics and never modifies anything.
-        let _ = Nftables::default().rules();
+    fn live_dump_returns_rules_or_is_refused_for_lack_of_privilege() {
+        // Without CAP_NET_ADMIN the kernel refuses; any other error is a bug.
+        if let Some(rules) = crate::netlink::live(Nftables::default().rules()) {
+            assert!(rules.iter().all(|r| !r.table.is_empty()));
+        }
     }
 
     proptest! {

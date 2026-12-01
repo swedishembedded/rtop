@@ -7,6 +7,7 @@
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
 use crate::fs::KernelError;
+use crate::sys::check;
 
 /// Longest record the kernel returns in one read.
 const RECORD_BYTES: usize = 8192;
@@ -18,15 +19,12 @@ pub struct Kmsg(OwnedFd);
 impl Kmsg {
     pub fn open() -> Result<Kmsg, KernelError> {
         // SAFETY: open with a constant NUL-terminated path.
-        let raw = unsafe {
+        let raw = check(unsafe {
             libc::open(
                 c"/dev/kmsg".as_ptr(),
                 libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC,
             )
-        };
-        if raw < 0 {
-            return Err(KernelError::from_io(&std::io::Error::last_os_error()));
-        }
+        })?;
         // SAFETY: a fresh descriptor owned by nobody else.
         Ok(Kmsg(unsafe { OwnedFd::from_raw_fd(raw) }))
     }

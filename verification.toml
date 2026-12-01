@@ -95,13 +95,13 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-linux]
-lines = 3894
-decisions = 167
-conditions = 225
-cyclomatic = 811
-cognitive = 505
-duplicate_tokens = 2056
-panics = 128
+lines = 3862
+decisions = 157
+conditions = 214
+cyclomatic = 802
+cognitive = 413
+duplicate_tokens = 1900
+panics = 127
 unsafe_blocks = 47
 
 [totals.rtop-runtime]
@@ -565,24 +565,6 @@ nesting = 3
 statements = 12
 conditions = 1
 params = 3
-
-[[allow.function]]
-id = "rtop_linux::netlink::Socket::dump"
-cyclomatic = 12
-cognitive = 20
-nesting = 4
-statements = 38
-conditions = 2
-params = 3
-
-[[allow.function]]
-id = "rtop_linux::nftables::decode_rule"
-cyclomatic = 33
-cognitive = 94
-nesting = 9
-statements = 41
-conditions = 2
-params = 1
 
 [[allow.function]]
 id = "rtop_linux::nvml::brand_name"

@@ -19,6 +19,7 @@
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
 use crate::fs::KernelError;
+use crate::sys::check;
 
 /// NVMe SMART / Health Information (log identifier 0x02), NVMe base spec.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -129,15 +130,12 @@ fn open_dev(name: &str) -> Result<OwnedFd, KernelError> {
     let path = std::ffi::CString::new(format!("/dev/{name}"))
         .map_err(|_| KernelError::Invalid("device name"))?;
     // SAFETY: valid path; read-only, non-blocking open.
-    let fd = unsafe {
+    let fd = check(unsafe {
         libc::open(
             path.as_ptr(),
             libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC,
         )
-    };
-    if fd < 0 {
-        return Err(KernelError::from_io(&std::io::Error::last_os_error()));
-    }
+    })?;
     // SAFETY: fresh fd owned here.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
@@ -249,10 +247,7 @@ impl DeviceHealth {
             info: 0,
         };
         // SAFETY: hdr points at live buffers of the declared sizes.
-        let r = unsafe { libc::ioctl(fd.as_raw_fd(), SG_IO as _, &mut hdr) };
-        if r < 0 {
-            return Err(KernelError::from_io(&std::io::Error::last_os_error()));
-        }
+        check(unsafe { libc::ioctl(fd.as_raw_fd(), SG_IO as _, &mut hdr) })?;
         if hdr.host_status != 0 {
             return Err(KernelError::Unsupported);
         }
@@ -275,10 +270,7 @@ impl DiskHealthSource for DeviceHealth {
             ..Default::default()
         };
         // SAFETY: cmd describes a live 512-byte buffer.
-        let r = unsafe { libc::ioctl(fd.as_raw_fd(), NVME_IOCTL_ADMIN_CMD as _, &mut cmd) };
-        if r < 0 {
-            return Err(KernelError::from_io(&std::io::Error::last_os_error()));
-        }
+        let r = check(unsafe { libc::ioctl(fd.as_raw_fd(), NVME_IOCTL_ADMIN_CMD as _, &mut cmd) })?;
         if r > 0 {
             return Err(KernelError::Unsupported); // NVMe status code
         }
