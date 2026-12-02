@@ -8,7 +8,8 @@ work is in `.agents/roadmap/complexity-reduction.md`.
 ## Structure
 
 `make verify/complexity` measures the production source (each crate's `src/`
-without test-only items) with a Rust parser, prints each crate against the
+without test-only items, and without the files of modules declared
+`#[cfg(test)] mod name;`) with a Rust parser, prints each crate against the
 baseline with the hotspots, and writes the full report, every function and
 every decision, to `target/verification/complexity.json`.
 
@@ -16,11 +17,11 @@ every decision, to `target/verification/complexity.json`.
 | --- | --- |
 | lines | production lines holding code |
 | decision | the condition of an `if` or `while` (patterns and let chains included), a match guard, or any other expression whose top is `&&`/`\|\|` |
-| condition | a leaf of a decision's `&&`/`\|\|` tree; `!` over a parenthesised tree is looked through |
+| condition | a leaf of a decision's `&&`/`\|\|` tree, including the leaves of a parenthesised group inside a let chain; `!` over a parenthesised tree is looked through |
 | cyclomatic | 1 + `if`, `while`, `for`, `?`, `let`-`else`, guards, `&&`/`\|\|`, and match arms beyond the first |
 | cognitive | Campbell's cognitive complexity: structures cost one plus their nesting; `else`, `else if`, labelled jumps and each run of one logical operator cost one |
 | nesting | deepest branch, arm, loop body or closure |
-| duplicate tokens | tokens of function bodies repeating a 60-token run seen elsewhere, with identifiers and literals normalized, so renamed copies count |
+| duplicate tokens | tokens of function bodies repeating a 60-token run seen elsewhere (in another body, or further on in the same one), with identifiers and literals normalized, so renamed copies count; a function declared inside another is its own body |
 | panics | `unwrap`, `expect`, indexing and the panicking macros |
 
 Decisions in the arguments of the standard expression macros (`vec!`, the
