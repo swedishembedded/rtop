@@ -112,13 +112,14 @@ pub fn pair(g: &SystemGraph, n: &Node, a: &str, b: &str, f: Fmt) -> (String, Sty
 
 /// Truncates to `width` display columns, marking the cut with `…`.
 pub fn truncate(s: &str, width: usize) -> String {
-    use unicode_width::UnicodeWidthChar;
-    let mut out = String::new();
-    let mut w = 0;
-    let total: usize = s.chars().map(|c| c.width().unwrap_or(0)).sum();
-    if total <= width {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    // The string's own width, which the terminal draws: a variation
+    // selector can widen the character before it.
+    if s.width() <= width {
         return s.to_owned();
     }
+    let mut out = String::new();
+    let mut w = 0;
     for c in s.chars() {
         let cw = c.width().unwrap_or(0);
         if w + cw + 1 > width {
@@ -127,6 +128,8 @@ pub fn truncate(s: &str, width: usize) -> String {
         out.push(c);
         w += cw;
     }
+    // Characters can widen each other: cut until the prefix fits too.
+    while out.width() + 1 > width && out.pop().is_some() {}
     if width > 0 {
         out.push('…');
     }
@@ -144,6 +147,15 @@ mod tests {
         assert_eq!(truncate("chrome", 10), "chrome");
         assert_eq!(truncate("chromium-browser", 8), "chromiu…");
         assert_eq!(truncate("日本語のプロセス", 7).width(), 7);
+    }
+
+    #[test]
+    fn a_variation_selector_counts_in_the_truncated_width() {
+        // U+FE0F widens the character before it to two cells.
+        for (s, w) in [("*\u{fe0f}", 1), ("*\u{fe0f}\u{ae}", 2), ("ab*\u{fe0f}cd", 4)] {
+            let t = truncate(s, w);
+            assert!(t.width() <= w, "{s:?} in {w}: {t:?} is {} wide", t.width());
+        }
     }
 
     proptest! {
