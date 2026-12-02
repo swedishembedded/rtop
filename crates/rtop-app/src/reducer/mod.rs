@@ -932,11 +932,12 @@ fn command_line(s: &mut AppState, g: &SystemGraph, line: &str, fx: &mut Vec<Effe
                     if !sort(s, g, k, false) {
                         return;
                     }
-                    match a.next() {
-                        Some("asc") => s.location.table_mut().descending = false,
-                        Some("desc") => s.location.table_mut().descending = true,
-                        _ => {}
-                    }
+                    // sort has refreshed in the key's own direction.
+                    s.location.table_mut().descending = match a.next() {
+                        Some("asc") => false,
+                        Some("desc") => true,
+                        _ => return,
+                    };
                     refresh(s, g);
                 }
                 None => s.notice(
