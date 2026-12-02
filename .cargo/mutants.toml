@@ -31,4 +31,7 @@ exclude_re = [
     # The target equals the buffer only at MAX_PROCESSES, where growing
     # changes nothing and the bounded retry ends the same way.
     'replace > with >= in grow',
+    # A non-process node is dropped by target_of anyway; the guard keeps
+    # row_process returning processes only.
+    'replace match guard id.kind\(\) == Some\(EntityKind::Process\) with true in row_process',
 ]

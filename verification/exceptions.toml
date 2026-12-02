@@ -97,3 +97,9 @@ decision = "rtop_collectors::security::SecurityCollector::read_records#if:013750
 category = "environment"
 reason = "Reading an opened kernel log: needs a readable /dev/kmsg (see the exception above)."
 evidence = "As above: snapshot record handling and the pipe-backed kmsg reader tests."
+
+[[exception]]
+decision = "rtop_app::reducer::step#if:133a1b2e"
+category = "defensive"
+reason = "Every caller steps through a non-empty list (tables, sort keys, rows after their empty check); without the guard an empty one would divide by zero."
+evidence = "Cursor, panel and sort cycling are tested at both ends of their lists in the rtop-app specification tests."
