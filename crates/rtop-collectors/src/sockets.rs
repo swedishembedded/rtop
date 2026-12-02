@@ -796,6 +796,24 @@ mod tests {
             h.metric("sockets_udp").copied(),
             Some(Metric::unavailable(Unavailable::Unsupported))
         );
+        // A sockstat line without the wanted key leaves just that count out.
+        let fs = MemoryKernelFs::new();
+        fs.file(
+            "/proc/net/sockstat",
+            "TCP: inuse 3 orphan 0\nUDP: inuse 2\n",
+        );
+        let (g, _) = sample(&mut collector(fs, Arc::default(), false), 1).unwrap();
+        let h = g.node(&EntityId::host()).unwrap();
+        assert_eq!(
+            (
+                h.metric("sockets_tcp_time_wait").copied(),
+                h.f64("sockets_udp")
+            ),
+            (
+                Some(Metric::unavailable(Unavailable::Unsupported)),
+                Some(2.0)
+            )
+        );
     }
 
     #[test]
@@ -813,12 +831,68 @@ mod tests {
             degraded.as_deref(),
             Some("tcp sockets: permission denied; udp sockets: permission denied")
         );
+        // Tables that are readable and empty are an idle host, not a failure.
+        let diag = Arc::new(FakeDiag::default());
+        *diag.tcp.lock().unwrap() = Some(Vec::new());
+        *diag.udp.lock().unwrap() = Some(Vec::new());
+        *diag.unix.lock().unwrap() = Some(Vec::new());
+        let (g, degraded) = sample(&mut collector(MemoryKernelFs::new(), diag, true), 1).unwrap();
+        assert_eq!(degraded, None);
+        assert_eq!(
+            g.node(&EntityId::host()).unwrap().f64("sockets_unix"),
+            Some(0.0)
+        );
+    }
+
+    #[test]
+    fn the_descriptor_scan_is_bounded_and_says_so() {
+        let fs = MemoryKernelFs::new();
+        process(&fs, 100, &[1]);
+        for fd in 1..=MAX_FDS_PER_PASS {
+            fs.link(&format!("/proc/100/fd/{fd}"), "socket:[1]");
+        }
+        let diag = Arc::new(FakeDiag::default());
+        *diag.tcp.lock().unwrap() =
+            Some(vec![inet(InetProto::Tcp, "0.0.0.0:22", "0.0.0.0:0", 10, 1)]);
+        *diag.udp.lock().unwrap() = Some(Vec::new());
+        *diag.unix.lock().unwrap() = Some(Vec::new());
+        let (_, degraded) = sample(&mut collector(fs, diag, true), 1).unwrap();
+        assert_eq!(degraded.as_deref(), Some("descriptor scan truncated"));
+    }
+
+    #[test]
+    fn remote_hosts_are_bounded_but_known_ones_keep_counting() {
+        let diag = Arc::new(FakeDiag::default());
+        let mut table: Vec<InetSocket> = (0..MAX_REMOTES as u64 + 5)
+            .map(|n| {
+                let remote = format!("[2001:db8::{n:x}]:443");
+                inet(InetProto::Tcp, "192.0.2.1:40000", &remote, 1, n + 1)
+            })
+            .collect();
+        // A second connection to the first host, after the table is full.
+        table.push(inet(
+            InetProto::Tcp,
+            "192.0.2.1:40001",
+            "[2001:db8::0]:443",
+            1,
+            MAX_REMOTES as u64 + 10,
+        ));
+        *diag.tcp.lock().unwrap() = Some(table);
+        *diag.udp.lock().unwrap() = Some(Vec::new());
+        *diag.unix.lock().unwrap() = Some(Vec::new());
+        let (g, _) = sample(&mut collector(MemoryKernelFs::new(), diag, true), 1).unwrap();
+        assert_eq!(g.nodes_of(EntityKind::RemoteEndpoint).count(), MAX_REMOTES);
+        let first = g
+            .node(&EntityId::new(EntityKind::RemoteEndpoint, "2001:db8::"))
+            .unwrap();
+        assert_eq!(first.f64("connections"), Some(2.0));
     }
 
     #[test]
     fn sockets_endpoints_peers_and_owners_join_the_graph() {
         let fs = MemoryKernelFs::new();
-        process(&fs, 100, &[1, 2, 20]);
+        // 777 is a socket no table lists: it is nobody's.
+        process(&fs, 100, &[1, 2, 20, 777]);
         process(&fs, 200, &[3, 21]);
         process(&fs, 300, &[]);
         fs.dir("/proc/400/fd");
@@ -833,6 +907,16 @@ mod tests {
                 tcp("10.0.0.5:6000", "192.0.2.9:443", 1, 2, bytes),
                 tcp("127.0.0.1:7000", "127.0.0.1:8000", 1, 4, bytes),
                 inet(InetProto::Tcp, "10.0.0.5:22", "0.0.0.0:0", 10, 5),
+                // A connection attempt for which the kernel gave only some counters.
+                InetSocket {
+                    tcp: Some(TcpCounters {
+                        bytes_acked: Some(bytes),
+                        bytes_received: Some(bytes),
+                        total_retrans: None,
+                        rtt_us: None,
+                    }),
+                    ..inet(InetProto::Tcp, "10.0.0.5:7777", "192.0.2.77:9", 2, 6)
+                },
                 // TIME_WAIT: no inode, no node.
                 inet(InetProto::Tcp, "10.0.0.5:9", "192.0.2.9:1", 6, 0),
             ]
@@ -853,6 +937,8 @@ mod tests {
                 sock_type: 2,
                 ..unix(23, 1, None)
             },
+            // Mid-connect, and its peer is not in the table.
+            unix(24, 2, Some(9999)),
         ]);
         let mut c = collector(fs, diag.clone(), true);
         let (g, degraded) = sample(&mut c, 1).unwrap();
@@ -903,6 +989,21 @@ mod tests {
                 Some("listen"),
                 Some("unconnected")
             ]
+        );
+        assert_eq!(sock(&g, 24).text("state"), Some("unconnected"));
+        assert_eq!(
+            g.edges_of(EdgeKind::ConnectedTo)
+                .filter(|e| e.key.source == socket_id("0", 24))
+                .count(),
+            0
+        );
+        let partial = sock(&g, 6);
+        assert_eq!(
+            (
+                partial.metric("retransmits_total"),
+                partial.metric("rtt_ms")
+            ),
+            (None, None)
         );
         assert_eq!(sock(&g, 22).text("name"), Some("unix /run/x.sock"));
         assert_eq!(sock(&g, 20).text("name"), Some("unix [20]"));
@@ -967,7 +1068,7 @@ mod tests {
                 h.f64("sockets_tcp_listening"),
                 h.f64("sockets_unix")
             ),
-            (Some(4.0), Some(1.0), Some(4.0))
+            (Some(4.0), Some(1.0), Some(5.0))
         );
     }
 
