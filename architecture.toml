@@ -98,11 +98,11 @@ pattern = "SystemTime::now"
 only = ["rtop-core", "rtop-linux", "rtop-collectors", "rtop-runtime", "rtop-tui", "rtop"]
 why = "The reducer reads no clock: time arrives in events, so sessions replay."
 [[allow.large_file]]
-path = "crates/rtop-collectors/src/demo/mod.rs"
-lines = 1342
-[[allow.large_file]]
 path = "crates/rtop-app/src/reducer/mod.rs"
 lines = 1338
+[[allow.large_file]]
+path = "crates/rtop-collectors/src/demo/mod.rs"
+lines = 1049
 [[allow.large_file]]
 path = "crates/rtop-core/src/graph.rs"
 lines = 894
