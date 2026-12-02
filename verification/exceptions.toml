@@ -103,3 +103,39 @@ decision = "rtop_app::reducer::step#if:133a1b2e"
 category = "defensive"
 reason = "Every caller steps through a non-empty list (tables, sort keys, rows after their empty check); without the guard an empty one would divide by zero."
 evidence = "Cursor, panel and sort cycling are tested at both ends of their lists in the rtop-app specification tests."
+
+[[exception]]
+decision = "rtop::interactive#if:5b866765"
+category = "environment"
+reason = "Choosing the disabled controller for a kernel without pidfd needs a kernel older than Linux 5.3."
+evidence = "rtop-actions tests the disabled controller; the --read-only and --sysroot pty tests show actions refused through it."
+
+[[exception]]
+decision = "rtop::interactive#bool:6a01bb7b"
+category = "environment"
+reason = "Actions are off for lack of pidfd only on a kernel older than Linux 5.3; the read-only condition is covered."
+evidence = "The pty tests show actions enabled on a pidfd kernel and disabled with --read-only."
+
+[[exception]]
+decision = "rtop::target#if:57210b02"
+category = "environment"
+reason = "current_exe fails only without /proc or with the running binary gone; the --no-cluster condition is covered."
+evidence = "--stats with and without --no-cluster is tested; without the executable the cluster collector reports no job either way."
+
+[[exception]]
+decision = "rtop::stats#if:eac98a74"
+category = "environment"
+reason = "A strict run with nothing incomplete needs every collector available: a Slurm job, SMART and firewall access, and a live process (the demo and captured trees have no own process to monitor)."
+evidence = "--strict exits 2 on the incomplete demo and captured tree; the run without --strict exits 0."
+
+[[exception]]
+decision = "rtop::tui::spawn_signals#if:ddd2f077"
+category = "environment"
+reason = "Registering the termination signals fails only when the process has no descriptor left, which also stops the terminal from starting."
+evidence = "The pty tests end sessions by SIGTERM and by key; descriptor limits that still start the UI register the signals."
+
+[[exception]]
+decision = "rtop::tui::run#if:fef6fe6f"
+category = "environment"
+reason = "Free heap is returned to the system every 60 s of real time; a test would wait a minute for a call with no observable result."
+evidence = "The soak test (make test/soak) checks that resident memory stays flat over long sessions."

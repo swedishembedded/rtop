@@ -34,4 +34,21 @@ exclude_re = [
     # A non-process node is dropped by target_of anyway; the guard keeps
     # row_process returning processes only.
     'replace match guard id.kind\(\) == Some\(EntityKind::Process\) with true in row_process',
+    # rtop's own clock tick for a demo or captured system is 100, as the
+    # kernel's CLK_TCK is on every supported Linux.
+    'replace \|\| with && in interactive',
+    # Whether a live rtop looks for its Slurm job differs only inside a real
+    # Slurm job step.
+    'delete ! in target',
+    # Timing only: draining input first, the sleep before the next frame and
+    # the first refresh after start change when, not what, is drawn.
+    'replace Loop::drain_input -> Vec<Event> with vec!\[\]',
+    'replace \|\| with && in Loop::wait',
+    'replace - with \+ in run',
+    # A failed terminal suspend before a quit in the same batch needs a
+    # terminal write error.
+    'replace match guard end.is_none\(\) with true in Loop::handle',
+    # The 60 s heap trim has no observable result within a test.
+    'replace >= with < in run',
+    'replace release_free_memory with \(\)',
 ]
