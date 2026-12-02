@@ -781,22 +781,41 @@ fn sortable_headers_are_targets_exactly_over_their_column_and_not_over_the_gaps(
     let w = procs(3);
     let shot = draw_table(&w, 40, 8);
     let y = 1;
-    let (nx, _) = shot.at("NAME");
+    let mut headers: Vec<(Rect, Hit)> = shot
+        .hits
+        .iter()
+        .filter(|(_, h)| matches!(h, Hit::Header { .. }))
+        .cloned()
+        .collect();
+    headers.sort_by_key(|(r, _)| r.x);
+    assert_eq!(
+        headers.len(),
+        2,
+        "NAME and PID are sortable, LOW and MID are not"
+    );
+    let (name, pid) = (&headers[0], &headers[1]);
+    assert_eq!(
+        name.1,
+        Hit::Header {
+            panel: Panel::Processes,
+            sort: SortKey::Name
+        }
+    );
+    assert_eq!(
+        pid.1,
+        Hit::Header {
+            panel: Panel::Processes,
+            sort: SortKey::Pid
+        }
+    );
+    assert_eq!((name.0.x, name.0.y, name.0.height), (1, y, 1));
+    // One blank cell separates columns, and it is not a target.
+    assert_eq!(pid.0.x, name.0.x + name.0.width + 1);
+    assert_eq!(shot.hits.at(name.0.x + name.0.width, y), None);
+    assert_eq!(shot.hits.at(name.0.x + name.0.width - 1, y), Some(&name.1));
+    assert_eq!(shot.hits.at(pid.0.x, y), Some(&pid.1));
+    assert_eq!(pid.0.width, 5);
+    // The label of a right-aligned column sits inside its own rectangle.
     let (px, _) = shot.at("PID");
-    let (lx, _) = shot.at("LOW");
-    let name = Hit::Header {
-        panel: Panel::Processes,
-        sort: SortKey::Name,
-    };
-    let pid = Hit::Header {
-        panel: Panel::Processes,
-        sort: SortKey::Pid,
-    };
-    // The name column is flexible: it ends one cell before the next column starts.
-    assert_eq!(shot.hits.at(nx, y), Some(&name));
-    assert_eq!(shot.hits.at(px - 2, y), Some(&name));
-    assert_eq!(shot.hits.at(px - 1, y), None, "the gap between columns");
-    assert_eq!(shot.hits.at(px, y), Some(&pid));
-    assert_eq!(shot.hits.at(lx - 2, y), Some(&pid));
-    assert_eq!(shot.hits.at(lx - 1, y), None);
+    assert!(px >= pid.0.x && px + 3 <= pid.0.x + pid.0.width);
 }

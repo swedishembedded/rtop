@@ -635,3 +635,376 @@ fn the_gpu_view_gives_the_table_the_rows_it_needs_and_the_detail_most_of_the_res
     w.keys("jjj");
     assert!(w.draw(120, 60).has("#0 Invented Accelerator · g0 "));
 }
+
+/// The detail pane, and the titles of its sections (the underlined text) relative to it.
+fn placement(shot: &Shot) -> (u16, u16, Vec<(String, u16, u16)>) {
+    let pane = shot
+        .hits
+        .iter()
+        .find(|(_, h)| *h == Hit::Detail)
+        .map(|(r, _)| *r)
+        .expect("a detail pane");
+    let mut found = Vec::new();
+    for y in pane.y + 1..pane.y + pane.height - 1 {
+        let mut x = pane.x + 1;
+        while x < pane.x + pane.width - 1 {
+            if shot
+                .modifier(x, y)
+                .contains(ratatui::style::Modifier::UNDERLINED)
+            {
+                let start = x;
+                let mut title = String::new();
+                while x < pane.x + pane.width - 1
+                    && shot
+                        .modifier(x, y)
+                        .contains(ratatui::style::Modifier::UNDERLINED)
+                {
+                    title.push_str(shot.buf[(x, y)].symbol());
+                    x += 1;
+                }
+                found.push((title.trim_end().to_owned(), start - pane.x, y - pane.y));
+            } else {
+                x += 1;
+            }
+        }
+    }
+    (pane.width, pane.height, found)
+}
+
+#[test]
+fn sections_flow_into_as_many_columns_as_the_width_allows() {
+    type Row = (u16, u16, u16, u16, &'static [(&'static str, u16, u16)]);
+    let expected: [Row; 5] = [
+        (
+            60,
+            100,
+            36,
+            56,
+            &[
+                ("Load", 1, 1),
+                ("Memory", 1, 16),
+                ("Power", 1, 29),
+                ("Thermal", 1, 37),
+                ("Clocks", 1, 46),
+                ("GT 0", 1, 51),
+            ],
+        ),
+        (
+            100,
+            100,
+            76,
+            56,
+            &[
+                ("Load", 1, 1),
+                ("Memory", 1, 16),
+                ("Power", 1, 29),
+                ("Thermal", 1, 37),
+                ("Clocks", 1, 46),
+                ("GT 0", 1, 51),
+                ("Power management", 49, 1),
+                ("Links", 49, 5),
+                ("Errors", 49, 11),
+                ("Configuration", 49, 17),
+                ("Identity", 49, 20),
+                ("Driver and firmware", 49, 25),
+                ("Other", 49, 30),
+            ],
+        ),
+        (
+            140,
+            100,
+            79,
+            51,
+            &[
+                ("Load", 1, 1),
+                ("Memory", 1, 16),
+                ("Power", 1, 29),
+                ("Thermal", 1, 37),
+                ("Clocks", 1, 46),
+                ("GT 0", 49, 1),
+                ("GT 1", 49, 5),
+                ("Engine counters", 49, 8),
+                ("Power management", 49, 15),
+                ("Links", 49, 19),
+                ("Errors", 49, 25),
+                ("Configuration", 49, 31),
+                ("Identity", 49, 34),
+                ("Driver and firmware", 49, 39),
+                ("Other", 49, 44),
+            ],
+        ),
+        (
+            200,
+            100,
+            117,
+            37,
+            &[
+                ("Load", 1, 1),
+                ("Memory", 1, 16),
+                ("Power", 1, 29),
+                ("Thermal", 49, 1),
+                ("Clocks", 49, 10),
+                ("GT 0", 49, 15),
+                ("GT 1", 49, 19),
+                ("Engine counters", 49, 22),
+                ("Power management", 49, 29),
+                ("Links", 90, 1),
+                ("Errors", 90, 7),
+                ("Configuration", 90, 13),
+                ("Identity", 90, 16),
+                ("Driver and firmware", 90, 21),
+                ("Other", 90, 26),
+            ],
+        ),
+        (
+            300,
+            100,
+            216,
+            20,
+            &[
+                ("Load", 1, 1),
+                ("Memory", 40, 1),
+                ("Power", 88, 1),
+                ("Thermal", 88, 9),
+                ("Clocks", 133, 1),
+                ("GT 0", 133, 6),
+                ("GT 1", 133, 10),
+                ("Engine counters", 133, 13),
+                ("Power management", 165, 1),
+                ("Links", 165, 5),
+                ("Errors", 165, 11),
+                ("Configuration", 165, 17),
+                ("Identity", 189, 1),
+                ("Driver and firmware", 189, 6),
+                ("Other", 189, 11),
+            ],
+        ),
+    ];
+    for (w, h, pw, ph, want) in expected {
+        let shot = with_history(rich()).draw(w, h);
+        let (got_w, got_h, mut got) = placement(&shot);
+        got.sort_by_key(|(t, x, y)| (*x, *y, t.clone()));
+        let got: Vec<(&str, u16, u16)> = got.iter().map(|(t, x, y)| (t.as_str(), *x, *y)).collect();
+        assert_eq!((got_w, got_h), (pw, ph), "pane at {w}x{h}");
+        assert_eq!(got, want, "sections at {w}x{h}");
+    }
+}
+
+#[test]
+fn the_history_pane_draws_labelled_graphs_on_their_own_scales() {
+    let w = with_history(rich());
+    let shot = w.draw(100, 60);
+    let hx = shot.at("╭ History").0;
+    let pane: Vec<String> = (5..31)
+        .map(|y| shot.line(y).chars().skip(usize::from(hx)).collect())
+        .collect();
+    assert_eq!(pane[0], "╭ History ─────────────╮");
+    assert_eq!(pane[1], "│utilisation 63.0%     │");
+    assert_eq!(pane[5], "│memory used 2.00 GiB  │");
+    assert_eq!(pane[9], "│memory in use 1.00 MiB│");
+    assert_eq!(pane[13], "│buffers 2.00 MiB      │");
+    assert_eq!(pane[17], "│power 75.0 W          │");
+    assert_eq!(pane[21], "│package power 20.0 W  │");
+    assert_eq!(pane[25], "│clock 1.50 GHz        │");
+    // Utilisation and memory on their fixed 0-100 scales (63 percent, then 10, 60, 30, 90 and 55),
+    // the others on the largest value they have seen.
+    assert_eq!(
+        pane,
+        [
+            "╭ History ─────────────╮",
+            "│utilisation 63.0%     │",
+            "│                    ▆ │",
+            "│                ▇ ▆ █▅│",
+            "│                █▂█▇██│",
+            "│memory used 2.00 GiB  │",
+            "│                      │",
+            "│                     ▃│",
+            "│                 ▆▃▆ █│",
+            "│memory in use 1.00 MiB│",
+            "│                   █  │",
+            "│                   █  │",
+            "│                   █  │",
+            "│buffers 2.00 MiB      │",
+            "│                     █│",
+            "│                     █│",
+            "│                     █│",
+            "│power 75.0 W          │",
+            "│                   ▂ ▃│",
+            "│                   █ █│",
+            "│                   █▂█│",
+            "│package power 20.0 W  │",
+            "│                     █│",
+            "│                     █│",
+            "│                     █│",
+            "│clock 1.50 GHz        │"
+        ]
+    );
+}
+
+#[test]
+fn the_view_shares_its_height_between_table_detail_and_processes() {
+    let ten = |rows: u16| {
+        let mut b = Build::new();
+        let gpus: Vec<NodeUpdate> = (0u32..10)
+            .map(|i| {
+                m(
+                    gpu_node(&format!("g{i}")),
+                    &[("gpu_usage_percent", f64::from(i))],
+                )
+                .attr("index", u64::from(i))
+            })
+            .collect();
+        b.nodes([vec![host(), process(1, "init", 1.0)], gpus].concat());
+        let mut w = world_of(b.g);
+        w.keys("7");
+        w.draw(120, rows)
+    };
+    // Ten devices and the frame: 13 rows when the terminal is tall, a third of it when short.
+    assert_eq!(ten(80).hits.panel_rect(Panel::Gpus).unwrap().height, 13);
+    assert_eq!(ten(40).hits.panel_rect(Panel::Gpus).unwrap().height, 12);
+    assert_eq!(ten(20).hits.panel_rect(Panel::Gpus).unwrap().height, 6);
+    assert_eq!(ten(16).hits.panel_rect(Panel::Gpus).unwrap().height, 4);
+    // The detail takes what it needs, at most three fifths of what the table leaves.
+    let shot = view(rich()).draw(100, 30);
+    let detail = shot.hits.iter().find(|(_, h)| *h == Hit::Detail).unwrap().0;
+    assert_eq!(detail.height, 14);
+    let shot = view(rich()).draw(100, 12);
+    let detail = shot.hits.iter().find(|(_, h)| *h == Hit::Detail).unwrap().0;
+    assert_eq!(detail.height, 3);
+    // And it leaves the processes four rows at least.
+    let shot = view(rich()).draw(100, 40);
+    assert!(shot.hits.panel_rect(Panel::GpuClients).unwrap().height >= 4);
+}
+
+#[test]
+fn the_empty_message_belongs_to_the_detail_pane_only_when_there_is_no_device() {
+    let mut w = view(m(gpu_node("g0"), &[("gpu_usage_percent", 5.0)]));
+    status(&mut w, CollectorState::Available, None);
+    assert!(!w.draw(160, 40).has("No supported GPU or accelerator found"));
+    // Without a device the detail pane carries it too, under its own title.
+    let mut b = Build::new();
+    b.nodes(vec![host(), process(1, "init", 1.0)]);
+    let mut empty = world_of(b.g);
+    empty.keys("7");
+    let shot = empty.draw(160, 40);
+    let (_, ty) = shot.at("╭ GPU detail");
+    assert!(
+        shot.line(ty + 1)
+            .contains("No supported GPU or accelerator found"),
+        "{}",
+        shot.text()
+    );
+    assert_eq!(
+        shot.text()
+            .matches("No supported GPU or accelerator found")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_long_explanation_wraps_in_full_and_pushes_the_sections_down() {
+    let long = "NVML could not be initialised because the driver library is older than the kernel module and several \
+                devices answered with errors that rtop reports verbatim so that the cause can be found: end-of-explanation";
+    let mut w = view(rich());
+    status(&mut w, CollectorState::Degraded, Some(long));
+    let shot = w.draw(100, 120);
+    assert!(
+        norm(&shot.text()).contains("end-of-explanation"),
+        "{}",
+        shot.text()
+    );
+    let (_, wy) = shot.at("⚠ NVML");
+    let (_, ey) = shot.at("end-of-explanation");
+    let (_, ly) = shot.at("Load");
+    assert!(ey > wy, "the warning wraps onto several rows");
+    assert!(ly > ey, "and the sections start below it");
+    // The detail is as tall as the sections and the wrapped warning need.
+    let tall = shot
+        .hits
+        .iter()
+        .find(|(_, h)| *h == Hit::Detail)
+        .unwrap()
+        .0
+        .height;
+    let mut plain = view(rich());
+    status(&mut plain, CollectorState::Available, None);
+    let base = plain
+        .draw(100, 120)
+        .hits
+        .iter()
+        .find(|(_, h)| *h == Hit::Detail)
+        .unwrap()
+        .0
+        .height;
+    assert_eq!(tall, base + (ey - wy + 1));
+}
+
+#[test]
+fn nothing_of_the_detail_spills_below_its_pane_and_the_scroll_range_counts_the_warning() {
+    let mut w = view(rich());
+    status(
+        &mut w,
+        CollectorState::Degraded,
+        Some("one line of warning"),
+    );
+    let shot = w.draw(100, 40);
+    let detail = shot.hits.iter().find(|(_, h)| *h == Hit::Detail).unwrap().0;
+    let below: String = (detail.y + detail.height..shot.height - 1)
+        .map(|y| shot.line(y))
+        .collect();
+    for word in ["busy", "Load", "Memory", "free", "draw"] {
+        assert!(!below.contains(word), "{word} spilled below the pane");
+    }
+    // The warning takes a row of the pane: one more row to scroll than without it.
+    let scroll = |shot: &Shot| -> usize {
+        let l = shot
+            .lines()
+            .into_iter()
+            .find(|l| l.contains("J/K scroll"))
+            .unwrap();
+        l.split("J/K scroll 0/")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let with = scroll(&shot);
+    status(&mut w, CollectorState::Available, None);
+    assert_eq!(with, scroll(&w.draw(100, 40)) + 1);
+}
+
+#[test]
+fn a_narrow_detail_clips_a_section_at_the_frame_not_one_cell_before_it() {
+    let shot = view(rich()).draw(30, 60);
+    let detail = shot.hits.iter().find(|(_, h)| *h == Hit::Detail).unwrap().0;
+    let last = detail.x + detail.width - 2;
+    let touching =
+        (detail.y + 1..detail.y + detail.height - 1).any(|y| shot.buf[(last, y)].symbol() != " ");
+    assert!(
+        touching,
+        "a row reaches the last cell inside the frame:\n{}",
+        shot.text()
+    );
+}
+
+#[test]
+fn an_accelerator_with_no_memory_total_has_no_memory_graph() {
+    let w = with_history(m(
+        gpu_node("g0"),
+        &[
+            ("gpu_usage_percent", 5.0),
+            ("vram_total_bytes", 0.0),
+            ("vram_used_bytes", 0.0),
+        ],
+    ));
+    let shot = w.draw(160, 60);
+    assert!(
+        shot.has("utilisation") && !shot.has("memory used"),
+        "{}",
+        shot.text()
+    );
+}
