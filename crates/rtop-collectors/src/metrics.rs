@@ -57,11 +57,7 @@ pub fn unit_of(key: &str) -> Unit {
     let k = key;
     if k.ends_with("_bytes_per_second") {
         Unit::BytesPerSecond
-    } else if k.ends_with("_per_second")
-        || k.ends_with("_iops")
-        || k == "read_iops"
-        || k == "write_iops"
-    {
+    } else if k.ends_with("_per_second") || k.ends_with("_iops") {
         Unit::PerSecond
     } else if k.ends_with("_percent") || k.starts_with("psi_") {
         Unit::Percent

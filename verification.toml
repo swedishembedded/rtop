@@ -65,10 +65,10 @@ panics = 23
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9004
+lines = 9000
 decisions = 357
-conditions = 420
-cyclomatic = 1200
+conditions = 418
+cyclomatic = 1198
 cognitive = 1042
 duplicate_tokens = 2176
 panics = 100
@@ -352,11 +352,11 @@ params = 1
 
 [[allow.function]]
 id = "rtop_collectors::metrics::unit_of"
-cyclomatic = 20
+cyclomatic = 18
 cognitive = 18
 nesting = 1
 statements = 18
-conditions = 4
+conditions = 2
 params = 1
 
 [[allow.function]]
