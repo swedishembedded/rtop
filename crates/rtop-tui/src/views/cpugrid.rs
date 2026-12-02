@@ -101,7 +101,8 @@ pub fn wanted_rows(n: usize, width: u16, max_rows: u16) -> u16 {
 /// Whether the grid shows full cells in this area.
 pub fn full_cells(n: usize, width: u16, max_rows: u16) -> bool {
     let g = layout(n, width, max_rows);
-    g.mode == Mode::Full && g.fits(max_rows)
+    // Full cells always fit (see `layout`).
+    g.mode == Mode::Full
 }
 
 pub fn render(f: &mut Frame, area: Rect, c: &Ctx<'_>, idx: usize, hits: &mut HitMap) {
@@ -154,31 +155,24 @@ impl Grid<'_> {
 /// column.
 fn cells(f: &mut Frame, c: &Ctx<'_>, grid: &Grid<'_>, hits: &mut HitMap) {
     let Grid {
-        area,
         inner,
         t,
         rows,
         layout: g,
         ..
     } = *grid;
+    // `layout` gives full and compact cells only as many rows as the area
+    // has, and columns that fit its width: they never scroll or clip.
     let per_col = g.rows as usize;
-    let visible_rows = inner.height as usize;
-    let cursor_row = grid.cursor.map(|cursor| cursor % per_col);
-    let offset = crate::widgets::scroll_offset(t.offset.get(), cursor_row, visible_rows, per_col);
-    t.offset.set(offset);
-    t.viewport.set(visible_rows.min(per_col));
+    t.offset.set(0);
+    t.viewport.set(per_col);
     let max_label = rows.len().saturating_sub(1).to_string().len();
     for (i, row) in rows.ids.iter().enumerate() {
         let (col, r) = (i / per_col, i % per_col);
-        if r < offset || r >= offset + visible_rows {
-            continue;
-        }
-        let x = inner.x + col as u16 * (g.cell_width + GAP);
-        let y = inner.y + (r - offset) as u16;
         let cell = Rect {
-            x,
-            y,
-            width: g.cell_width.min(inner.x + inner.width - x),
+            x: inner.x + col as u16 * (g.cell_width + GAP),
+            y: inner.y + r as u16,
+            width: g.cell_width,
             height: 1,
         };
         let node = row.entity().and_then(|id| c.g.node(id));
@@ -207,15 +201,6 @@ fn cells(f: &mut Frame, c: &Ctx<'_>, grid: &Grid<'_>, hits: &mut HitMap) {
                 row: row.clone(),
             },
         );
-    }
-    if per_col > visible_rows {
-        let txt = format!(
-            " rows {}-{}/{} ",
-            offset + 1,
-            (offset + visible_rows).min(per_col),
-            per_col
-        );
-        corner_note(f, area, txt, u16::MAX);
     }
 }
 
