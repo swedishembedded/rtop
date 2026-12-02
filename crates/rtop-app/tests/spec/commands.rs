@@ -539,6 +539,8 @@ fn a_backward_search_finds_the_previous_match_and_says_when_it_wrapped() {
         (3, "cyan", 2, false),
         (0, "ember", 4, true),
         (2, "dune", 3, true),
+        // The only match is the row itself: a full lap, as forward.
+        (2, "cyan", 2, true),
     ] {
         let mut t = colours();
         at(&mut t, from);

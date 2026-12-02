@@ -895,7 +895,9 @@ fn search(s: &mut AppState, g: &SystemGraph, filter: &Filter, backward: bool) {
             .and_then(|id| g.node(id))
             .is_some_and(|node| filter.matches(node));
         if hit {
-            let wrapped = if backward { i > start } else { i <= start };
+            // Landing on or past the start, in the search's direction, is
+            // a lap: the only match may be the row itself.
+            let wrapped = if backward { i >= start } else { i <= start };
             select_index(s, s.location.focus, i);
             if wrapped {
                 s.notice(
