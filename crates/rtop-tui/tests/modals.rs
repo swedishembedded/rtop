@@ -126,6 +126,21 @@ fn confirming_a_signal_names_the_verb_the_targets_and_the_buttons() {
         assert_eq!(shot.hits.at(nx, ny), Some(&Hit::MenuItem(1)));
         assert_eq!(yy, ny);
     }
+    // On a terminal too short for the dialog's text, the buttons keep
+    // their row to themselves.
+    w.s.modal = Some(Modal::Confirm {
+        targets: targets(2),
+        signal: 15,
+        signal_name: "SIGTERM",
+    });
+    let shot = w.draw(100, 6);
+    let (_, by) = shot.at(" y ");
+    let row = shot.line(by);
+    let inside = row.split('│').nth(1).unwrap();
+    let rest = inside
+        .replacen(" y  Terminate ", "", 1)
+        .replacen(" n  Cancel ", "", 1);
+    assert!(rest.trim().is_empty(), "{}", shot.text());
     // Several targets: plural, and the first eight listed with a count of the rest.
     w.s.modal = Some(Modal::Confirm {
         targets: targets(2),

@@ -212,8 +212,9 @@ pub fn render(f: &mut Frame, area: Rect, s: &AppState, hits: &mut HitMap) {
                     Span::raw(query.clone()),
                     Span::styled("▏", theme::accent()),
                 ])),
-                Rect { height: 1, ..inner },
+                inner,
             );
+            // The list is drawn over the rows below the search line.
             let body = Rect {
                 y: inner.y + 1,
                 height: inner.height.saturating_sub(1),

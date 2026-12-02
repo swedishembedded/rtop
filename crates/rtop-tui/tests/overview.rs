@@ -520,6 +520,23 @@ fn a_card_with_more_lines_than_rows_stays_inside_its_frame() {
 }
 
 #[test]
+fn the_busiest_of_a_kind_is_a_measured_one_whichever_comes_first() {
+    let mut b = Build::new();
+    b.nodes(vec![
+        host(),
+        process(1, "init", 1.0),
+        nu(EntityKind::BlockDevice, "sda"),
+        nu(EntityKind::BlockDevice, "sdb").metric("utilization_percent", Metric::f64(0.0)),
+    ]);
+    let shot = world_of(b.g).draw(200, 50);
+    let storage = rows_of(&shot, card(&shot, View::Storage));
+    assert!(
+        storage.iter().any(|r| r.contains("busiest sdb 0.0%")),
+        "{storage:#?}"
+    );
+}
+
+#[test]
 fn the_busiest_of_a_kind_is_a_measured_one_even_when_the_last_has_no_measurement() {
     let mut b = Build::new();
     b.nodes(vec![
