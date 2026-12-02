@@ -14,12 +14,12 @@ with a regression test.
 ## Measurement
 
 - MC/DC (`make verify/mcdc`): `rtop-actions`, `rtop-runtime`, `rtop-core`,
-  `rtop-export`, `rtop-linux`, `rtop-collectors` and `rtop-app` have no
+  `rtop-export`, `rtop-linux`, `rtop-collectors`, `rtop-app` and `rtop` have no
   open condition but what `verification/exceptions.toml` records, apart
   from the success of `perf::open` (covered only where the host allows
-  perf events). Next: `rtop-tui` from its own tests, then `rtop`.
+  perf events). Next: `rtop-tui` from its own tests.
 - Surviving mutants (`make verify/mutation CRATE=...`): the same crates,
-  file by file as they changed; next `rtop-tui`, `rtop`.
+  file by file as they changed; next `rtop-tui`.
 - Line, region and branch coverage with a pinned `cargo-llvm-cov`.
 
 ## Simplification, in hotspot order
