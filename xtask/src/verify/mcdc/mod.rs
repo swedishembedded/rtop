@@ -273,10 +273,19 @@ pub fn summarize<'a>(outcomes: impl IntoIterator<Item = &'a Outcome>) -> Summary
 /// own tests run and only its decisions are reported.
 pub fn workspace(root: &Path, package: Option<&str>) -> Result<bool> {
     let work = root.join("target/verification/mcdc");
-    let mut test = vec!["test", "--lib", "--bins", "--tests", "--quiet"];
+    let mut test = vec!["test", "--bins", "--tests", "--quiet"];
     match package {
-        Some(p) => test.extend(["-p", p]),
-        None => test.push("--workspace"),
+        Some(p) => {
+            // `--lib` fails for a package that is only a program.
+            let has_lib = deps::packages(root)?
+                .iter()
+                .any(|k| k.name == p && k.dir.join("src/lib.rs").exists());
+            if has_lib {
+                test.push("--lib");
+            }
+            test.extend(["-p", p]);
+        }
+        None => test.extend(["--lib", "--workspace"]),
     }
     let mut outcomes: Vec<Outcome> = run(root, &work, &test)?
         .into_iter()
