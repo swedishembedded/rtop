@@ -9,7 +9,7 @@ use rtop_app::project::label_of;
 use rtop_app::view::{RowId, SortKey};
 use rtop_core::{EdgeKind, SystemGraph};
 
-use super::{edge_endpoints, edge_metric, node, num, pair, text};
+use super::{edge_endpoints, edge_metric, node, num, num_pair, text};
 use crate::fmt::{self, Fmt};
 use crate::theme;
 use crate::widgets::Column;
@@ -68,29 +68,21 @@ pub fn interfaces(g: &SystemGraph) -> Vec<Column<'_>> {
             .prio(4),
         num(g, "RX PKT", 8, "rx_packets_per_second", Fmt::PerSecond).prio(2),
         num(g, "TX PKT", 8, "tx_packets_per_second", Fmt::PerSecond).prio(2),
-        Column::new(
+        num_pair(
+            g,
             "DROPS",
             7,
-            pair(
-                g,
-                "rx_dropped_per_second",
-                "tx_dropped_per_second",
-                Fmt::PerSecond,
-            ),
+            ("rx_dropped_per_second", "tx_dropped_per_second"),
+            Fmt::PerSecond,
         )
-        .right()
         .prio(3),
-        Column::new(
+        num_pair(
+            g,
             "ERRS",
             7,
-            pair(
-                g,
-                "rx_errors_per_second",
-                "tx_errors_per_second",
-                Fmt::PerSecond,
-            ),
+            ("rx_errors_per_second", "tx_errors_per_second"),
+            Fmt::PerSecond,
         )
-        .right()
         .prio(3),
         Column::new("LINK", 9, move |r, _, _| {
             node(g, r).map_or((String::new(), Style::default()), |n| {

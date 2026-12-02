@@ -82,17 +82,20 @@ fn colored_pct<'g>(
     }
 }
 
-fn pair<'g>(
+/// A right-aligned column of two related metrics, e.g. received and sent.
+fn num_pair<'g>(
     g: &'g SystemGraph,
-    a: &'static str,
-    b: &'static str,
+    title: &'static str,
+    width: u16,
+    (a, b): (&'static str, &'static str),
     f: Fmt,
-) -> impl Fn(&RowId, usize, usize) -> (String, Style) + 'g {
-    move |r, _, _| {
+) -> Column<'g> {
+    Column::new(title, width, move |r, _, _| {
         node(g, r).map_or((String::new(), Style::default()), |n| {
             fmt::pair(g, n, a, b, f)
         })
-    }
+    })
+    .right()
 }
 
 pub fn processes<'g>(g: &'g SystemGraph, ncpu: f64) -> Vec<Column<'g>> {
@@ -141,30 +144,22 @@ pub fn processes<'g>(g: &'g SystemGraph, ncpu: f64) -> Vec<Column<'g>> {
         num(g, "THR", 4, "threads", Fmt::Count)
             .prio(2)
             .sort(SortKey::Threads),
-        Column::new(
+        num_pair(
+            g,
             "DISK I/O",
             10,
-            pair(
-                g,
-                "io_read_bytes_per_second",
-                "io_write_bytes_per_second",
-                Fmt::Rate,
-            ),
+            ("io_read_bytes_per_second", "io_write_bytes_per_second"),
+            Fmt::Rate,
         )
-        .right()
         .prio(5)
         .sort(SortKey::Io),
-        Column::new(
+        num_pair(
+            g,
             "NET",
             10,
-            pair(
-                g,
-                "tcp_rx_bytes_per_second",
-                "tcp_tx_bytes_per_second",
-                Fmt::Rate,
-            ),
+            ("tcp_rx_bytes_per_second", "tcp_tx_bytes_per_second"),
+            Fmt::Rate,
         )
-        .right()
         .prio(3)
         .sort(SortKey::Net),
         num(g, "AGE", 7, "age_seconds", Fmt::Duration)
@@ -360,30 +355,22 @@ pub fn workloads(g: &SystemGraph) -> Vec<Column<'_>> {
         num(g, "WORKSET", 9, "memory_working_set_bytes", Fmt::Bytes).prio(3),
         num(g, "LIMIT", 9, "memory_limit_bytes", Fmt::Bytes).prio(2),
         num(g, "THROTTLE", 8, "cpu_throttled_percent", Fmt::Percent).prio(4),
-        Column::new(
+        num_pair(
+            g,
             "NET",
             10,
-            pair(
-                g,
-                "network_rx_bytes_per_second",
-                "network_tx_bytes_per_second",
-                Fmt::Rate,
-            ),
+            ("network_rx_bytes_per_second", "network_tx_bytes_per_second"),
+            Fmt::Rate,
         )
-        .right()
         .prio(5)
         .sort(SortKey::Net),
-        Column::new(
+        num_pair(
+            g,
             "DISK I/O",
             10,
-            pair(
-                g,
-                "io_read_bytes_per_second",
-                "io_write_bytes_per_second",
-                Fmt::Rate,
-            ),
+            ("io_read_bytes_per_second", "io_write_bytes_per_second"),
+            Fmt::Rate,
         )
-        .right()
         .prio(5)
         .sort(SortKey::Io),
         num(g, "PIDS", 5, "pids_current", Fmt::Count).prio(1),
