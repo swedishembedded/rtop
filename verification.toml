@@ -65,12 +65,12 @@ panics = 23
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 8968
-decisions = 356
-conditions = 418
-cyclomatic = 1192
-cognitive = 1051
-duplicate_tokens = 2110
+lines = 9004
+decisions = 357
+conditions = 420
+cyclomatic = 1200
+cognitive = 1042
+duplicate_tokens = 2176
 panics = 100
 unsafe_blocks = 0
 
@@ -331,15 +331,6 @@ nesting = 2
 statements = 39
 conditions = 1
 params = 2
-
-[[allow.function]]
-id = "rtop_collectors::health::<HealthCollector as Collector>::sample"
-cyclomatic = 13
-cognitive = 25
-nesting = 4
-statements = 58
-conditions = 1
-params = 1
 
 [[allow.function]]
 id = "rtop_collectors::inspect::inspect"

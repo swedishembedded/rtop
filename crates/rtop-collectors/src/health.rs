@@ -117,132 +117,19 @@ impl Collector for HealthCollector {
     }
 
     fn sample(&mut self, ctx: &SampleContext) -> Result<Sample, CollectorError> {
-        let fs = self.env.fs.clone();
         let mut patch = ctx
             .patch(ID)
             .complete(rtop_core::Scope::Nodes(EntityKind::BlockDevice));
-        let (mut ok, mut first_err) = (0usize, None);
-        // NVMe controllers and the namespaces (block devices) they serve.
-        let mut ctrls = fs.read_dir("/sys/class/nvme").unwrap_or_default();
-        ctrls.sort();
-        for ctrl in ctrls {
-            let namespaces: Vec<String> = fs
-                .read_dir(&format!("/sys/class/nvme/{ctrl}"))
-                .unwrap_or_default()
-                .into_iter()
-                // `<controller>n<id>`; not path devices (`<controller>c<path>n<id>`).
-                .filter(|n| {
-                    n.strip_prefix(ctrl.as_str())
-                        .is_some_and(|id| id.starts_with('n'))
-                })
-                .collect();
-            let result = self.env.disk_health.nvme(&ctrl);
-            let firmware = fs
-                .read_attr(&format!("/sys/class/nvme/{ctrl}/firmware_rev"))
-                .ok();
-            for ns in namespaces {
-                let mut n = NodeUpdate::augment(EntityKind::BlockDevice, block_device_id(&ns))
-                    .attr("health_source", "nvme");
-                if let Some(f) = &firmware {
-                    n = n.text("firmware", f.trim());
-                }
-                match &result {
-                    Ok(s) => {
-                        let (verdict, why) = nvme_verdict(s);
-                        n = n
-                            .attr("health", verdict)
-                            .text("health_detail", &why)
-                            .attr("critical_warning", u64::from(s.critical_warning));
-                        let big = |v: u128| u64::try_from(v).unwrap_or(u64::MAX);
-                        n.push_metric("wear_percent", Metric::u64(u64::from(s.percentage_used)));
-                        n.push_metric(
-                            "available_spare_percent",
-                            Metric::u64(u64::from(s.available_spare_percent)),
-                        );
-                        n.push_metric(
-                            "temperature_celsius",
-                            if s.temperature_kelvin > 0 {
-                                Metric::f64(f64::from(s.temperature_kelvin) - 273.15)
-                            } else {
-                                Metric::unavailable(Unavailable::Unsupported)
-                            },
-                        );
-                        n.push_metric("media_errors_total", Metric::u64(big(s.media_errors)));
-                        n.push_metric(
-                            "unsafe_shutdowns_total",
-                            Metric::u64(big(s.unsafe_shutdowns)),
-                        );
-                        n.push_metric("power_on_hours", Metric::u64(big(s.power_on_hours)));
-                        n.push_metric("power_cycles_total", Metric::u64(big(s.power_cycles)));
-                        n.push_metric(
-                            "data_read_bytes_total",
-                            Metric::u64(big(s.data_units_read.saturating_mul(512_000))),
-                        );
-                        n.push_metric(
-                            "data_written_bytes_total",
-                            Metric::u64(big(s.data_units_written.saturating_mul(512_000))),
-                        );
-                    }
-                    Err(e) => {
-                        n = n.attr("health", "unknown");
-                        n.push_metric(
-                            "wear_percent",
-                            Metric::unavailable(crate::unavailable_from(e)),
-                        );
-                    }
-                }
-                patch.node(n);
-            }
-            match result {
-                Ok(_) => ok += 1,
-                Err(e) => {
-                    first_err.get_or_insert(e);
-                }
-            }
+        let mut tally = Tally::default();
+        for n in self
+            .nvme_drives(&mut tally)
+            .into_iter()
+            .chain(self.ata_drives(&mut tally))
+        {
+            patch.node(n);
         }
-        // SATA/SAS disks behind libata.
-        let mut disks = fs.read_dir("/sys/block").unwrap_or_default();
-        disks.sort();
-        for d in disks.into_iter().filter(|d| d.starts_with("sd")) {
-            if fs
-                .read_attr(&format!("/sys/block/{d}/device/vendor"))
-                .map(|v| v.trim() == "ATA")
-                .unwrap_or(false)
-            {
-                let mut n = NodeUpdate::augment(EntityKind::BlockDevice, block_device_id(&d))
-                    .attr("health_source", "ata");
-                match self.env.disk_health.ata(&d) {
-                    Ok(s) => {
-                        ok += 1;
-                        let (verdict, why) = ata_verdict(&s);
-                        n = n.attr("health", verdict).text("health_detail", &why);
-                        n.push_metric("reallocated_sectors_total", opt(s.raw(5)));
-                        n.push_metric("pending_sectors", opt(s.raw(197)));
-                        n.push_metric("uncorrectable_sectors_total", opt(s.raw(198)));
-                        n.push_metric("power_on_hours", opt(s.raw(9).map(|v| v & 0xffff_ffff)));
-                        n.push_metric("power_cycles_total", opt(s.raw(12)));
-                        n.push_metric(
-                            "temperature_celsius",
-                            s.raw(194)
-                                .map_or(Metric::unavailable(Unavailable::Unsupported), |t| {
-                                    Metric::f64((t & 0xff) as f64)
-                                }),
-                        );
-                    }
-                    Err(e) => {
-                        n = n.attr("health", "unknown");
-                        n.push_metric(
-                            "reallocated_sectors_total",
-                            Metric::unavailable(crate::unavailable_from(&e)),
-                        );
-                        first_err.get_or_insert(e);
-                    }
-                }
-                patch.node(n);
-            }
-        }
-        if ok == 0 {
-            return Err(match first_err {
+        if tally.ok == 0 {
+            return Err(match tally.first_err {
                 Some(KernelError::PermissionDenied) => CollectorError::new(
                     Unavailable::PermissionDenied,
                     "reading drive health needs access to /dev/nvme* and /dev/sd* (usually root)",
@@ -251,9 +138,171 @@ impl Collector for HealthCollector {
                 None => CollectorError::new(Unavailable::Unsupported, "no NVMe or ATA disks found"),
             });
         }
-        let degraded = first_err.map(|e| format!("some drives unreadable: {e}"));
+        let degraded = tally
+            .first_err
+            .map(|e| format!("some drives unreadable: {e}"));
         Ok(Sample { patch, degraded })
     }
+}
+
+/// How many drives answered, and the first one that did not.
+#[derive(Debug, Default)]
+struct Tally {
+    ok: usize,
+    first_err: Option<KernelError>,
+}
+
+impl Tally {
+    fn note<T>(&mut self, r: &Result<T, KernelError>) {
+        match r {
+            Ok(_) => self.ok += 1,
+            Err(e) => {
+                self.first_err.get_or_insert_with(|| e.clone());
+            }
+        }
+    }
+}
+
+impl HealthCollector {
+    /// The namespaces (block devices) of every NVMe controller, with the
+    /// controller's health.
+    fn nvme_drives(&self, tally: &mut Tally) -> Vec<NodeUpdate> {
+        let fs = self.env.fs.as_ref();
+        let mut ctrls = fs.read_dir("/sys/class/nvme").unwrap_or_default();
+        ctrls.sort();
+        let mut out = Vec::new();
+        for ctrl in ctrls {
+            let result = self.env.disk_health.nvme(&ctrl);
+            tally.note(&result);
+            let firmware = fs
+                .read_attr(&format!("/sys/class/nvme/{ctrl}/firmware_rev"))
+                .ok();
+            let namespaces = fs
+                .read_dir(&format!("/sys/class/nvme/{ctrl}"))
+                .unwrap_or_default()
+                .into_iter()
+                // `<controller>n<id>`; not path devices (`<controller>c<path>n<id>`).
+                .filter(|n| {
+                    n.strip_prefix(ctrl.as_str())
+                        .is_some_and(|id| id.starts_with('n'))
+                });
+            for ns in namespaces {
+                out.push(nvme_node(&ns, firmware.as_deref(), &result));
+            }
+        }
+        out
+    }
+
+    /// SATA/SAS disks behind libata, with their SMART health.
+    fn ata_drives(&self, tally: &mut Tally) -> Vec<NodeUpdate> {
+        let fs = self.env.fs.as_ref();
+        let mut disks = fs.read_dir("/sys/block").unwrap_or_default();
+        disks.sort();
+        let ata = |d: &String| {
+            d.starts_with("sd")
+                && fs
+                    .read_attr(&format!("/sys/block/{d}/device/vendor"))
+                    .is_ok_and(|v| v.trim() == "ATA")
+        };
+        let mut out = Vec::new();
+        for d in disks.iter().filter(|d| ata(d)) {
+            let result = self.env.disk_health.ata(d);
+            tally.note(&result);
+            out.push(ata_node(d, &result));
+        }
+        out
+    }
+}
+
+/// A drive's node and its health log; without a log its health is
+/// unknown, and its metric `first` says why.
+fn drive<'r, T>(
+    dev: &str,
+    source: &'static str,
+    firmware: Option<&str>,
+    result: &'r Result<T, KernelError>,
+    first: &'static str,
+) -> (NodeUpdate, Option<&'r T>) {
+    let mut n = NodeUpdate::augment(EntityKind::BlockDevice, block_device_id(dev))
+        .attr("health_source", source);
+    if let Some(f) = firmware {
+        n = n.text("firmware", f.trim());
+    }
+    if let Err(e) = result {
+        n = n.attr("health", "unknown");
+        n.push_metric(first, Metric::unavailable(crate::unavailable_from(e)));
+    }
+    (n, result.as_ref().ok())
+}
+
+/// One NVMe namespace with its controller's health.
+fn nvme_node(
+    ns: &str,
+    firmware: Option<&str>,
+    result: &Result<NvmeSmart, KernelError>,
+) -> NodeUpdate {
+    let (mut n, s) = drive(ns, "nvme", firmware, result, "wear_percent");
+    let Some(s) = s else {
+        return n;
+    };
+    let (verdict, why) = nvme_verdict(s);
+    n = n
+        .attr("health", verdict)
+        .text("health_detail", &why)
+        .attr("critical_warning", u64::from(s.critical_warning));
+    let big = |v: u128| u64::try_from(v).unwrap_or(u64::MAX);
+    n.push_metric("wear_percent", Metric::u64(u64::from(s.percentage_used)));
+    n.push_metric(
+        "available_spare_percent",
+        Metric::u64(u64::from(s.available_spare_percent)),
+    );
+    n.push_metric(
+        "temperature_celsius",
+        if s.temperature_kelvin > 0 {
+            Metric::f64(f64::from(s.temperature_kelvin) - 273.15)
+        } else {
+            Metric::unavailable(Unavailable::Unsupported)
+        },
+    );
+    n.push_metric("media_errors_total", Metric::u64(big(s.media_errors)));
+    n.push_metric(
+        "unsafe_shutdowns_total",
+        Metric::u64(big(s.unsafe_shutdowns)),
+    );
+    n.push_metric("power_on_hours", Metric::u64(big(s.power_on_hours)));
+    n.push_metric("power_cycles_total", Metric::u64(big(s.power_cycles)));
+    n.push_metric(
+        "data_read_bytes_total",
+        Metric::u64(big(s.data_units_read.saturating_mul(512_000))),
+    );
+    n.push_metric(
+        "data_written_bytes_total",
+        Metric::u64(big(s.data_units_written.saturating_mul(512_000))),
+    );
+    n
+}
+
+/// One ATA disk with its SMART health.
+fn ata_node(d: &str, result: &Result<AtaSmart, KernelError>) -> NodeUpdate {
+    let (mut n, s) = drive(d, "ata", None, result, "reallocated_sectors_total");
+    let Some(s) = s else {
+        return n;
+    };
+    let (verdict, why) = ata_verdict(s);
+    n = n.attr("health", verdict).text("health_detail", &why);
+    n.push_metric("reallocated_sectors_total", opt(s.raw(5)));
+    n.push_metric("pending_sectors", opt(s.raw(197)));
+    n.push_metric("uncorrectable_sectors_total", opt(s.raw(198)));
+    n.push_metric("power_on_hours", opt(s.raw(9).map(|v| v & 0xffff_ffff)));
+    n.push_metric("power_cycles_total", opt(s.raw(12)));
+    n.push_metric(
+        "temperature_celsius",
+        s.raw(194)
+            .map_or(Metric::unavailable(Unavailable::Unsupported), |t| {
+                Metric::f64((t & 0xff) as f64)
+            }),
+    );
+    n
 }
 
 #[cfg(test)]
