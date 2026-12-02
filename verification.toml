@@ -118,9 +118,9 @@ unsafe_blocks = 0
 lines = 5799
 decisions = 225
 conditions = 272
-cyclomatic = 814
+cyclomatic = 815
 cognitive = 668
-duplicate_tokens = 4049
+duplicate_tokens = 3613
 panics = 105
 unsafe_blocks = 2
 

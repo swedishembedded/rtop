@@ -52,6 +52,16 @@ impl<'a> Ctx<'a> {
         self.host.and_then(|h| h.f64(key))
     }
 
+    /// A summary line of host metrics: `(label, metric, format)` each.
+    pub fn stats(&self, items: &[(&str, &str, Fmt)]) -> Line<'static> {
+        kv_line(
+            items
+                .iter()
+                .map(|&(label, key, f)| (label, self.hs(key, f)))
+                .collect(),
+        )
+    }
+
     pub fn hs(&self, key: &str, f: Fmt) -> Span<'static> {
         match self.host {
             Some(h) => fmt::span(self.g, h, key, f),
@@ -297,14 +307,14 @@ pub fn cpu(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
             .to_owned();
         let lines = vec![
             Line::from(Span::styled(model, theme::title())),
-            kv_line(vec![
-                ("busy", c.hs("cpu_usage_percent", Fmt::Percent)),
-                ("user", c.hs("cpu_user_percent", Fmt::Percent)),
-                ("system", c.hs("cpu_system_percent", Fmt::Percent)),
+            c.stats(&[
+                ("busy", "cpu_usage_percent", Fmt::Percent),
+                ("user", "cpu_user_percent", Fmt::Percent),
+                ("system", "cpu_system_percent", Fmt::Percent),
             ]),
-            kv_line(vec![
-                ("iowait", c.hs("cpu_iowait_percent", Fmt::Percent)),
-                ("steal", c.hs("cpu_steal_percent", Fmt::Percent)),
+            c.stats(&[
+                ("iowait", "cpu_iowait_percent", Fmt::Percent),
+                ("steal", "cpu_steal_percent", Fmt::Percent),
             ]),
             kv_line(vec![(
                 "load",
@@ -315,24 +325,25 @@ pub fn cpu(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
                     na_or(c.h("load_15"), Fmt::Float2)
                 )),
             )]),
-            kv_line(vec![
-                ("runnable", c.hs("tasks_runnable", Fmt::Count)),
-                ("blocked", c.hs("procs_blocked", Fmt::Count)),
+            c.stats(&[
+                ("runnable", "tasks_runnable", Fmt::Count),
+                ("blocked", "procs_blocked", Fmt::Count),
             ]),
-            kv_line(vec![
+            c.stats(&[
                 (
                     "ctx switches",
-                    c.hs("context_switches_per_second", Fmt::PerSecond),
+                    "context_switches_per_second",
+                    Fmt::PerSecond,
                 ),
-                ("irqs", c.hs("interrupts_per_second", Fmt::PerSecond)),
+                ("irqs", "interrupts_per_second", Fmt::PerSecond),
             ]),
-            kv_line(vec![
-                ("forks", c.hs("forks_per_second", Fmt::PerSecond)),
-                ("package", c.hs("cpu_package_power_w", Fmt::Watts)),
+            c.stats(&[
+                ("forks", "forks_per_second", Fmt::PerSecond),
+                ("package", "cpu_package_power_w", Fmt::Watts),
             ]),
-            kv_line(vec![
-                ("pressure some", c.hs("psi_cpu_some_avg10", Fmt::Percent)),
-                ("60s", c.hs("psi_cpu_some_avg60", Fmt::Percent)),
+            c.stats(&[
+                ("pressure some", "psi_cpu_some_avg10", Fmt::Percent),
+                ("60s", "psi_cpu_some_avg60", Fmt::Percent),
             ]),
         ];
         summary_block(
@@ -409,21 +420,19 @@ pub fn memory(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
             Fill::Solid(theme::WARN),
         ),
         Line::from(swap),
-        kv_line(vec![
-            ("swap in", c.hs("swap_in_pages_per_second", Fmt::PerSecond)),
-            ("out", c.hs("swap_out_pages_per_second", Fmt::PerSecond)),
-            (
-                "major faults",
-                c.hs("major_faults_per_second", Fmt::PerSecond),
-            ),
+        c.stats(&[
+            ("swap in", "swap_in_pages_per_second", Fmt::PerSecond),
+            ("out", "swap_out_pages_per_second", Fmt::PerSecond),
+            ("major faults", "major_faults_per_second", Fmt::PerSecond),
         ]),
-        kv_line(vec![
+        c.stats(&[
             (
                 "direct reclaim",
-                c.hs("direct_reclaim_pages_per_second", Fmt::PerSecond),
+                "direct_reclaim_pages_per_second",
+                Fmt::PerSecond,
             ),
-            ("PSI some", c.hs("psi_memory_some_avg10", Fmt::Percent)),
-            ("full", c.hs("psi_memory_full_avg10", Fmt::Percent)),
+            ("PSI some", "psi_memory_some_avg10", Fmt::Percent),
+            ("full", "psi_memory_full_avg10", Fmt::Percent),
         ]),
     ];
     lines.extend(insight_lines(c, 6).into_iter().filter(|l| {
@@ -506,14 +515,14 @@ pub fn two_tables(
 
 pub fn storage(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
     let lines = vec![
-        kv_line(vec![
-            ("read", c.hs("disk_read_bytes_per_second", Fmt::Rate)),
-            ("write", c.hs("disk_write_bytes_per_second", Fmt::Rate)),
+        c.stats(&[
+            ("read", "disk_read_bytes_per_second", Fmt::Rate),
+            ("write", "disk_write_bytes_per_second", Fmt::Rate),
         ]),
-        kv_line(vec![
-            ("I/O pressure", c.hs("psi_io_some_avg10", Fmt::Percent)),
-            ("full", c.hs("psi_io_full_avg10", Fmt::Percent)),
-            ("blocked tasks", c.hs("procs_blocked", Fmt::Count)),
+        c.stats(&[
+            ("I/O pressure", "psi_io_some_avg10", Fmt::Percent),
+            ("full", "psi_io_full_avg10", Fmt::Percent),
+            ("blocked tasks", "procs_blocked", Fmt::Count),
         ]),
         Line::from(Span::styled(
             "Latency and busy time are block-layer accounting, not application-observed latency.",
@@ -549,37 +558,32 @@ pub fn storage(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
 }
 
 pub fn network(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
-    let mut lines = vec![kv_line(vec![
-        ("↓", c.hs("network_rx_bytes_per_second", Fmt::Rate)),
-        ("↑", c.hs("network_tx_bytes_per_second", Fmt::Rate)),
+    let mut lines = vec![c.stats(&[
+        ("↓", "network_rx_bytes_per_second", Fmt::Rate),
+        ("↑", "network_tx_bytes_per_second", Fmt::Rate),
     ])];
     if c.h("fabric_rx_bytes_per_second").is_some() {
-        lines.push(kv_line(vec![
-            ("fabric ↓", c.hs("fabric_rx_bytes_per_second", Fmt::Rate)),
-            ("↑", c.hs("fabric_tx_bytes_per_second", Fmt::Rate)),
+        lines.push(c.stats(&[
+            ("fabric ↓", "fabric_rx_bytes_per_second", Fmt::Rate),
+            ("↑", "fabric_tx_bytes_per_second", Fmt::Rate),
         ]));
     }
     lines.extend([
-        kv_line(vec![
-            ("established", c.hs("tcp_established", Fmt::Count)),
-            ("listening", c.hs("sockets_tcp_listening", Fmt::Count)),
-            ("time-wait", c.hs("sockets_tcp_time_wait", Fmt::Count)),
-            ("udp", c.hs("sockets_udp", Fmt::Count)),
-            ("unix", c.hs("sockets_unix", Fmt::Count)),
+        c.stats(&[
+            ("established", "tcp_established", Fmt::Count),
+            ("listening", "sockets_tcp_listening", Fmt::Count),
+            ("time-wait", "sockets_tcp_time_wait", Fmt::Count),
+            ("udp", "sockets_udp", Fmt::Count),
+            ("unix", "sockets_unix", Fmt::Count),
         ]),
-        kv_line(vec![
-            (
-                "retransmits",
-                c.hs("tcp_retransmits_per_second", Fmt::PerSecond),
-            ),
+        c.stats(&[
+            ("retransmits", "tcp_retransmits_per_second", Fmt::PerSecond),
             (
                 "failed opens",
-                c.hs("tcp_attempt_fails_per_second", Fmt::PerSecond),
+                "tcp_attempt_fails_per_second",
+                Fmt::PerSecond,
             ),
-            (
-                "udp errors",
-                c.hs("udp_in_errors_per_second", Fmt::PerSecond),
-            ),
+            ("udp errors", "udp_in_errors_per_second", Fmt::PerSecond),
         ]),
     ]);
     let sum_h = if area.height >= 26 {
@@ -659,13 +663,14 @@ pub fn network(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
 
 pub fn security(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
     let lines = vec![
-        kv_line(vec![
+        c.stats(&[
             (
                 "security events/min",
-                c.hs("security_events_per_minute", Fmt::Count),
+                "security_events_per_minute",
+                Fmt::Count,
             ),
-            ("since start", c.hs("security_events_total", Fmt::Count)),
-            ("OOM kills", c.hs("oom_kills_total", Fmt::Count)),
+            ("since start", "security_events_total", Fmt::Count),
+            ("OOM kills", "oom_kills_total", Fmt::Count),
         ]),
         kv_line(vec![
             (
@@ -685,14 +690,11 @@ pub fn security(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
                 )),
             ),
         ]),
-        kv_line(vec![
-            ("conntrack", c.hs("conntrack_entries", Fmt::Count)),
-            ("of", c.hs("conntrack_max", Fmt::Count)),
-            ("drops", c.hs("conntrack_drops_per_second", Fmt::PerSecond)),
-            (
-                "invalid",
-                c.hs("conntrack_invalid_per_second", Fmt::PerSecond),
-            ),
+        c.stats(&[
+            ("conntrack", "conntrack_entries", Fmt::Count),
+            ("of", "conntrack_max", Fmt::Count),
+            ("drops", "conntrack_drops_per_second", Fmt::PerSecond),
+            ("invalid", "conntrack_invalid_per_second", Fmt::PerSecond),
         ]),
         kv_line(vec![(
             "rtop itself",
