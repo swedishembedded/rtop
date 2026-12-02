@@ -125,9 +125,7 @@ fn status_text(lines: Vec<Line<'static>>) -> Paragraph<'static> {
 
 /// Rows the status `lines` take, wrapped as drawn, at `width`.
 fn wrapped_rows(lines: &[Line<'static>], width: u16) -> u16 {
-    status_text(lines.to_vec())
-        .line_count(width)
-        .min(usize::from(u16::MAX)) as u16
+    u16::try_from(status_text(lines.to_vec()).line_count(width)).unwrap_or(u16::MAX)
 }
 
 /// Whether GPU `n` has history worth a graph pane.

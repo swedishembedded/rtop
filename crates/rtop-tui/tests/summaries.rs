@@ -85,21 +85,25 @@ fn the_memory_view_draws_each_share_of_ram_as_a_bar_with_its_size() {
 
 #[test]
 fn memory_without_a_total_shows_empty_bars_and_unknown_sizes_as_na() {
-    let mut b = Build::new();
-    b.nodes(vec![
-        host_with(&[("memory_used_bytes", 5e9)]),
-        process(1, "init", 1.0),
-    ]);
-    let mut w = world_of(b.g);
-    w.keys("3");
-    let shot = w.draw(160, 40);
-    let (x, y) = shot.at("│used");
-    let used: String = shot.line(y).chars().skip(usize::from(x) + 13).collect();
-    assert!(
-        used.starts_with(&bar_text(Some(0.0), 40)),
-        "no share without a total: {used}"
-    );
-    assert!(used.contains("4.66 GiB"));
+    let view = |metrics: &[(&'static str, f64)]| {
+        let mut b = Build::new();
+        b.nodes(vec![host_with(metrics), process(1, "init", 1.0)]);
+        let mut w = world_of(b.g);
+        w.keys("3");
+        w.draw(160, 40)
+    };
+    // A total of zero is no total either.
+    let zero = view(&[("memory_used_bytes", 5e9), ("memory_total_bytes", 0.0)]);
+    let shot = view(&[("memory_used_bytes", 5e9)]);
+    for shot in [&zero, &shot] {
+        let (x, y) = shot.at("│used");
+        let used: String = shot.line(y).chars().skip(usize::from(x) + 13).collect();
+        assert!(
+            used.starts_with(&bar_text(Some(0.0), 40)),
+            "no share without a total: {used}"
+        );
+        assert!(used.contains("4.66 GiB"));
+    }
     let (x, y) = shot.at("│available");
     let l: String = shot.line(y).chars().skip(usize::from(x) + 13).collect();
     assert!(l.trim_start_matches('·').trim().starts_with("N/A"), "{l}");
@@ -123,6 +127,7 @@ fn swap_is_a_share_of_its_own_total_and_empty_swap_is_not_a_share() {
     };
     assert!(swap(5e8, 1e9).starts_with(&bar_text(Some(50.0), 40)));
     assert!(swap(0.0, 0.0).starts_with(&bar_text(None, 40)));
+    assert!(swap(5e8, 0.0).starts_with(&bar_text(None, 40)));
     let none = swap(0.0, 0.0);
     assert!(none.contains("0 B"), "{none}");
 }
@@ -469,6 +474,17 @@ fn a_summary_block_puts_its_graphs_in_the_right_half_from_70_columns_inside() {
             shot.line(y)
         );
     }
+    // Dragged to its smallest, the block draws the graphs that fit and no more.
+    w.s.splits.insert(rtop_app::SplitId("memory.summary"), 0);
+    let small = w.draw(72, 40);
+    let (top, bottom) = block_rows(&small, "╭ Memory");
+    assert_eq!(bottom - top + 1, 3);
+    assert!(
+        small.has("used %") && !small.has("memory pressure"),
+        "{}",
+        small.text()
+    );
+    w.s.splits.clear();
     // Below 70 columns inside there are no graphs and the text takes the whole width.
     let narrow = w.draw(71, 40);
     assert!(!narrow.has("used %") && !narrow.has("memory pressure"));

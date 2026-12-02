@@ -163,12 +163,7 @@ pub fn resizable(
     for i in (1..n).rev() {
         e[i] = e[i].min(e[i + 1].saturating_sub(min[i]));
     }
-    for (i, id) in ids
-        .iter()
-        .enumerate()
-        .take(n - 1)
-        .filter(|(i, _)| draggable(*i))
-    {
+    for (i, id) in ids.iter().enumerate().filter(|(i, _)| draggable(*i)) {
         let boundary = e[i + 1];
         hits.splitter(Splitter {
             id: *id,
@@ -201,7 +196,7 @@ fn summary_text(lines: Vec<Line<'static>>) -> Paragraph<'static> {
 fn summary_rows(lines: &[Line<'static>], has_graphs: bool, width: u16) -> u16 {
     let text_w = summary_text_width(width.saturating_sub(2), has_graphs);
     let rows = summary_text(lines.to_vec()).line_count(text_w);
-    (rows.min(usize::from(u16::MAX - 2)) as u16) + 2
+    u16::try_from(rows).unwrap_or(u16::MAX).saturating_add(2)
 }
 
 fn summary_block(
@@ -286,13 +281,9 @@ pub fn cpu(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
     // The scheduler summary yields its space whenever the grid would
     // otherwise have to fall back to smaller cells.
     let wide = area.width >= 110 && cpugrid::full_cells(ncpu, area.width - SIDE_W - 2, max_rows);
-    let grid_w = if wide {
-        area.width - SIDE_W
-    } else {
-        area.width
-    }
-    .saturating_sub(2);
-    let grid_rows = cpugrid::wanted_rows(ncpu, grid_w, max_rows);
+    // Full cells take the same rows at any width they fit in, so the
+    // grid's rows do not depend on the summary beside it.
+    let grid_rows = cpugrid::wanted_rows(ncpu, area.width.saturating_sub(2), max_rows);
     let top_h = (grid_rows + 2)
         .max(if wide { 10 } else { 3 })
         .min(area.height.saturating_sub(4).max(3));
@@ -389,11 +380,9 @@ pub fn cpu(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
 }
 
 pub fn memory(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
+    // Without a total a share is not finite, and its bar stays empty.
     let total = c.h("memory_total_bytes").unwrap_or(0.0);
-    let share = |k: &str| {
-        c.h(k)
-            .map(|v| if total > 0.0 { 100.0 * v / total } else { 0.0 })
-    };
+    let share = |k: &str| c.h(k).map(|v| 100.0 * v / total);
     let bar_w = (area.width / 3).clamp(10, 40) as usize;
     let row = |label: &str, key: &'static str, fill: Fill| {
         let mut spans = vec![Span::styled(format!("{label:<12}"), theme::dim())];
@@ -407,7 +396,6 @@ pub fn memory(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
     let swap_pct = c
         .h("swap_used_bytes")
         .zip(c.h("swap_total_bytes"))
-        .filter(|(_, t)| *t > 0.0)
         .map(|(u, t)| 100.0 * u / t);
     let mut swap = vec![Span::styled(format!("{:<12}", "swap used"), theme::dim())];
     swap.extend(widgets::bar(swap_pct, bar_w, Fill::Lanes));
