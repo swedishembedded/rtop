@@ -85,12 +85,12 @@ panics = 4
 unsafe_blocks = 0
 
 [totals.rtop-export]
-lines = 404
-decisions = 30
-conditions = 40
-cyclomatic = 128
-cognitive = 85
-duplicate_tokens = 146
+lines = 411
+decisions = 29
+conditions = 39
+cyclomatic = 125
+cognitive = 76
+duplicate_tokens = 64
 panics = 0
 unsafe_blocks = 0
 
@@ -384,15 +384,6 @@ cognitive = 16
 nesting = 3
 statements = 27
 conditions = 4
-params = 2
-
-[[allow.function]]
-id = "rtop_export::document"
-cyclomatic = 9
-cognitive = 16
-nesting = 3
-statements = 26
-conditions = 1
 params = 2
 
 [[allow.function]]

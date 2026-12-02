@@ -28,9 +28,10 @@ mod capabilities;
 
 pub use capabilities::capabilities;
 
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 
-use rtop_core::graph::MetricEntry;
+use rtop_core::graph::{AttrEntry, MetricEntry};
 use rtop_core::text::sanitize;
 use rtop_core::{Attr, Metric, SystemGraph, Value};
 
@@ -137,37 +138,29 @@ pub fn document(g: &SystemGraph, opts: ExportOptions) -> Doc {
             rtop_core::CollectorState::Available | rtop_core::CollectorState::Degraded
         )
     });
-    let mut nodes = Vec::with_capacity(g.node_count());
-    for n in g.nodes() {
-        let mut m = vec![
-            ("id".to_owned(), Doc::str(n.id.as_str())),
-            ("kind".to_owned(), Doc::str(n.kind.as_str())),
-        ];
-        for (k, a) in &n.attrs {
-            if !RESERVED.contains(k) {
-                m.push((k.to_string(), attr_doc(&a.value)));
-            }
-        }
-        metric_block(g, n.metrics.iter(), &mut m);
-        nodes.push(Doc::Map(m));
-    }
-    let mut edges = Vec::with_capacity(g.edge_count());
-    for e in g.edges() {
-        let mut m = vec![
-            ("kind".to_owned(), Doc::str(e.key.kind.as_str())),
-            ("source".to_owned(), Doc::str(e.key.source.as_str())),
-            ("target".to_owned(), Doc::str(e.key.target.as_str())),
-            ("evidence".to_owned(), Doc::str(e.evidence.as_str())),
-            ("resolved".to_owned(), Doc::Bool(g.is_resolved(e))),
-        ];
-        for (k, a) in &e.attrs {
-            if !RESERVED.contains(k) {
-                m.push((k.to_string(), attr_doc(&a.value)));
-            }
-        }
-        metric_block(g, e.metrics.iter(), &mut m);
-        edges.push(Doc::Map(m));
-    }
+    let nodes = g
+        .nodes()
+        .map(|n| {
+            let fixed = vec![
+                ("id".to_owned(), Doc::str(n.id.as_str())),
+                ("kind".to_owned(), Doc::str(n.kind.as_str())),
+            ];
+            observed(g, fixed, &n.attrs, n.metrics.iter())
+        })
+        .collect();
+    let edges = g
+        .edges()
+        .map(|e| {
+            let fixed = vec![
+                ("kind".to_owned(), Doc::str(e.key.kind.as_str())),
+                ("source".to_owned(), Doc::str(e.key.source.as_str())),
+                ("target".to_owned(), Doc::str(e.key.target.as_str())),
+                ("evidence".to_owned(), Doc::str(e.evidence.as_str())),
+                ("resolved".to_owned(), Doc::Bool(g.is_resolved(e))),
+            ];
+            observed(g, fixed, &e.attrs, e.metrics.iter())
+        })
+        .collect();
     let events = g
         .events()
         .map(|ev| {
@@ -202,6 +195,23 @@ pub fn document(g: &SystemGraph, opts: ExportOptions) -> Doc {
         ("events".into(), Doc::List(events)),
         ("collectors".into(), collectors_doc(g)),
     ])
+}
+
+/// A node or edge: its fixed fields, then its attributes (but those the
+/// document carries elsewhere) and metrics.
+fn observed<'a>(
+    g: &SystemGraph,
+    mut m: Vec<(String, Doc)>,
+    attrs: &BTreeMap<&'static str, AttrEntry>,
+    metrics: impl Iterator<Item = (&'a &'static str, &'a MetricEntry)>,
+) -> Doc {
+    for (k, a) in attrs {
+        if !RESERVED.contains(k) {
+            m.push((k.to_string(), attr_doc(&a.value)));
+        }
+    }
+    metric_block(g, metrics, &mut m);
+    Doc::Map(m)
 }
 
 /// How every collector fared, by name.
