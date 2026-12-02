@@ -271,3 +271,45 @@ impl std::io::Read for DemoAgent {
         Ok(n)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo::DemoMachine;
+    use std::io::Read;
+
+    #[test]
+    fn an_agent_that_missed_no_step_does_not_wait_for_the_next() {
+        let steps = Lockstep::default();
+        steps.advance();
+        let mut seen = 0;
+        assert!(steps.park(&mut seen, || true));
+        assert_eq!(seen, 1);
+        // It was already behind the machine, so it never counted as parked.
+        assert_eq!(steps.lock().parked, 0);
+    }
+
+    #[test]
+    fn a_report_is_delivered_whole_across_short_reads() {
+        let m = DemoMachine::new();
+        let steps = Arc::new(Lockstep::default());
+        let mut agent = DemoAgent {
+            state: Arc::downgrade(&m.state),
+            node: 0,
+            lines: 0,
+            pending: Vec::new(),
+            seen: steps.join(),
+            steps,
+        };
+        let mut line = Vec::new();
+        let mut chunk = [0u8; 16];
+        while line.last() != Some(&b'\n') {
+            let n = agent.read(&mut chunk).unwrap();
+            assert!(n > 0 && n <= chunk.len());
+            line.extend_from_slice(&chunk[..n]);
+        }
+        let report = crate::cluster::decode_report(std::str::from_utf8(&line).unwrap()).unwrap();
+        assert_eq!(report.host, "demo-gpu1");
+        assert_eq!(report.nodes.len(), 5);
+    }
+}

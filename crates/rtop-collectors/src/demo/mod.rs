@@ -853,4 +853,53 @@ mod tests {
         m.advance(1.0);
         assert!(read(&m) > a);
     }
+
+    #[test]
+    fn the_nvidia_session_lists_processes_only_when_asked_and_while_serving() {
+        let m = DemoMachine::new();
+        let mut session = m.env(Subscriptions::all()).nvidia.open().unwrap();
+        let device = |s: &mut Box<dyn rtop_linux::nvml::NvidiaSession>, detail| {
+            s.sample(detail).unwrap().devices.remove(0)
+        };
+        let full = device(&mut session, true);
+        assert_eq!(full.processes.len(), 1);
+        assert_eq!(full.processes[0].pid, 1420);
+        assert!(full.nvlink_tx_kib_total.is_some());
+        let cheap = device(&mut session, false);
+        assert!(cheap.processes.is_empty());
+        assert!(cheap.nvlink_tx_kib_total.is_none());
+        m.kill(1420);
+        assert!(device(&mut session, true).processes.is_empty());
+    }
+
+    #[test]
+    fn socket_counters_are_filled_in_only_for_sockets_that_have_them() {
+        let m = DemoMachine::new();
+        {
+            let mut s = m.state.lock().unwrap();
+            let mut bare = s.socks[0].clone();
+            bare.inode = 9999;
+            let inet = bare.inet.as_mut().unwrap();
+            inet.inode = 9999;
+            inet.tcp = None;
+            s.socks.push(bare);
+            s.tcp_bytes.push((5.0, 6.0));
+        }
+        let env = m.env(Subscriptions::all());
+        let sockets = env.diag.inet(InetProto::Tcp).unwrap();
+        let counted = sockets.iter().filter(|s| s.tcp.is_some()).count();
+        assert_eq!(counted, sockets.len() - 1);
+        let bare = sockets.iter().find(|s| s.inode == 9999).unwrap();
+        assert_eq!(bare.tcp, None);
+    }
+
+    #[test]
+    fn the_demo_drive_health_knows_only_the_demo_drives() {
+        use rtop_linux::disk_health::DiskHealthSource;
+        let health = DemoDiskHealth;
+        assert!(health.nvme("nvme0").is_ok());
+        assert!(matches!(health.nvme("nvme1"), Err(KernelError::NotFound)));
+        assert!(health.ata("sda").is_ok());
+        assert!(matches!(health.ata("sdb"), Err(KernelError::NotFound)));
+    }
 }

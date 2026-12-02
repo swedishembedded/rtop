@@ -246,6 +246,34 @@ fn exited_process_and_its_relationships_disappear() {
 }
 
 #[test]
+fn the_browsers_gpu_clients_exist_only_while_the_browser_runs() {
+    let m = DemoMachine::new();
+    let env = m.env(Subscriptions::all());
+    let mut cs = m.collectors(&env);
+    let browser = m.identity(3021).unwrap().entity_id();
+    let mut g = SystemGraph::default();
+    for (pass, running) in [(1u64, true), (2, false)] {
+        if !running {
+            m.kill(3021);
+            m.advance(1.0);
+        }
+        for c in &mut cs {
+            if let Ok(s) = c.sample(&SampleContext {
+                now: Timestamp::from_millis(pass * 1000),
+                sequence: pass,
+            }) {
+                g.apply(s.patch);
+            }
+        }
+        let clients = g
+            .edges_of(EdgeKind::UsesGpu)
+            .filter(|e| e.key.source == browser)
+            .count();
+        assert_eq!(clients > 0, running, "pass {pass}");
+    }
+}
+
+#[test]
 fn every_emitted_metric_is_registered() {
     let g = run(&DemoMachine::new(), 2);
     let mut missing = std::collections::BTreeSet::new();
