@@ -55,11 +55,11 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 2947
+lines = 2932
 decisions = 151
 conditions = 206
-cyclomatic = 673
-cognitive = 401
+cyclomatic = 669
+cognitive = 394
 duplicate_tokens = 736
 panics = 23
 unsafe_blocks = 0
@@ -75,11 +75,11 @@ panics = 100
 unsafe_blocks = 0
 
 [totals.rtop-core]
-lines = 1555
+lines = 1565
 decisions = 39
 conditions = 47
-cyclomatic = 285
-cognitive = 88
+cyclomatic = 289
+cognitive = 89
 duplicate_tokens = 481
 panics = 4
 unsafe_blocks = 0
@@ -115,11 +115,11 @@ panics = 1
 unsafe_blocks = 0
 
 [totals.rtop-tui]
-lines = 5776
+lines = 5768
 decisions = 226
 conditions = 273
-cyclomatic = 802
-cognitive = 662
+cyclomatic = 798
+cognitive = 661
 duplicate_tokens = 3204
 panics = 105
 unsafe_blocks = 2
@@ -136,8 +136,8 @@ unsafe_blocks = 0
 
 [[allow.function]]
 id = "rtop_app::filter::term_matches"
-cyclomatic = 22
-cognitive = 22
+cyclomatic = 19
+cognitive = 18
 nesting = 4
 statements = 16
 conditions = 5

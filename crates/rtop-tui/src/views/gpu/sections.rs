@@ -12,7 +12,7 @@ use ratatui::text::{Line, Span};
 use rtop_core::units::format_bytes;
 use rtop_core::{Attr, Node, SystemGraph};
 
-use super::super::inspect::{attr_text, fmt_for};
+use super::super::inspect::fmt_for;
 use crate::fmt::{self, Fmt};
 use crate::theme;
 use crate::widgets::{self, Fill};
@@ -155,7 +155,7 @@ impl<'a> Detail<'a> {
         self.shown.insert(key);
         let v = match a {
             Attr::Bool(b) => if *b { "on" } else { "off" }.to_owned(),
-            a => attr_text(a),
+            a => a.to_string(),
         };
         self.row(label, vec![Span::raw(v)]);
     }
@@ -185,7 +185,7 @@ impl<'a> Detail<'a> {
         for (k, a) in n.attrs.iter() {
             if !self.shown.contains(*k) && !IDENTITY.contains(k) {
                 self.rows
-                    .push(((*k).to_owned(), vec![Span::raw(attr_text(&a.value))]));
+                    .push(((*k).to_owned(), vec![Span::raw(a.value.to_string())]));
             }
         }
         for (k, e) in &n.metrics {

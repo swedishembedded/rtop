@@ -186,6 +186,18 @@ pub enum Attr {
     Bool(bool),
 }
 
+/// The value itself: text as it is, numbers and booleans as Rust prints them.
+impl std::fmt::Display for Attr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Attr::Text(s) => f.write_str(s),
+            Attr::Int(v) => write!(f, "{v}"),
+            Attr::UInt(v) => write!(f, "{v}"),
+            Attr::Bool(v) => write!(f, "{v}"),
+        }
+    }
+}
+
 impl Attr {
     pub fn as_text(&self) -> Option<&str> {
         match self {
@@ -236,6 +248,20 @@ impl From<bool> for Attr {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn attributes_read_as_their_value() {
+        assert_eq!(
+            [
+                Attr::Text("a b".into()),
+                Attr::Int(-3),
+                Attr::UInt(7),
+                Attr::Bool(true)
+            ]
+            .map(|a| a.to_string()),
+            ["a b", "-3", "7", "true"]
+        );
+    }
     use super::*;
 
     #[test]

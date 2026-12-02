@@ -608,17 +608,7 @@ fn summary(g: &SystemGraph, id: &EntityId) -> String {
     let mut parts = vec![n.label().to_owned()];
     for k in ["pid", "user", "state"] {
         if let Some(a) = n.attr(k) {
-            parts.push(format!(
-                "{k}={}",
-                match a {
-                    rtop_core::Attr::Text(t) => t.clone(),
-                    other => format!("{other:?}")
-                        .trim_start_matches("UInt(")
-                        .trim_start_matches("Int(")
-                        .trim_end_matches(')')
-                        .to_owned(),
-                }
-            ));
+            parts.push(format!("{k}={a}"));
         }
     }
     if let Some(c) = n.text("cmdline").filter(|c| !c.is_empty()) {

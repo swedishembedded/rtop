@@ -17,8 +17,8 @@ use rtop_app::SplitId;
 use rtop_app::state::Detail;
 use rtop_collectors::inspect::ProcessDetail;
 use rtop_collectors::metrics::{Unit, describe, unit_of};
+use rtop_core::EntityKind;
 use rtop_core::units::format_bytes;
-use rtop_core::{Attr, EntityKind};
 
 use super::{Ctx, cols, panel_table, resizable};
 use crate::fmt::{self, Fmt};
@@ -39,15 +39,6 @@ pub(crate) fn fmt_for(key: &str) -> Fmt {
         Unit::Mhz => Fmt::Mhz,
         Unit::Count => Fmt::Count,
         _ => Fmt::Float2,
-    }
-}
-
-pub(crate) fn attr_text(a: &Attr) -> String {
-    match a {
-        Attr::Text(s) => s.clone(),
-        Attr::Int(v) => v.to_string(),
-        Attr::UInt(v) => v.to_string(),
-        Attr::Bool(v) => v.to_string(),
     }
 }
 
@@ -82,7 +73,7 @@ pub fn render(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
                 spans.push(Span::styled(format!("{k} "), theme::dim()));
                 spans.push(Span::raw(format!(
                     "{}  ",
-                    fmt::truncate(&attr_text(&a.value), 48)
+                    fmt::truncate(&a.value.to_string(), 48)
                 )));
             }
             head.push(Line::from(spans));

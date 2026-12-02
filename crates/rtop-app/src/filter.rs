@@ -202,12 +202,7 @@ fn term_matches(t: &Term, n: &Node) -> bool {
                     n.text("state").map(str::to_owned)
                 }
                 "kind" => Some(n.kind.as_str().to_owned()),
-                k => n.attr(k).map(|a| match a {
-                    rtop_core::Attr::Text(s) => s.clone(),
-                    rtop_core::Attr::Int(v) => v.to_string(),
-                    rtop_core::Attr::UInt(v) => v.to_string(),
-                    rtop_core::Attr::Bool(v) => v.to_string(),
-                }),
+                k => n.attr(k).map(ToString::to_string),
             };
             attr.is_some_and(|a| contains_ci(&a, value))
         }
