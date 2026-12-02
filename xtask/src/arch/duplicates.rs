@@ -74,9 +74,11 @@ pub fn check(cfg: &Config, files: &[SourceFile]) -> Vec<String> {
             }
             Some(i) => {
                 used.insert(i);
+                let d = &cfg.allow.duplicate[i];
                 v.push(format!(
-                    "duplicate code changed: {a} and {b} share {n} lines, the reviewed number is {}",
-                    cfg.allow.duplicate[i].lines
+                    "duplicate code changed: {a} and {b} share {n} lines, the reviewed number is {} (kept because: {})",
+                    d.lines,
+                    d.why.trim()
                 ));
             }
             None => v.push(format!(

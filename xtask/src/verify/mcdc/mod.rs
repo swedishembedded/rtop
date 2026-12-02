@@ -52,6 +52,16 @@ pub struct Outcome {
     /// Its uncovered conditions are a reviewed exception
     /// (`verification/exceptions.toml`).
     pub excepted: bool,
+    /// Why, and what stands in for the missing evidence.
+    pub exception: Option<Excuse>,
+}
+
+/// An exception as the report carries it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Excuse {
+    category: Category,
+    reason: String,
+    evidence: String,
 }
 
 /// A decision whose uncovered conditions cannot be shown by any test on a
@@ -60,15 +70,12 @@ pub struct Outcome {
 #[serde(deny_unknown_fields)]
 struct Exception {
     decision: String,
-    #[allow(dead_code)] // validated by parsing: one of the known categories
     category: Category,
-    #[allow(dead_code)] // read by reviewers; required so every entry has one
     reason: String,
-    #[allow(dead_code)] // as above
     evidence: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Category {
     /// Needs hardware or a kernel feature a test host does not have.
@@ -99,7 +106,14 @@ fn apply_exceptions(root: &Path, outcomes: &mut [Outcome]) -> Result<Vec<String>
     let mut stale = Vec::new();
     for x in &list.exception {
         match outcomes.iter_mut().find(|o| o.id == x.decision) {
-            Some(o) if o.covered.iter().any(|c| !c) => o.excepted = true,
+            Some(o) if o.covered.iter().any(|c| !c) => {
+                o.excepted = true;
+                o.exception = Some(Excuse {
+                    category: x.category,
+                    reason: x.reason.clone(),
+                    evidence: x.evidence.clone(),
+                });
+            }
             Some(_) => stale.push(format!("stale exception: {} is fully covered", x.decision)),
             None => {
                 let krate = x
@@ -209,6 +223,7 @@ pub fn run(root: &Path, work: &Path, test: &[&str]) -> Result<Vec<Outcome>> {
                 vectors: vs.len(),
                 covered: evidence::independence(&lets, vs),
                 excepted: false,
+                exception: None,
             }
         })
         .collect())

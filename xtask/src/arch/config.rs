@@ -83,7 +83,7 @@ pub struct LargeFile {
 pub struct Duplicate {
     pub files: [String; 2],
     pub lines: usize,
-    #[allow(dead_code)] // read by reviewers; required so every entry has one
+    /// Why the copy is kept; repeated when it changes.
     pub why: String,
 }
 
