@@ -48,6 +48,7 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
+    fn setpriority(which: c_int, who: u32, prio: c_int) -> c_int;
     fn dup(fd: c_int) -> c_int;
     fn dup2(from: c_int, to: c_int) -> c_int;
     fn close(fd: c_int) -> c_int;
@@ -258,6 +259,30 @@ fn wait_ready(term: &Term) {
     assert!(term.ready());
 }
 
+/// The nice value of the thread of this process named `name`, as the kernel reports it.
+/// Whether this process may raise a thread's priority (CAP_SYS_NICE).
+fn may_raise_priority() -> bool {
+    std::thread::spawn(|| {
+        // SAFETY: PRIO_PROCESS (0) with who 0 is the calling thread; the thread ends right after.
+        unsafe { setpriority(0, 0, -1) == 0 }
+    })
+    .join()
+    .unwrap_or(false)
+}
+
+fn nice_of(name: &str) -> Option<i64> {
+    for entry in std::fs::read_dir("/proc/self/task").ok()? {
+        let dir = entry.ok()?.path();
+        if std::fs::read_to_string(dir.join("comm")).ok()?.trim() == name {
+            let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
+            // Fields after the parenthesised name; nice is the 19th overall.
+            let rest = stat.rsplit_once(')')?.1;
+            return rest.split_whitespace().nth(16)?.parse().ok();
+        }
+    }
+    None
+}
+
 fn recv(rx: &crossbeam_channel::Receiver<Input>) -> Input {
     rx.recv_timeout(Duration::from_secs(10))
         .expect("input arrives")
@@ -272,7 +297,8 @@ fn the_terminal_driver_on_a_pseudo_terminal() {
     // The driver's own panic hook restores the terminal, which would wait for a pty nobody
     // reads: a failing assertion reports itself and ends the process instead.
     std::panic::set_hook(Box::new(|info| {
-        eprintln!("{info}");
+        // Written to the real stderr: the test harness's capture would swallow `eprintln!`.
+        let _ = writeln!(std::io::stderr(), "{info}");
         std::process::exit(101);
     }));
     let out = pty.until("the mode switches", |s| {
@@ -287,7 +313,26 @@ fn the_terminal_driver_on_a_pseudo_terminal() {
 
     // ----- a frame reaches the screen.
     assert!(term.draw(page("hello")).unwrap());
-    pty.until("the frame", |s| s.contains("hello"));
+    let frame = pty.until("the frame", |s| {
+        s.contains("hello") && s.contains("\x1b[?25l")
+    });
+    assert!(frame.contains("\x1b[?25l"), "frames hide the cursor");
+    // Frames hide the cursor; one that asks for a cursor shows it where asked.
+    assert!(
+        term.draw(|f| f.set_cursor_position((2, 3))).unwrap(),
+        "a frame with a cursor"
+    );
+    let shown = pty.until("the cursor", |s| s.contains("\x1b[?25h"));
+    assert!(
+        shown.contains("\x1b[4;3H"),
+        "moved to column 3 of row 4: {shown:?}"
+    );
+    assert!(term.draw(page("hello")).unwrap());
+    pty.until("the cursor hidden again", |s| s.contains("\x1b[?25l"));
+    // The output thread runs at a higher priority than the main one when the process may.
+    if may_raise_priority() {
+        assert_eq!(nice_of("rtop-output"), Some(-5));
+    }
     // An unchanged frame is drawn too (nothing new to send).
     assert!(term.draw(page("hello")).unwrap());
 
@@ -298,6 +343,13 @@ fn the_terminal_driver_on_a_pseudo_terminal() {
     // ----- input is read on its own thread: keys, mouse, and the stop flag.
     let stop = Arc::new(AtomicBool::new(false));
     let rx = spawn_input(stop.clone());
+    if may_raise_priority() {
+        let end = Instant::now() + Duration::from_secs(5);
+        while nice_of("rtop-input").is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(nice_of("rtop-input"), Some(-10));
+    }
     pty.type_in(b"j");
     assert!(matches!(recv(&rx), Input::Key(k) if k == Key::ch('j')));
     pty.type_in(b"\x1b[<0;5;3M");
@@ -319,18 +371,22 @@ fn the_terminal_driver_on_a_pseudo_terminal() {
     for _ in 0..700 {
         flood.extend_from_slice(b"\x1b[<35;5;3M");
     }
+    flood.extend_from_slice(b"\x1b[<0;5;3M");
     flood.push(b'z');
     pty.type_in(&flood);
     // Let the thread read everything: the 512 slots fill, the rest is dropped, and the key waits.
     std::thread::sleep(Duration::from_millis(1500));
     let mut moves = 0;
+    let mut clicks = 0;
     let key = loop {
         match recv(&rx) {
             Input::Mouse(m) if m.kind == MouseEventKind::Moved => moves += 1,
+            Input::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => clicks += 1,
             Input::Key(k) => break k,
             other => panic!("{other:?}"),
         }
     };
+    assert_eq!(clicks, 1, "a click is never dropped, it waits for room");
     assert_eq!(key, Key::ch('z'), "the key survived the flood");
     assert_eq!(
         moves, 512,
@@ -351,11 +407,12 @@ fn the_terminal_driver_on_a_pseudo_terminal() {
     assert_eq!(Arc::strong_count(&stop), 1, "the input thread stopped");
     let stop2 = Arc::new(AtomicBool::new(false));
     drop(spawn_input(stop2.clone()));
-    pty.type_in(b"x");
+    // Only motion arrives: it is the path that never blocks, and it must still notice the end.
+    pty.type_in(b"\x1b[<35;5;3M");
     let end = Instant::now() + Duration::from_secs(5);
     while Arc::strong_count(&stop2) > 1 && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(10));
-        pty.type_in(b"x");
+        pty.type_in(b"\x1b[<35;5;3M");
     }
     assert_eq!(
         Arc::strong_count(&stop2),

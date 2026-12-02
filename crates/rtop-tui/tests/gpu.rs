@@ -1008,3 +1008,285 @@ fn an_accelerator_with_no_memory_total_has_no_memory_graph() {
         shot.text()
     );
 }
+
+#[test]
+fn sections_pack_into_the_fewest_rows_that_fit_at_every_width() {
+    // (width of the terminal, height of the detail pane, section titles by their first three
+    // letters at column@row of the pane, in column order)
+    let expected: [(u16, u16, &str); 31] = [
+        (
+            30,
+            56,
+            "Loa@1,1 Mem@1,16 Pow@1,29 The@1,37 Clo@1,46 GT @1,51",
+        ),
+        (
+            40,
+            56,
+            "Loa@1,1 Mem@1,16 Pow@1,29 The@1,37 Clo@1,46 GT @1,51",
+        ),
+        (
+            50,
+            56,
+            "Loa@1,1 Mem@1,16 Pow@1,29 The@1,37 Clo@1,46 GT @1,51",
+        ),
+        (
+            60,
+            56,
+            "Loa@1,1 Mem@1,16 Pow@1,29 The@1,37 Clo@1,46 GT @1,51",
+        ),
+        (
+            70,
+            56,
+            "Loa@1,1 Mem@1,16 Pow@1,29 The@1,37 Clo@1,46 GT @1,51",
+        ),
+        (
+            80,
+            51,
+            "Loa@1,1 Mem@1,16 Pow@1,29 The@1,37 Clo@1,46 GT @49,1 GT @49,5 Eng@49,8 Pow@49,15 Lin@49,19 Err@49,25 Con@49,31 Ide@49,34 Dri@49,39 Oth@49,44",
+        ),
+        (
+            90,
+            51,
+            "Loa@1,1 Mem@1,16 Pow@1,29 The@1,37 Clo@1,46 GT @49,1 GT @49,5 Eng@49,8 Pow@49,15 Lin@49,19 Err@49,25 Con@49,31 Ide@49,34 Dri@49,39 Oth@49,44",
+        ),
+        (
+            100,
+            51,
+            "Loa@1,1 Mem@1,16 Pow@1,29 The@1,37 Clo@1,46 GT @49,1 GT @49,5 Eng@49,8 Pow@49,15 Lin@49,19 Err@49,25 Con@49,31 Ide@49,34 Dri@49,39 Oth@49,44",
+        ),
+        (
+            110,
+            46,
+            "Loa@1,1 Mem@1,16 Pow@1,29 The@1,37 Clo@49,1 GT @49,6 GT @49,10 Eng@49,13 Pow@49,20 Lin@49,24 Err@49,30 Con@49,36 Ide@49,39 Dri@81,1 Oth@81,6",
+        ),
+        (
+            120,
+            37,
+            "Loa@1,1 Mem@1,16 Pow@1,29 The@49,1 Clo@49,10 GT @49,15 GT @49,19 Eng@49,22 Pow@49,29 Lin@90,1 Err@90,7 Con@90,13 Ide@90,16 Dri@90,21 Oth@90,26",
+        ),
+        (
+            130,
+            37,
+            "Loa@1,1 Mem@1,16 Pow@1,29 The@49,1 Clo@49,10 GT @49,15 GT @49,19 Eng@49,22 Pow@49,29 Lin@90,1 Err@90,7 Con@90,13 Ide@90,16 Dri@90,21 Oth@90,26",
+        ),
+        (
+            140,
+            37,
+            "Loa@1,1 Mem@1,16 Pow@1,29 The@49,1 Clo@49,10 GT @49,15 GT @49,19 Eng@49,22 Pow@49,29 Lin@90,1 Err@90,7 Con@90,13 Ide@90,16 Dri@90,21 Oth@90,26",
+        ),
+        (
+            150,
+            37,
+            "Loa@1,1 Mem@1,16 Pow@1,29 The@49,1 Clo@49,10 GT @49,15 GT @49,19 Eng@49,22 Pow@49,29 Lin@90,1 Err@90,7 Con@90,13 Ide@90,16 Dri@90,21 Oth@90,26",
+        ),
+        (
+            160,
+            29,
+            "Loa@1,1 Mem@1,16 Pow@49,1 The@49,9 Clo@49,18 GT @49,23 GT @94,1 Eng@94,4 Pow@94,11 Lin@94,15 Err@94,21 Con@125,1 Ide@125,4 Dri@125,9 Oth@125,14",
+        ),
+        (
+            170,
+            29,
+            "Loa@1,1 Mem@1,16 Pow@49,1 The@49,9 Clo@49,18 GT @49,23 GT @94,1 Eng@94,4 Pow@94,11 Lin@94,15 Err@94,21 Con@125,1 Ide@125,4 Dri@125,9 Oth@125,14",
+        ),
+        (
+            180,
+            29,
+            "Loa@1,1 Mem@1,16 Pow@49,1 The@49,9 Clo@49,18 GT @49,23 GT @94,1 Eng@94,4 Pow@94,11 Lin@94,15 Err@94,21 Con@125,1 Ide@125,4 Dri@125,9 Oth@125,14",
+        ),
+        (
+            190,
+            24,
+            "Loa@1,1 Mem@40,1 Pow@40,14 The@88,1 Clo@88,10 GT @88,15 GT @88,19 Eng@129,1 Pow@129,8 Lin@129,12 Err@129,18 Con@160,1 Ide@160,4 Dri@160,9 Oth@160,14",
+        ),
+        (
+            200,
+            24,
+            "Loa@1,1 Mem@40,1 Pow@40,14 The@88,1 Clo@88,10 GT @88,15 GT @88,19 Eng@129,1 Pow@129,8 Lin@129,12 Err@129,18 Con@160,1 Ide@160,4 Dri@160,9 Oth@160,14",
+        ),
+        (
+            210,
+            22,
+            "Loa@1,1 Mem@40,1 Pow@40,14 The@88,1 Clo@88,10 GT @88,15 GT @88,19 Eng@129,1 Pow@129,8 Lin@129,12 Err@160,1 Con@160,7 Ide@160,10 Dri@160,15 Oth@184,1",
+        ),
+        (
+            220,
+            20,
+            "Loa@1,1 Mem@40,1 Pow@88,1 The@88,9 Clo@133,1 GT @133,6 GT @133,10 Eng@133,13 Pow@165,1 Lin@165,5 Err@165,11 Con@165,17 Ide@189,1 Dri@189,6 Oth@189,11",
+        ),
+        (
+            230,
+            20,
+            "Loa@1,1 Mem@40,1 Pow@88,1 The@88,9 Clo@133,1 GT @133,6 GT @133,10 Eng@133,13 Pow@165,1 Lin@165,5 Err@165,11 Con@165,17 Ide@189,1 Dri@189,6 Oth@189,11",
+        ),
+        (
+            240,
+            20,
+            "Loa@1,1 Mem@40,1 Pow@88,1 The@88,9 Clo@133,1 GT @133,6 GT @133,10 Eng@133,13 Pow@165,1 Lin@165,5 Err@165,11 Con@165,17 Ide@189,1 Dri@189,6 Oth@189,11",
+        ),
+        (
+            250,
+            18,
+            "Loa@1,1 Mem@40,1 Pow@88,1 The@88,9 Clo@133,1 GT @133,6 GT @133,10 Eng@165,1 Pow@165,8 Lin@165,12 Err@196,1 Con@196,7 Ide@196,10 Dri@220,1 Oth@220,6",
+        ),
+        (
+            260,
+            18,
+            "Loa@1,1 Mem@40,1 Pow@88,1 The@88,9 Clo@133,1 GT @133,6 GT @133,10 Eng@165,1 Pow@165,8 Lin@165,12 Err@196,1 Con@196,7 Ide@196,10 Dri@220,1 Oth@220,6",
+        ),
+        (
+            270,
+            18,
+            "Loa@1,1 Mem@40,1 Pow@88,1 The@88,9 Clo@133,1 GT @133,6 GT @133,10 Eng@165,1 Pow@165,8 Lin@165,12 Err@196,1 Con@196,7 Ide@196,10 Dri@220,1 Oth@220,6",
+        ),
+        (
+            280,
+            16,
+            "Loa@1,1 Mem@40,1 Pow@88,1 The@133,1 Clo@133,10 GT @174,1 GT @174,5 Eng@174,8 Pow@205,1 Lin@205,5 Err@228,1 Con@228,7 Ide@228,10 Dri@252,1 Oth@252,6",
+        ),
+        (
+            290,
+            16,
+            "Loa@1,1 Mem@40,1 Pow@88,1 The@133,1 Clo@133,10 GT @174,1 GT @174,5 Eng@174,8 Pow@205,1 Lin@205,5 Err@228,1 Con@228,7 Ide@228,10 Dri@252,1 Oth@252,6",
+        ),
+        (
+            300,
+            16,
+            "Loa@1,1 Mem@40,1 Pow@88,1 The@133,1 Clo@133,10 GT @174,1 GT @174,5 Eng@174,8 Pow@205,1 Lin@205,5 Err@228,1 Con@228,7 Ide@228,10 Dri@252,1 Oth@252,6",
+        ),
+        (
+            310,
+            16,
+            "Loa@1,1 Mem@40,1 Pow@88,1 The@133,1 Clo@133,10 GT @174,1 GT @174,5 Eng@174,8 Pow@205,1 Lin@205,5 Err@228,1 Con@228,7 Ide@228,10 Dri@252,1 Oth@252,6",
+        ),
+        (
+            320,
+            16,
+            "Loa@1,1 Mem@40,1 Pow@88,1 The@133,1 Clo@133,10 GT @174,1 GT @174,5 Eng@174,8 Pow@205,1 Lin@205,5 Err@228,1 Con@228,7 Ide@228,10 Dri@252,1 Oth@252,6",
+        ),
+        (
+            330,
+            16,
+            "Loa@1,1 Mem@40,1 Pow@88,1 The@133,1 Clo@133,10 GT @174,1 GT @174,5 Eng@174,8 Pow@205,1 Lin@205,5 Err@228,1 Con@228,7 Ide@228,10 Dri@252,1 Oth@252,6",
+        ),
+    ];
+    for (w, pane_h, want) in expected {
+        let shot = view(rich()).draw(w, 100);
+        let (_, got_h, mut got) = placement(&shot);
+        got.sort_by_key(|(t, x, y)| (*x, *y, t.clone()));
+        let got: Vec<String> = got
+            .iter()
+            .map(|(t, x, y)| format!("{}@{x},{y}", &t[..t.len().min(3)]))
+            .collect();
+        assert_eq!(
+            (got_h, got.join(" ")),
+            (pane_h, want.to_owned()),
+            "width {w}"
+        );
+    }
+}
+
+#[test]
+fn a_short_history_pane_gives_each_graph_a_label_and_one_row_and_stops_when_it_runs_out() {
+    let cases: [(u16, &[&str]); 4] = [
+        (
+            18,
+            &[
+                "╭ History ────────────────────────────────╮",
+                "│utilisation 63.0%                        │",
+                "│                                   ▅▁▅▂▇▄│",
+                "│memory used 2.00 GiB                     │",
+                "│                                    ▂▁▂ ▄│",
+                "│                                         │",
+            ],
+        ),
+        (
+            21,
+            &[
+                "╭ History ────────────────────────────────╮",
+                "│utilisation 63.0%                        │",
+                "│                                   ▅▁▅▂▇▄│",
+                "│memory used 2.00 GiB                     │",
+                "│                                    ▂▁▂ ▄│",
+                "│memory in use 1.00 MiB                   │",
+                "│                                      █  │",
+                "│                                         │",
+            ],
+        ),
+        (
+            24,
+            &[
+                "╭ History ────────────────────────────────╮",
+                "│utilisation 63.0%                        │",
+                "│                                   ▅▁▅▂▇▄│",
+                "│memory used 2.00 GiB                     │",
+                "│                                    ▂▁▂ ▄│",
+                "│memory in use 1.00 MiB                   │",
+                "│                                      █  │",
+                "│buffers 2.00 MiB                         │",
+                "│                                        █│",
+            ],
+        ),
+        (
+            27,
+            &[
+                "╭ History ────────────────────────────────╮",
+                "│utilisation 63.0%                        │",
+                "│                                   ▅▁▅▂▇▄│",
+                "│memory used 2.00 GiB                     │",
+                "│                                    ▂▁▂ ▄│",
+                "│memory in use 1.00 MiB                   │",
+                "│                                      █  │",
+                "│buffers 2.00 MiB                         │",
+                "│                                        █│",
+                "│power 75.0 W                             │",
+                "│                                      ▆▁▆│",
+            ],
+        ),
+    ];
+    for (rows, want) in cases {
+        let shot = with_history(rich()).draw(160, rows);
+        let (hx, hy) = shot.at("╭ History");
+        let pane: Vec<String> = (hy..shot.height)
+            .map(|y| {
+                shot.line(y)
+                    .chars()
+                    .skip(usize::from(hx))
+                    .collect::<String>()
+            })
+            .take_while(|l| !l.starts_with('╰'))
+            .collect();
+        assert_eq!(pane, want, "{rows} rows");
+    }
+}
+
+#[test]
+fn a_device_with_a_zero_memory_total_has_no_memory_graph_and_its_frame_stays_whole() {
+    let shot = with_history(rich().metric("vram_total_bytes", Metric::f64(0.0))).draw(200, 100);
+    assert!(
+        shot.has("utilisation") && shot.has("memory in use"),
+        "{}",
+        shot.text()
+    );
+    assert!(!shot.has("memory used"), "{}", shot.text());
+    // The pane's bottom border is not drawn over by what scrolls under it.
+    let mut w = view(rich());
+    status(
+        &mut w,
+        CollectorState::Degraded,
+        Some("one line of warning"),
+    );
+    let shot = w.draw(100, 40);
+    let detail = shot.hits.iter().find(|(_, h)| *h == Hit::Detail).unwrap().0;
+    let edge: String = shot
+        .line(detail.y + detail.height - 1)
+        .chars()
+        .skip(usize::from(detail.x))
+        .take(usize::from(detail.width))
+        .collect();
+    assert!(edge.starts_with('╰') && edge.ends_with('╯'), "{edge}");
+    assert!(
+        edge.chars().all(|c| "╰─╯".contains(c)) || edge.contains("J/K"),
+        "{edge}"
+    );
+}

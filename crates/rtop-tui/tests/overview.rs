@@ -17,7 +17,7 @@ mod common;
 use common::*;
 use ratatui::layout::Rect;
 use rtop_app::{Hit, View};
-use rtop_core::EntityId;
+use rtop_core::{EntityId, EntityKind, Metric};
 use rtop_tui::theme;
 
 fn card(shot: &Shot, view: View) -> Rect {
@@ -368,4 +368,151 @@ fn card_graphs_follow_their_history_and_cards_without_one_start_their_lines_unde
             shot.line(c.y + 2)
         );
     }
+}
+
+/// The inside of `card`, row by row.
+fn rows_of(shot: &Shot, c: ratatui::layout::Rect) -> Vec<String> {
+    (c.y + 1..c.y + c.height - 1)
+        .map(|y| {
+            shot.line(y)
+                .chars()
+                .skip(usize::from(c.x) + 1)
+                .take(usize::from(c.width) - 2)
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_card_fills_the_space_between_its_headline_and_its_lines_with_its_graph() {
+    let mut w = machine(&[]);
+    w.clear_history();
+    let host = EntityId::host();
+    w.history(&host, "cpu_usage_percent", &[Some(100.0), Some(100.0)]);
+    w.history(
+        &host,
+        "memory_used_percent",
+        &[Some(10.0), Some(20.0), Some(40.0)],
+    );
+    w.history(
+        &host,
+        "disk_read_bytes_per_second",
+        &[Some(10.0), Some(20.0), Some(40.0)],
+    );
+    w.history(
+        &host,
+        "disk_write_bytes_per_second",
+        &[Some(10.0), Some(20.0), Some(0.0)],
+    );
+    w.history(
+        &host,
+        "network_rx_bytes_per_second",
+        &[Some(5.0), Some(5.0)],
+    );
+    let shot = w.draw(200, 50);
+    // CPU: one line below the graph; the graph reaches down to it and not into it.
+    let rows = rows_of(&shot, card(&shot, View::Cpu));
+    assert!(rows[0].starts_with("40.0%"));
+    assert!(rows[rows.len() - 2].ends_with("██"), "{rows:#?}");
+    assert!(rows[rows.len() - 1].starts_with("load 1.50"));
+    assert!(
+        !rows[rows.len() - 1].contains('█'),
+        "the line row holds no graph: {rows:#?}"
+    );
+    // Memory: two lines, one under the other.
+    let rows = rows_of(&shot, card(&shot, View::Memory));
+    assert!(rows[rows.len() - 2].starts_with("avail "), "{rows:#?}");
+    assert!(rows[rows.len() - 1].starts_with("swap "), "{rows:#?}");
+    // Fixed scale of 100 %: 10, 20 and 40 % of a three-row graph; 40 % is a full row and two eighths.
+    let n = rows.len();
+    assert!(rows[n - 3].ends_with("▂▅█"), "{rows:#?}");
+    assert!(
+        rows[n - 4].ends_with('▂') && !rows[n - 4].ends_with("█"),
+        "{rows:#?}"
+    );
+    // Storage: read plus write, on the scale of their largest sum (40): 20, 40, 40.
+    let rows = rows_of(&shot, card(&shot, View::Storage));
+    let graph_rows = &rows[1..rows.len() - 1];
+    assert!(
+        graph_rows[0].ends_with("██"),
+        "the last two sums reach the top: {rows:#?}"
+    );
+    assert!(!graph_rows[0].ends_with("███"));
+    assert!(graph_rows.last().unwrap().ends_with("███"), "{rows:#?}");
+    // Network: a series without a fixed scale fills its height at its own maximum.
+    let rows = rows_of(&shot, card(&shot, View::Network));
+    assert!(rows[1].ends_with("██"), "{rows:#?}");
+}
+
+#[test]
+fn a_card_with_more_lines_than_rows_stays_inside_its_frame() {
+    let mut b = Build::new();
+    let mut v = vec![host(), process(1, "init", 1.0)];
+    for i in 0..8 {
+        v.push(
+            nu(EntityKind::Gpu, &format!("g{i}"))
+                .text("name", &format!("Card number {i}"))
+                .metric("gpu_usage_percent", Metric::f64(10.0)),
+        );
+    }
+    b.nodes(v);
+    let w = world_of(b.g);
+    let shot = w.draw(200, 50);
+    let c = card(&shot, View::Gpu);
+    let bottom = shot.line(c.y + c.height - 1);
+    let edge: String = bottom
+        .chars()
+        .skip(usize::from(c.x))
+        .take(usize::from(c.width))
+        .collect();
+    assert!(
+        edge.starts_with('╰')
+            && edge.ends_with('╯')
+            && edge.chars().skip(1).take(10).all(|ch| ch == '─'),
+        "{edge}"
+    );
+    let rows = rows_of(&shot, c);
+    assert!(rows.iter().any(|r| r.contains("Card number 0")));
+    assert!(
+        !rows.iter().any(|r| r.contains("Card number 7")),
+        "the rest do not fit"
+    );
+}
+
+#[test]
+fn the_busiest_of_a_kind_is_a_measured_one_even_when_the_last_has_no_measurement() {
+    let mut b = Build::new();
+    b.nodes(vec![
+        host(),
+        process(1, "init", 1.0),
+        nu(EntityKind::Gpu, "ga")
+            .text("name", "Idle Card")
+            .metric("gpu_usage_percent", Metric::f64(0.0)),
+        nu(EntityKind::Gpu, "gb").text("name", "Unknown Card"),
+        nu(EntityKind::Container, "ca")
+            .text("name", "idle-box")
+            .metric("cpu_usage_percent", Metric::f64(0.0)),
+        nu(EntityKind::Container, "cb").text("name", "unknown-box"),
+        nu(EntityKind::BlockDevice, "sda").metric("utilization_percent", Metric::f64(0.0)),
+        nu(EntityKind::BlockDevice, "sdb"),
+    ]);
+    let shot = world_of(b.g).draw(200, 50);
+    let gpu = rows_of(&shot, card(&shot, View::Gpu));
+    assert!(gpu[0].starts_with("0.0%"), "{gpu:#?}");
+    let containers = rows_of(&shot, card(&shot, View::Containers));
+    assert!(
+        containers.iter().any(|r| r.contains("top idle-box")),
+        "{containers:#?}"
+    );
+    let storage = rows_of(&shot, card(&shot, View::Storage));
+    assert!(
+        storage.iter().any(|r| r.contains("busiest sda 0.0%")),
+        "{storage:#?}"
+    );
+}
+
+#[test]
+fn swap_that_does_not_exist_is_not_a_percentage() {
+    let shot = machine(&[("swap_total_bytes", 0.0), ("swap_used_bytes", 0.0)]).draw(200, 50);
+    assert!(shot.has("swap N/A"), "{}", shot.text());
 }

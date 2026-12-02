@@ -819,3 +819,14 @@ fn sortable_headers_are_targets_exactly_over_their_column_and_not_over_the_gaps(
     let (px, _) = shot.at("PID");
     assert!(px >= pid.0.x && px + 3 <= pid.0.x + pid.0.width);
 }
+
+#[test]
+fn an_area_graph_colours_each_row_by_the_lane_of_its_middle() {
+    // Seven rows: the middles are 7 %, 21 %, 36 %, 50 %, 64 %, 79 % and 93 % of the height.
+    let area = Rect::new(0, 0, 1, 7);
+    let mut buf = Buffer::empty(area);
+    graph(&mut buf, area, &[Some(100.0)], 100.0, Fill::Lanes);
+    let colours: Vec<Color> = (0..7).rev().map(|y| buf[(0, y)].fg).collect();
+    use rtop_tui::theme::{BAD, GOOD, WARN};
+    assert_eq!(colours, [GOOD, GOOD, GOOD, WARN, WARN, WARN, BAD]);
+}

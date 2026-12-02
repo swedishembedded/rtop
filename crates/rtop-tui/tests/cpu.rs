@@ -122,6 +122,7 @@ fn full_cells_show_the_cpu_its_type_a_bar_the_load_and_the_clock() {
     let w = many(8);
     let shot = w.draw(100, 30);
     assert!(shot.line(1).starts_with("╭ Logical CPUs 8 "));
+    assert!(!shot.has(" rows "), "every row fits: no scroll note");
     // cpu0: performance core at 0 %, clock known.
     let l = shot.line(2);
     assert!(l.starts_with("│cpu0 P "), "{l}");
@@ -505,7 +506,7 @@ fn the_hottest_cpu_is_a_measured_one() {
     let mut b = Build::new();
     let mut v = vec![host()];
     for i in 0..60 {
-        v.push(if i % 3 == 0 {
+        v.push(if i % 3 == 0 || i == 59 {
             cpu(i, None, None)
         } else {
             cpu(i, Some(0.2), None)
@@ -521,4 +522,37 @@ fn the_hottest_cpu_is_a_measured_one() {
         .find(|l| l.contains("max cpu"))
         .unwrap();
     assert!(note.contains("0% ") && !note.contains('…'), "{note}");
+}
+
+#[test]
+fn a_grid_that_draws_nothing_leaves_the_table_state_alone() {
+    let w = many(4);
+    let g = &w.g;
+    w.s.location.table().viewport.set(7);
+    // Too small inside: the page size the table was given is kept.
+    for area in [Rect::new(0, 0, 2, 6), Rect::new(0, 0, 8, 2)] {
+        draw_with(20, 8, |f, hits| {
+            cpugrid::render(f, area, &Ctx::new(&w.s, g), 0, hits);
+        });
+        assert_eq!(w.s.location.table().viewport.get(), 7, "{area:?}");
+    }
+    // Without any CPU row too.
+    let mut none = world_of(SystemGraph::default());
+    none.keys("2");
+    none.s.location.table().viewport.set(7);
+    draw_with(40, 8, |f, hits| {
+        cpugrid::render(
+            f,
+            Rect::new(0, 0, 30, 6),
+            &Ctx::new(&none.s, &none.g),
+            0,
+            hits,
+        );
+    });
+    assert_eq!(none.s.location.table().viewport.get(), 7);
+    // With rows to show the page size is the rows on screen.
+    draw_with(40, 8, |f, hits| {
+        cpugrid::render(f, Rect::new(0, 0, 30, 6), &Ctx::new(&w.s, g), 0, hits);
+    });
+    assert_eq!(w.s.location.table().viewport.get(), 4);
 }

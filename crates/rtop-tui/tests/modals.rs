@@ -377,7 +377,7 @@ fn menu_entries_never_spill_outside_their_dialog_and_buttons_sit_at_fixed_offset
         for (cell, hit) in shot.hits.iter() {
             if matches!(hit, Hit::MenuItem(_)) {
                 assert!(
-                    cell.y >= r.y && cell.y + cell.height <= r.y + r.height,
+                    cell.y > r.y && cell.y + cell.height < r.y + r.height,
                     "{height}: {cell:?} outside {r:?}"
                 );
             }
