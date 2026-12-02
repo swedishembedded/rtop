@@ -9,7 +9,7 @@ use rtop_app::project::label_of;
 use rtop_app::view::{RowId, SortKey};
 use rtop_core::{EdgeKind, SystemGraph};
 
-use super::{edge_endpoints, edge_metric, node, num, num_pair, text};
+use super::{edge_endpoints, edge_metric, label, node, num, num_pair, text};
 use crate::fmt::{self, Fmt};
 use crate::theme;
 use crate::widgets::Column;
@@ -37,14 +37,9 @@ fn fabric<'g>(
 
 pub fn interfaces(g: &SystemGraph) -> Vec<Column<'_>> {
     vec![
-        Column::new("INTERFACE", 10, move |r, _, _| {
-            (
-                node(g, r).map_or("", |n| n.label()).to_owned(),
-                Style::default(),
-            )
-        })
-        .flex()
-        .sort(SortKey::Name),
+        Column::new("INTERFACE", 10, label(g, Style::default()))
+            .flex()
+            .sort(SortKey::Name),
         Column::new("STATE", 6, move |r, _, _| {
             let s = node(g, r)
                 .and_then(|n| n.text("operstate"))

@@ -8,21 +8,16 @@ use ratatui::style::{Modifier, Style};
 use rtop_app::view::{RowId, SortKey};
 use rtop_core::{CollectorState, Severity, SystemGraph};
 
-use super::{node, num};
+use super::{label, node, num};
 use crate::fmt::Fmt;
 use crate::theme;
 use crate::widgets::Column;
 
 pub fn firewall(g: &SystemGraph) -> Vec<Column<'_>> {
     vec![
-        Column::new("RULE", 20, move |r, _, _| {
-            (
-                node(g, r).map_or("", |n| n.label()).to_owned(),
-                Style::default(),
-            )
-        })
-        .flex()
-        .sort(SortKey::Name),
+        Column::new("RULE", 20, label(g, Style::default()))
+            .flex()
+            .sort(SortKey::Name),
         Column::new("CHAIN", 14, move |r, _, _| {
             let n = node(g, r);
             (

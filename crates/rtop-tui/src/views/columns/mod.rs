@@ -40,6 +40,14 @@ fn text<'g>(
     }
 }
 
+/// The row node's label.
+fn label<'g>(
+    g: &'g SystemGraph,
+    st: Style,
+) -> impl Fn(&RowId, usize, usize) -> (String, Style) + 'g {
+    move |r, _, _| (node(g, r).map_or("", |n| n.label()).to_owned(), st)
+}
+
 /// A right-aligned column of one metric of the row's node.
 fn num<'g>(
     g: &'g SystemGraph,
@@ -98,6 +106,19 @@ fn num_pair<'g>(
     .right()
 }
 
+/// Read and write rates of a process or workload.
+fn disk_io(g: &SystemGraph) -> Column<'_> {
+    num_pair(
+        g,
+        "DISK I/O",
+        10,
+        ("io_read_bytes_per_second", "io_write_bytes_per_second"),
+        Fmt::Rate,
+    )
+    .prio(5)
+    .sort(SortKey::Io)
+}
+
 pub fn processes<'g>(g: &'g SystemGraph, ncpu: f64) -> Vec<Column<'g>> {
     vec![
         Column::new("PID", 7, move |r, _, _| {
@@ -144,15 +165,7 @@ pub fn processes<'g>(g: &'g SystemGraph, ncpu: f64) -> Vec<Column<'g>> {
         num(g, "THR", 4, "threads", Fmt::Count)
             .prio(2)
             .sort(SortKey::Threads),
-        num_pair(
-            g,
-            "DISK I/O",
-            10,
-            ("io_read_bytes_per_second", "io_write_bytes_per_second"),
-            Fmt::Rate,
-        )
-        .prio(5)
-        .sort(SortKey::Io),
+        disk_io(g),
         num_pair(
             g,
             "NET",
@@ -326,12 +339,11 @@ fn edge_metric<'g>(
 
 pub fn workloads(g: &SystemGraph) -> Vec<Column<'_>> {
     vec![
-        Column::new("NAME", 16, move |r, _, _| {
-            (
-                node(g, r).map_or("", |n| n.label()).to_owned(),
-                Style::default().add_modifier(Modifier::BOLD),
-            )
-        })
+        Column::new(
+            "NAME",
+            16,
+            label(g, Style::default().add_modifier(Modifier::BOLD)),
+        )
         .flex()
         .sort(SortKey::Name),
         Column::new("STATE", 9, move |r, _, _| {
@@ -364,15 +376,7 @@ pub fn workloads(g: &SystemGraph) -> Vec<Column<'_>> {
         )
         .prio(5)
         .sort(SortKey::Net),
-        num_pair(
-            g,
-            "DISK I/O",
-            10,
-            ("io_read_bytes_per_second", "io_write_bytes_per_second"),
-            Fmt::Rate,
-        )
-        .prio(5)
-        .sort(SortKey::Io),
+        disk_io(g),
         num(g, "PIDS", 5, "pids_current", Fmt::Count).prio(1),
         Column::new("IMAGE / UNIT", 14, move |r, _, _| {
             (
@@ -389,14 +393,9 @@ pub fn workloads(g: &SystemGraph) -> Vec<Column<'_>> {
 
 pub fn sensors(g: &SystemGraph) -> Vec<Column<'_>> {
     vec![
-        Column::new("SENSOR", 20, move |r, _, _| {
-            (
-                node(g, r).map_or("", |n| n.label()).to_owned(),
-                Style::default(),
-            )
-        })
-        .flex()
-        .sort(SortKey::Name),
+        Column::new("SENSOR", 20, label(g, Style::default()))
+            .flex()
+            .sort(SortKey::Name),
         Column::new("KIND", 11, text(g, "sensor_kind")).prio(2),
         Column::new("VALUE", 10, move |r, _, _| {
             let Some(n) = node(g, r) else {
@@ -438,13 +437,7 @@ pub fn sensors(g: &SystemGraph) -> Vec<Column<'_>> {
 
 pub fn power(g: &SystemGraph) -> Vec<Column<'_>> {
     vec![
-        Column::new("SUPPLY", 8, move |r, _, _| {
-            (
-                node(g, r).map_or("", |n| n.label()).to_owned(),
-                Style::default(),
-            )
-        })
-        .sort(SortKey::Name),
+        Column::new("SUPPLY", 8, label(g, Style::default())).sort(SortKey::Name),
         Column::new("STATUS", 12, move |r, _, _| {
             let n = node(g, r);
             (
