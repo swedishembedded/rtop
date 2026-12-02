@@ -165,42 +165,13 @@ pub fn decode_report(line: &str) -> Result<Report, String> {
             .as_object()
             .into_iter()
             .flatten()
-            .filter_map(|(k, v)| {
-                let a = match v {
-                    Value::String(s) => Attr::Text(rtop_core::text::sanitize(s).into_owned()),
-                    Value::Bool(b) => Attr::Bool(*b),
-                    Value::Number(x) => match (x.as_u64(), x.as_i64()) {
-                        (Some(u), _) => Attr::UInt(u),
-                        (None, Some(i)) => Attr::Int(i),
-                        _ => return None,
-                    },
-                    _ => return None,
-                };
-                Some((static_attr(k)?, a))
-            })
+            .filter_map(|(k, v)| Some((static_attr(k)?, attr_of_json(v)?)))
             .collect();
         let metrics = n["metrics"]
             .as_object()
             .into_iter()
             .flatten()
-            .filter_map(|(k, v)| {
-                let m = match v {
-                    Value::Number(x) => match (x.as_u64(), x.as_i64(), x.as_f64()) {
-                        (Some(u), _, _) => Metric::u64(u),
-                        (None, Some(i), _) => Metric::i64(i),
-                        (_, _, Some(f)) => Metric::f64(f),
-                        _ => return None,
-                    },
-                    Value::Object(o) => Metric::unavailable(
-                        o.get("na")
-                            .and_then(Value::as_str)
-                            .and_then(Unavailable::parse)
-                            .unwrap_or(Unavailable::InvalidData),
-                    ),
-                    _ => Metric::unavailable(Unavailable::InvalidData),
-                };
-                Some((static_metric(k)?, m))
-            })
+            .filter_map(|(k, v)| Some((static_metric(k)?, metric_of_json(v)?)))
             .collect();
         nodes.push(RemoteNode {
             kind,
@@ -210,6 +181,39 @@ pub fn decode_report(line: &str) -> Result<Report, String> {
         });
     }
     Ok(Report { host, nodes })
+}
+
+/// [`attr_json`] read back; agent text is sanitised like any kernel text.
+fn attr_of_json(v: &Value) -> Option<Attr> {
+    Some(match v {
+        Value::String(s) => Attr::Text(rtop_core::text::sanitize(s).into_owned()),
+        Value::Bool(b) => Attr::Bool(*b),
+        Value::Number(x) => match (x.as_u64(), x.as_i64()) {
+            (Some(u), _) => Attr::UInt(u),
+            (None, Some(i)) => Attr::Int(i),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// [`metric_json`] read back: a number, or `{"na": reason}`.
+fn metric_of_json(v: &Value) -> Option<Metric> {
+    Some(match v {
+        Value::Number(x) => match (x.as_u64(), x.as_i64(), x.as_f64()) {
+            (Some(u), _, _) => Metric::u64(u),
+            (None, Some(i), _) => Metric::i64(i),
+            (_, _, Some(f)) => Metric::f64(f),
+            _ => return None,
+        },
+        Value::Object(o) => Metric::unavailable(
+            o.get("na")
+                .and_then(Value::as_str)
+                .and_then(Unavailable::parse)
+                .unwrap_or(Unavailable::InvalidData),
+        ),
+        _ => Metric::unavailable(Unavailable::InvalidData),
+    })
 }
 
 /// Writes agent lines for `graph` snapshots until the reader goes away.

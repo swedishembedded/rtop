@@ -68,8 +68,8 @@ unsafe_blocks = 0
 lines = 9000
 decisions = 355
 conditions = 416
-cyclomatic = 1196
-cognitive = 1027
+cyclomatic = 1200
+cognitive = 1019
 duplicate_tokens = 2176
 panics = 100
 unsafe_blocks = 0
@@ -259,15 +259,6 @@ nesting = 4
 statements = 24
 conditions = 1
 params = 2
-
-[[allow.function]]
-id = "rtop_collectors::cluster::wire::decode_report"
-cyclomatic = 18
-cognitive = 19
-nesting = 4
-statements = 19
-conditions = 1
-params = 1
 
 [[allow.function]]
 id = "rtop_collectors::cpu::<CpuCollector as Collector>::sample"
