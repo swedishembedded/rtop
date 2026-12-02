@@ -463,7 +463,7 @@ mod tests {
         );
         // A thermal zone with its own hwmon device is that hwmon sensor.
         fs.file("/sys/class/thermal/thermal_zone0/type", "acpitz\n");
-        fs.file("/sys/class/thermal/thermal_zone0/temp", "50000\n");
+        fs.file("/sys/class/thermal/thermal_zone0/temp", "50321\n");
         fs.file("/sys/class/thermal/thermal_zone1/temp", "99000\n");
         fs.dir("/sys/class/thermal/thermal_zone1/hwmon3");
         fs.file("/sys/class/thermal/cooling_device0/type", "fan\n");
@@ -493,10 +493,9 @@ mod tests {
             sensor(&g, "nct6798/curr1").metric("value").copied(),
             Some(Metric::unavailable(Unavailable::PermissionDenied))
         );
-        assert_eq!(
-            sensor(&g, "thermal/thermal_zone0").text("name"),
-            Some("acpitz")
-        );
+        let zone = sensor(&g, "thermal/thermal_zone0");
+        assert_eq!(zone.text("name"), Some("acpitz"));
+        assert_eq!(zone.f64("value"), Some(50.321), "millidegrees");
         assert!(
             g.node(&EntityId::new(EntityKind::Sensor, "thermal/thermal_zone1"))
                 .is_none()
@@ -505,6 +504,19 @@ mod tests {
         assert_eq!(h.f64("temperature_max_celsius"), Some(61.0));
         assert_eq!(h.text("hottest_sensor"), Some("coretemp#1 temp1"));
         assert_eq!(h.attr("on_battery"), None);
+    }
+
+    #[test]
+    fn of_equally_hot_sensors_the_first_is_named_hottest() {
+        let fs = MemoryKernelFs::new();
+        fs.file("/sys/class/hwmon/hwmon0/name", "chip\n");
+        for t in ["temp1", "temp2"] {
+            fs.file(&format!("/sys/class/hwmon/hwmon0/{t}_input"), "70000\n");
+        }
+        let mut c = SensorCollector::new(Env::simulated(Arc::new(fs), Arc::default()));
+        let g = sample(&mut c, 1);
+        let h = g.node(&EntityId::host()).unwrap();
+        assert_eq!(h.text("hottest_sensor"), Some("chip temp1"));
     }
 
     #[test]
@@ -556,6 +568,41 @@ mod tests {
             assert_eq!(value(&sample(&mut c, pass)), Some(40.0), "pass {pass}");
         }
         assert_eq!(value(&sample(&mut c, 5)), Some(41.0));
+    }
+
+    /// A clock that moves on by `step` every time it is read.
+    #[derive(Debug)]
+    struct Stepping {
+        ms: std::sync::atomic::AtomicU64,
+        step: u64,
+    }
+
+    impl rtop_core::Clock for Stepping {
+        fn now(&self) -> rtop_core::Timestamp {
+            let ms = self
+                .ms
+                .fetch_add(self.step, std::sync::atomic::Ordering::Relaxed);
+            rtop_core::Timestamp::from_millis(ms + self.step)
+        }
+    }
+
+    #[test]
+    fn a_read_taking_exactly_the_slow_threshold_is_not_slow() {
+        let fs = MemoryKernelFs::new();
+        fs.file("/sys/class/hwmon/hwmon0/name", "nvme\n");
+        fs.file("/sys/class/hwmon/hwmon0/temp1_input", "40000\n");
+        let fs = Arc::new(fs);
+        let mut env = Env::simulated(fs.clone(), Arc::default());
+        env.clock = Arc::new(Stepping {
+            ms: 0.into(),
+            step: SLOW_READ.as_millis() as u64,
+        });
+        let mut c = SensorCollector::new(env);
+        sample(&mut c, 1);
+        fs.file("/sys/class/hwmon/hwmon0/temp1_input", "41000\n");
+        // Read again on the next pass: it was not slow.
+        let g = sample(&mut c, 2);
+        assert_eq!(sensor(&g, "nvme/temp1").f64("value"), Some(41.0));
     }
 
     #[test]
