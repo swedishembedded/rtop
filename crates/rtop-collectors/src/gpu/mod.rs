@@ -308,116 +308,77 @@ impl GpuCollector {
 
     fn sysfs_devices(&mut self, ctx: &SampleContext, skip: &[String]) -> BTreeMap<String, Found> {
         let fs = self.env.fs.clone();
-        let fs = fs.as_ref();
-        let domains = crate::rapl::domains(fs);
-        let numbered = |dir: &str, prefix: &str| {
-            let mut v = fs.read_dir(dir).unwrap_or_default();
-            v.retain(|c| {
-                c.strip_prefix(prefix)
-                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            });
-            v.sort_by_key(|c| (c.len(), c.clone()));
-            v
-        };
-        // (sysfs directory of the PCI function, class interface, its entry)
-        let mut candidates = Vec::new();
-        for (class_dir, prefix, interface) in [
-            ("/sys/class/drm", "card", "drm"),
-            ("/sys/class/accel", "accel", "accel"),
-        ] {
-            for entry in numbered(class_dir, prefix) {
-                let dir = format!("{class_dir}/{entry}/device");
-                if let Ok(link) = fs.read_link(&dir) {
-                    let pci = link.rsplit('/').next().unwrap_or(&entry).to_owned();
-                    candidates.push((pci, dir, interface, entry));
-                }
-            }
-        }
-        let mut bus = fs.read_dir("/sys/bus/pci/devices").unwrap_or_default();
-        bus.sort();
-        for pci in bus {
-            let dir = format!("/sys/bus/pci/devices/{pci}");
-            if fs
-                .read_attr(&format!("{dir}/class"))
-                .is_ok_and(|c| pci::accelerator_class(&c))
-            {
-                candidates.push((pci, dir, "pci", String::new()));
-            }
-        }
+        let domains = crate::rapl::domains(fs.as_ref());
         let mut out = BTreeMap::new();
-        for (pci, dir, interface, entry) in candidates {
-            if skip.contains(&pci) || out.contains_key(&pci) {
-                continue;
+        for c in candidates(fs.as_ref()) {
+            if !skip.contains(&c.pci) && !out.contains_key(&c.pci) {
+                let found = self.describe(fs.as_ref(), ctx, &domains, &c);
+                out.insert(c.pci, found);
             }
-            let d = pci::Device::read(fs, dir, pci.clone());
-            let processing = fs
-                .read_attr(&format!("{}/class", d.dir))
-                .is_ok_and(|c| c.starts_with("0x12"));
-            let class = match (d.driver.as_str(), interface) {
-                ("intel_vpu" | "amdxdna", _) => "npu",
-                (_, "drm") => "gpu",
-                (_, "pci") if !processing => "gpu",
-                _ => "accelerator",
-            };
-            let mut node = pci::node(
-                fs,
-                &d,
-                class,
-                interface,
-                &mut self.names,
-                &mut self.rates,
-                ctx.now,
-            );
-            let mut engines = Vec::new();
-            drm::sample(fs, &mut node, &pci, &d.dir, &mut self.rates, ctx.now);
-            match d.driver.as_str() {
-                "i915" if interface == "drm" => {
-                    let i = intel::sample(
-                        fs,
-                        &mut node,
-                        &d,
-                        &entry,
-                        &domains,
-                        &mut self.rates,
-                        ctx.now,
-                    );
-                    engines = i.classes;
-                    let source = self.env.pmu.as_ref();
-                    self.pmus
-                        .entry(pci.clone())
-                        .or_insert_with(|| pmu::Pmu::open(fs, source, &pci, d.integrated()))
-                        .sample(&mut node, &pci, &mut self.rates, ctx.now);
-                }
-                "intel_vpu" => {
-                    npu::sample(fs, &mut node, &d, &domains, &mut self.rates, ctx.now);
-                }
-                _ => {}
-            }
-            if interface == "drm" {
-                node.push_attr("card", entry);
-            } else if interface == "accel" {
-                node.push_attr("accel_device", entry);
-            }
-            if !node.metrics.iter().any(|(k, _)| *k == "gpu_usage_percent") {
-                let reason = if d.driver.is_empty() || d.vendor_id == "0x10de" {
-                    Unavailable::Unsupported
-                } else {
-                    Unavailable::NotMeasurable
-                };
-                node.push_metric("gpu_usage_percent", Metric::unavailable(reason));
-            }
-            out.insert(
-                pci,
-                Found {
-                    node,
-                    vendor_id: d.vendor_id,
-                    engines,
-                },
-            );
         }
         // Counters of devices that went away.
         self.pmus.retain(|pci, _| out.contains_key(pci));
         out
+    }
+
+    /// The node of one device, with what its driver reports.
+    fn describe(
+        &mut self,
+        fs: &dyn KernelFs,
+        ctx: &SampleContext,
+        domains: &[crate::rapl::Domain],
+        c: &Candidate,
+    ) -> Found {
+        let d = pci::Device::read(fs, c.dir.clone(), c.pci.clone());
+        let class = class_of(fs, &d, c.interface);
+        let mut node = pci::node(
+            fs,
+            &d,
+            class,
+            c.interface,
+            &mut self.names,
+            &mut self.rates,
+            ctx.now,
+        );
+        let mut engines = Vec::new();
+        drm::sample(fs, &mut node, &c.pci, &d.dir, &mut self.rates, ctx.now);
+        match d.driver.as_str() {
+            "i915" if c.interface == "drm" => {
+                let i = intel::sample(
+                    fs,
+                    &mut node,
+                    &d,
+                    &c.entry,
+                    domains,
+                    &mut self.rates,
+                    ctx.now,
+                );
+                engines = i.classes;
+                let source = self.env.pmu.as_ref();
+                self.pmus
+                    .entry(c.pci.clone())
+                    .or_insert_with(|| pmu::Pmu::open(fs, source, &c.pci, d.integrated()))
+                    .sample(&mut node, &c.pci, &mut self.rates, ctx.now);
+            }
+            "intel_vpu" => npu::sample(fs, &mut node, &d, domains, &mut self.rates, ctx.now),
+            _ => {}
+        }
+        if let Some(attr) = c.entry_attr {
+            node.push_attr(attr, c.entry.clone());
+        }
+        if !node.metrics.iter().any(|(k, _)| *k == "gpu_usage_percent") {
+            let reason = if d.driver.is_empty() || d.vendor_id == "0x10de" {
+                Unavailable::Unsupported
+            } else {
+                Unavailable::NotMeasurable
+            };
+            node.push_metric("gpu_usage_percent", Metric::unavailable(reason));
+        }
+        Found {
+            node,
+            vendor_id: d.vendor_id,
+            engines,
+        }
     }
 }
 
@@ -428,4 +389,80 @@ fn identity_of(fs: &dyn KernelFs, p: u32) -> Option<ProcessIdentity> {
         pid: p,
         start_time_ticks: s.starttime,
     })
+}
+
+/// A device found in sysfs, before it is read.
+struct Candidate {
+    pci: String,
+    /// Its sysfs directory.
+    dir: String,
+    /// Where it was found: "drm", "accel" or "pci".
+    interface: &'static str,
+    /// Its class entry (`card0`, `accel0`) and the attribute naming it.
+    entry: String,
+    entry_attr: Option<&'static str>,
+}
+
+/// DRM cards and accel devices in number order, then PCI accelerators by
+/// address; a device can appear more than once (the first one counts).
+fn candidates(fs: &dyn KernelFs) -> Vec<Candidate> {
+    let numbered = |dir: &str, prefix: &str| {
+        let mut v = fs.read_dir(dir).unwrap_or_default();
+        v.retain(|c| {
+            c.strip_prefix(prefix)
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        });
+        v.sort_by_key(|c| (c.len(), c.clone()));
+        v
+    };
+    let mut out = Vec::new();
+    for (class_dir, prefix, interface, attr) in [
+        ("/sys/class/drm", "card", "drm", "card"),
+        ("/sys/class/accel", "accel", "accel", "accel_device"),
+    ] {
+        for entry in numbered(class_dir, prefix) {
+            let dir = format!("{class_dir}/{entry}/device");
+            if let Ok(link) = fs.read_link(&dir) {
+                out.push(Candidate {
+                    pci: link.rsplit('/').next().unwrap_or(&entry).to_owned(),
+                    dir,
+                    interface,
+                    entry,
+                    entry_attr: Some(attr),
+                });
+            }
+        }
+    }
+    let mut bus = fs.read_dir("/sys/bus/pci/devices").unwrap_or_default();
+    bus.sort();
+    for pci in bus {
+        let dir = format!("/sys/bus/pci/devices/{pci}");
+        if fs
+            .read_attr(&format!("{dir}/class"))
+            .is_ok_and(|c| pci::accelerator_class(&c))
+        {
+            out.push(Candidate {
+                pci,
+                dir,
+                interface: "pci",
+                entry: String::new(),
+                entry_attr: None,
+            });
+        }
+    }
+    out
+}
+
+/// "npu" for the NPU drivers, "gpu" for DRM cards and display-class PCI
+/// devices, "accelerator" for the rest.
+fn class_of(fs: &dyn KernelFs, d: &pci::Device, interface: &str) -> &'static str {
+    let processing = fs
+        .read_attr(&format!("{}/class", d.dir))
+        .is_ok_and(|c| c.starts_with("0x12"));
+    match (d.driver.as_str(), interface) {
+        ("intel_vpu" | "amdxdna", _) => "npu",
+        (_, "drm") => "gpu",
+        (_, "pci") if !processing => "gpu",
+        _ => "accelerator",
+    }
 }

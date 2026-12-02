@@ -396,6 +396,55 @@ fn an_accelerator_without_a_driver_is_still_listed() {
 }
 
 #[test]
+fn devices_seen_only_on_the_pci_bus_are_classed_by_their_pci_class() {
+    let fs = machine();
+    // An Intel display device whose DRM card is not there, and an NVIDIA
+    // one without NVML: GPUs, with usage not measurable and unsupported.
+    pci_device(&fs, "", "0000:06:00.0", "0x56a0", "0x030000", "i915");
+    pci_device(&fs, "", "0000:08:00.0", "0x2330", "0x030200", "nvidia");
+    fs.file("/sys/bus/pci/devices/0000:08:00.0/vendor", "0x10de\n");
+    // Other measurements do not stand in for the usage.
+    fs.file(
+        "/sys/bus/pci/devices/0000:08:00.0/aer_dev_fatal",
+        "TOTAL_ERR_FATAL 0\n",
+    );
+    // A connector is not a card, whatever it links to.
+    fs.link("/sys/class/drm/card0-DP-1/device", "../../../0000:07:00.0");
+    pci_device(&fs, "", "0000:07:00.0", "0x1234", "0x038000", "");
+    fs.file("/sys/bus/pci/devices/0000:07:00.0/class", "0x058000\n");
+    let g = run(fs, false, |e| e.pmu = Arc::new(FakePmu));
+    let intel = node(&g, "0000:06:00.0");
+    assert_eq!(intel.text("class"), Some("gpu"));
+    assert_eq!(na(intel, "gpu_usage_percent"), Unavailable::NotMeasurable);
+    assert_eq!(
+        intel.metric("gt0_awake_percent"),
+        None,
+        "no GT without its card"
+    );
+    assert_eq!(
+        intel.metric("interrupts_per_second"),
+        None,
+        "no PMU without its card"
+    );
+    assert_eq!(intel.text("card"), None);
+    let nvidia = node(&g, "0000:08:00.0");
+    assert_eq!(nvidia.text("class"), Some("gpu"));
+    assert_eq!(na(nvidia, "gpu_usage_percent"), Unavailable::Unsupported);
+    assert!(g.node(&gpu_id("0000:07:00.0")).is_none());
+}
+
+#[test]
+fn an_integrated_gpu_without_its_card_gets_no_intel_counters() {
+    let fs = machine();
+    fs.remove(CARD);
+    let g = run(fs, false, |e| e.pmu = Arc::new(FakePmu));
+    let n = node(&g, IGPU);
+    assert_eq!(n.text("class"), Some("gpu"));
+    assert_eq!(n.metric("interrupts_per_second"), None);
+    assert_eq!(n.text("pmu"), None);
+}
+
+#[test]
 fn a_suspended_device_is_not_woken_for_its_link_state() {
     let fs = machine();
     let dev = "/sys/class/accel/accel0/device";
