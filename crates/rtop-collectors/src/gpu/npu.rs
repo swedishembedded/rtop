@@ -53,7 +53,7 @@ pub fn sample(
         n.push_metric("memory_used_bytes", Metric::u64(v));
     }
     if let Ok(v) = fs.read_attr(&format!("{}/sched_mode", d.dir)) {
-        n.push_attr("scheduler_mode", rtop_core::text::sanitize(&v).into_owned());
+        n.push_text("scheduler_mode", &v);
     }
     // The driver exposes no energy counter or sensor of the NPU's own.
     n.push_metric("power_w", Metric::unavailable(Unavailable::Unsupported));

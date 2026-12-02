@@ -254,6 +254,11 @@ impl NodeUpdate {
     pub fn push_attr(&mut self, key: &'static str, value: impl Into<Attr>) {
         self.attrs.push((key, value.into()));
     }
+
+    /// [`NodeUpdate::text`] on an update held by reference.
+    pub fn push_text(&mut self, key: &'static str, value: &str) {
+        self.push_attr(key, sanitize(value).into_owned());
+    }
 }
 
 /// An edge observation.
@@ -896,6 +901,19 @@ impl SystemGraph {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn text_attributes_never_carry_terminal_escapes() {
+        let mut n = NodeUpdate::new(EntityKind::Host, EntityId::host()).text("a", "x\x1b[2Jy");
+        n.push_text("b", "x\x1b[2Jy");
+        assert_eq!(
+            n.attrs,
+            [
+                ("a", Attr::from("x\\x1b[2Jy")),
+                ("b", Attr::from("x\\x1b[2Jy"))
+            ]
+        );
+    }
 
     #[test]
     fn nodes_and_edges_remember_when_they_were_first_and_last_seen() {
