@@ -65,11 +65,11 @@ panics = 23
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9000
-decisions = 355
-conditions = 416
-cyclomatic = 1200
-cognitive = 1019
+lines = 8995
+decisions = 354
+conditions = 415
+cyclomatic = 1203
+cognitive = 1012
 duplicate_tokens = 2176
 panics = 100
 unsafe_blocks = 0
@@ -286,15 +286,6 @@ nesting = 2
 statements = 32
 conditions = 2
 params = 3
-
-[[allow.function]]
-id = "rtop_collectors::gpu::fdinfo::scan"
-cyclomatic = 11
-cognitive = 18
-nesting = 4
-statements = 32
-conditions = 1
-params = 4
 
 [[allow.function]]
 id = "rtop_collectors::gpu::intel::sample"

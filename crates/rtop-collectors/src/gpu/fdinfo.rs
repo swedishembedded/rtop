@@ -261,6 +261,26 @@ fn busy_since(c: &DrmClient, rates: &mut RateTracker<(String, String)>, now: Tim
 
 /// Walks the descriptors of every process, counting each client once.
 /// Devices in `skip` account for their processes themselves.
+/// The DRM client descriptor `fd` of `pid` opens, with the device it
+/// belongs to; `None` for any other descriptor.
+fn client(fs: &dyn KernelFs, pid: u32, fd: &str) -> Option<DrmClient> {
+    let link = fs.read_link(&format!("/proc/{pid}/fd/{fd}")).ok()?;
+    let (class, node) = device_node(&link)?;
+    let text = fs
+        .read_string(&format!("/proc/{pid}/fdinfo/{fd}"), SMALL)
+        .ok()?;
+    let mut c = drm_fdinfo(&text)?;
+    // Devices off the PCI bus state no address: ask sysfs what the opened
+    // node belongs to.
+    if c.pdev.is_empty() {
+        let link = fs
+            .read_link(&format!("/sys/class/{class}/{node}/device"))
+            .ok()?;
+        c.pdev = link.rsplit('/').next().unwrap_or_default().to_owned();
+    }
+    Some(c)
+}
+
 pub fn scan(
     fs: &dyn KernelFs,
     rates: &mut RateTracker<(String, String)>,
@@ -287,31 +307,9 @@ pub fn scan(
         };
         let mut identity = None;
         for fd in fds {
-            let Some((class, node)) = fs
-                .read_link(&format!("/proc/{pid}/fd/{fd}"))
-                .ok()
-                .and_then(|l| device_node(&l))
-            else {
+            let Some(c) = client(fs, pid, &fd).filter(|c| !skip.contains(&c.pdev)) else {
                 continue;
             };
-            let Some(mut c) = fs
-                .read_string(&format!("/proc/{pid}/fdinfo/{fd}"), SMALL)
-                .ok()
-                .and_then(|t| drm_fdinfo(&t))
-            else {
-                continue;
-            };
-            // Devices off the PCI bus state no address: ask sysfs what the
-            // opened node belongs to.
-            if c.pdev.is_empty() {
-                let Ok(link) = fs.read_link(&format!("/sys/class/{class}/{node}/device")) else {
-                    continue;
-                };
-                c.pdev = link.rsplit('/').next().unwrap_or_default().to_owned();
-            }
-            if skip.contains(&c.pdev) {
-                continue;
-            }
             let Some(id) = identity.or_else(|| identity_of(fs, pid, &mut Vec::new())) else {
                 break;
             };
