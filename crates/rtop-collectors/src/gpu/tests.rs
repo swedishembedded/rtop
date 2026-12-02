@@ -19,16 +19,28 @@ use rtop_linux::nvml::{
 struct FakeNvml {
     process_requests: Arc<AtomicU32>,
     fail: Option<String>,
+    /// The whole sample fails with this.
+    sample_error: Option<String>,
+    /// The device reports this error next to its readings.
+    device_error: Option<String>,
 }
 
 #[derive(Debug)]
-struct FakeSession(Arc<AtomicU32>);
+struct FakeSession {
+    requests: Arc<AtomicU32>,
+    sample_error: Option<String>,
+    device_error: Option<String>,
+}
 
 impl NvidiaProvider for FakeNvml {
     fn open(&self) -> Result<Box<dyn NvidiaSession>, String> {
         match &self.fail {
             Some(e) => Err(e.clone()),
-            None => Ok(Box::new(FakeSession(self.process_requests.clone()))),
+            None => Ok(Box::new(FakeSession {
+                requests: self.process_requests.clone(),
+                sample_error: self.sample_error.clone(),
+                device_error: self.device_error.clone(),
+            })),
         }
     }
 }
@@ -36,7 +48,10 @@ impl NvidiaProvider for FakeNvml {
 impl NvidiaSession for FakeSession {
     fn sample(&mut self, processes: bool) -> Result<NvidiaSample, String> {
         if processes {
-            self.0.fetch_add(1, Ordering::Relaxed);
+            self.requests.fetch_add(1, Ordering::Relaxed);
+        }
+        if let Some(e) = &self.sample_error {
+            return Err(e.clone());
         }
         Ok(NvidiaSample {
             system: Arc::new(NvidiaSystem {
@@ -65,6 +80,7 @@ impl NvidiaSession for FakeSession {
                 } else {
                     Vec::new()
                 },
+                error: self.device_error.clone(),
                 ..Default::default()
             }],
         })
@@ -302,6 +318,53 @@ fn missing_nvml_is_reported_only_with_an_nvidia_card() {
         })
         .unwrap();
     assert!(s.degraded.unwrap().contains("libnvidia-ml.so.1 not found"));
+}
+
+#[test]
+fn nvml_failures_are_reported_with_what_they_hit() {
+    let degraded_of = |nvml: FakeNvml| {
+        let fs = machine();
+        fs.link("/sys/class/drm/card0/device", "../../../0000:65:00.0");
+        let mut env = Env::simulated(fs, Arc::new(crate::Subscriptions::default()));
+        env.nvidia = Arc::new(nvml);
+        GpuCollector::new(env)
+            .sample(&SampleContext {
+                now: Timestamp::from_millis(1000),
+                sequence: 1,
+            })
+            .unwrap()
+            .degraded
+    };
+    assert_eq!(degraded_of(FakeNvml::default()), None);
+    assert_eq!(
+        degraded_of(FakeNvml {
+            sample_error: Some("driver/library version mismatch".into()),
+            ..Default::default()
+        })
+        .as_deref(),
+        Some("nvml: driver/library version mismatch")
+    );
+    assert_eq!(
+        degraded_of(FakeNvml {
+            device_error: Some("ECC counters unreadable".into()),
+            ..Default::default()
+        })
+        .as_deref(),
+        Some("nvml 0000:65:00.0: ECC counters unreadable")
+    );
+}
+
+#[test]
+fn only_numbered_class_entries_are_candidates() {
+    let fs = MemoryKernelFs::new();
+    for entry in ["card", "card0", "card1-DP-1", "cardx", "card10", "card2"] {
+        fs.link(
+            &format!("/sys/class/drm/{entry}/device"),
+            &format!("../../../0000:00:0{}.0", entry.len() % 10),
+        );
+    }
+    let entries: Vec<String> = candidates(&fs).into_iter().map(|c| c.entry).collect();
+    assert_eq!(entries, ["card0", "card2", "card10"]);
 }
 
 #[test]
