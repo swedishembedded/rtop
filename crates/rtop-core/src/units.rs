@@ -55,15 +55,20 @@ pub fn format_duration_secs(secs: f64) -> String {
     }
 }
 
-/// Parses `512`, `4k`, `1.5GiB`, `200MiB`, `10MB` into bytes. Decimal SI
-/// suffixes (kB, MB, GB) are accepted and mean powers of 1000.
-pub fn parse_size(s: &str) -> Option<f64> {
+/// A leading decimal number and the unit text after it.
+fn number_and_unit(s: &str) -> Option<(f64, &str)> {
     let s = s.trim();
     let split = s
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
         .unwrap_or(s.len());
-    let (num, suffix) = s.split_at(split);
-    let n: f64 = num.parse().ok()?;
+    let (num, unit) = s.split_at(split);
+    Some((num.parse().ok()?, unit))
+}
+
+/// Parses `512`, `4k`, `1.5GiB`, `200MiB`, `10MB` into bytes. Decimal SI
+/// suffixes (kB, MB, GB) are accepted and mean powers of 1000.
+pub fn parse_size(s: &str) -> Option<f64> {
+    let (n, suffix) = number_and_unit(s)?;
     let mult = match suffix.trim().to_ascii_lowercase().as_str() {
         "" | "b" => 1.0,
         "k" | "kib" => 1024.0,
@@ -81,12 +86,7 @@ pub fn parse_size(s: &str) -> Option<f64> {
 
 /// Parses `500ms`, `2s`, `1m`, `1h`, `1d` into seconds.
 pub fn parse_duration_secs(s: &str) -> Option<f64> {
-    let s = s.trim();
-    let split = s
-        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .unwrap_or(s.len());
-    let (num, suffix) = s.split_at(split);
-    let n: f64 = num.parse().ok()?;
+    let (n, suffix) = number_and_unit(s)?;
     let mult = match suffix {
         "ms" => 1e-3,
         "" | "s" => 1.0,
