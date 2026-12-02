@@ -101,8 +101,8 @@ why = "The reducer reads no clock: time arrives in events, so sessions replay."
 path = "crates/rtop-app/src/reducer/mod.rs"
 lines = 1338
 [[allow.large_file]]
-path = "crates/rtop-collectors/src/demo/mod.rs"
-lines = 1049
-[[allow.large_file]]
 path = "crates/rtop-core/src/graph.rs"
 lines = 894
+[[allow.large_file]]
+path = "crates/rtop-collectors/src/demo/mod.rs"
+lines = 839
