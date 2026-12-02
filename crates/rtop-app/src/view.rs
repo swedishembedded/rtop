@@ -92,6 +92,10 @@ impl View {
 
     pub fn parse(s: &str) -> Option<View> {
         let s = s.to_ascii_lowercase();
+        // Every title starts with the empty string: it names no view.
+        if s.is_empty() {
+            return None;
+        }
         if let Ok(d) = s.parse::<u32>() {
             return View::from_digit(d);
         }

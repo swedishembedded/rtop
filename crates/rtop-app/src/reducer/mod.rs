@@ -959,6 +959,7 @@ fn command_line(s: &mut AppState, g: &SystemGraph, line: &str, fx: &mut Vec<Effe
         }
         "view" | "v" => match View::parse(arg) {
             Some(v) => switch_view(s, g, v, fx),
+            None if arg.is_empty() => s.notice("Usage: :view <name or number>", true),
             None => s.notice(format!("Unknown view '{arg}'"), true),
         },
         "interval" => match arg.parse::<f64>() {

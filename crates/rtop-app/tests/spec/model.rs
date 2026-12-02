@@ -59,6 +59,7 @@ fn views_are_numbered_titled_and_found_by_name_or_digit() {
     assert_eq!(View::from_digit(10), None);
     assert_eq!(View::parse("10"), None);
     assert_eq!(View::parse("nonsense"), None);
+    assert_eq!(View::parse(""), None);
     // A prefix picks the first view that starts with it.
     assert_eq!(View::parse("c"), Some(View::Cpu));
     assert_eq!(View::parse("proc"), Some(View::Processes));

@@ -373,6 +373,15 @@ fn view_names_resolve_by_prefix_and_unknown_ones_are_reported() {
         t.command(&format!("view {arg}"));
         assert_eq!(t.s.location.view, want, "{arg}");
     }
+    // No view named: nothing happens but a hint.
+    t.s.notices.clear();
+    let before = t.s.location.view;
+    t.command("view");
+    assert_eq!(t.s.location.view, before);
+    assert_eq!(
+        notice(&t),
+        Some(("Usage: :view <name or number>".into(), true))
+    );
     for arg in ["x", "10", "99"] {
         t.s.notices.clear();
         t.command(&format!("view {arg}"));
