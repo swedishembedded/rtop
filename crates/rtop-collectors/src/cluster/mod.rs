@@ -896,6 +896,15 @@ mod tests {
                 .contains(&("power_w", Metric::unavailable(Unavailable::Unsupported)))
         );
         assert!(decode_report(r#"{"v":99,"host":"x","nodes":[]}"#).is_err());
+        // Only the kinds an agent reports are accepted; others are dropped.
+        let r = decode_report(&format!(
+            r#"{{"v":{PROTOCOL},"host":"x","nodes":[{{"kind":"process","key":"1"}},{{"kind":"host","key":"n9"}}]}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            r.nodes.iter().map(|n| n.kind).collect::<Vec<_>>(),
+            [EntityKind::Host]
+        );
     }
 
     /// One remote node whose agent delivers the lines a test sends, when
