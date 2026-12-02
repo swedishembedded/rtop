@@ -28,6 +28,13 @@ interfaces covered by semantic versioning are the command-line options, the
   unreliable (critical warning bit 5) was reported healthy; it is failing.
 - With native NVMe multipath, the controller's path devices were described
   as namespaces.
+- Opening an inspection from a view and then pressing the view's key
+  showed the view as first opened, losing its sort, filter and selection.
+- `:sort` with a key the table cannot use still applied an `asc`/`desc`
+  argument.
+- A backward search whose only match was the selected row did not say it
+  had wrapped, as a forward one does.
+- `:view` without a name opened the overview; it now shows its usage.
 
 ### Changed
 
