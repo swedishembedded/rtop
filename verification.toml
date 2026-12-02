@@ -60,7 +60,7 @@ decisions = 147
 conditions = 201
 cyclomatic = 667
 cognitive = 391
-duplicate_tokens = 736
+duplicate_tokens = 619
 panics = 22
 unsafe_blocks = 0
 
@@ -70,7 +70,7 @@ decisions = 354
 conditions = 415
 cyclomatic = 1203
 cognitive = 1012
-duplicate_tokens = 2176
+duplicate_tokens = 1138
 panics = 100
 unsafe_blocks = 0
 
@@ -100,7 +100,7 @@ decisions = 125
 conditions = 150
 cyclomatic = 743
 cognitive = 337
-duplicate_tokens = 1225
+duplicate_tokens = 1076
 panics = 126
 unsafe_blocks = 50
 
@@ -120,17 +120,17 @@ decisions = 220
 conditions = 265
 cyclomatic = 796
 cognitive = 650
-duplicate_tokens = 3204
+duplicate_tokens = 2913
 panics = 108
 unsafe_blocks = 2
 
 [totals.xtask]
-lines = 2681
+lines = 2684
 decisions = 127
 conditions = 164
-cyclomatic = 564
+cyclomatic = 566
 cognitive = 372
-duplicate_tokens = 347
+duplicate_tokens = 267
 panics = 31
 unsafe_blocks = 0
 

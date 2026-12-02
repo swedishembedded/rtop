@@ -72,6 +72,7 @@ pub struct Clone {
 /// run) and the clone pairs, largest first.
 pub fn find(bodies: &[(String, Vec<u32>)]) -> (HashMap<String, usize>, Vec<Clone>) {
     let mut first: HashMap<u64, (usize, usize)> = HashMap::new();
+    let mut previous: HashMap<u64, (usize, usize)> = HashMap::new();
     let mut covered: Vec<Vec<bool>> = bodies.iter().map(|(_, b)| vec![false; b.len()]).collect();
     let mut pairs: HashMap<(usize, usize), usize> = HashMap::new();
     for (f, (_, body)) in bodies.iter().enumerate() {
@@ -79,10 +80,15 @@ pub fn find(bodies: &[(String, Vec<u32>)]) -> (HashMap<String, usize>, Vec<Clone
             let key = w.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, t| {
                 (h ^ u64::from(*t)).wrapping_mul(0x0000_0100_0000_01b3)
             });
-            let (g, at) = *first.entry(key).or_insert((f, start));
-            // A run overlapping its own first occurrence is repetition, not a copy.
-            if g == f && start < at + WINDOW {
-                continue;
+            let (g, _) = *first.entry(key).or_insert((f, start));
+            // A function's own run overlapping where it last occurred is
+            // repetition (the rows of a table), not a copy. Functions are
+            // scanned in turn, so a run first seen in this one last occurred
+            // in it too.
+            match previous.insert(key, (f, start)) {
+                None => continue,
+                Some((_, at)) if g == f && start < at + WINDOW => continue,
+                Some(_) => {}
             }
             for c in &mut covered[f][start..start + WINDOW] {
                 if !*c {
@@ -141,5 +147,25 @@ mod tests {
         // The same text in two functions is one clone of its whole length.
         let (per_fn, _) = find(&bodies[..2]);
         assert_eq!(per_fn.values().sum::<usize>(), bodies[0].1.len());
+    }
+
+    #[test]
+    fn a_table_of_rows_is_repetition_but_its_copy_elsewhere_is_a_clone() {
+        let row = "p(1, 0, \"init\", \"/sbin/init\", 0, 0.1, 14, \"/init.scope\"),";
+        let table = format!("vec![{}]", row.repeat(12));
+        let body_of = |s: &str| body(s);
+        let (per_fn, _) = find(&[("t".to_owned(), body_of(&table))]);
+        assert!(per_fn.is_empty(), "{per_fn:?}");
+        let (per_fn, _) = find(&[
+            ("t".to_owned(), body_of(&table)),
+            ("u".to_owned(), body_of(&table)),
+        ]);
+        assert_eq!(per_fn.get("u"), Some(&body_of(&table).len()));
+        // A block written twice in one function, apart, is still a copy.
+        let block = "let total = items.iter().map(|x| x.size * 2).sum::<u64>(); if total > 10 { log(total); } let avg = total / items.len() as u64; store(avg, \"a\"); let rest = items.iter().filter(|x| x.size > 3).count();";
+        let apart = "while let Some(v) = q.pop() { if v.done() { break; } out.extend(v.children()); seen.insert(v.id()); } match out.len() { 0 => None, n => Some(n) }; let mut t = 0; for row in rows { t += row.bytes; }";
+        let twice = format!("{block} {apart} {block}");
+        let (per_fn, _) = find(&[("w".to_owned(), body_of(&twice))]);
+        assert!(per_fn.get("w").is_some_and(|n| *n >= WINDOW), "{per_fn:?}");
     }
 }
