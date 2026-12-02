@@ -676,11 +676,18 @@ mod tests {
             start: 100_000,
             ..proc(9)
         };
-        rig.proc(&p);
+        // A stat line cut off before the processor field.
+        let line = stat_line(&p);
+        let (comm, fields) = line.split_once(") ").unwrap();
+        let fields: Vec<&str> = fields.split(' ').collect();
+        rig.fs.file(
+            "/proc/9/stat",
+            format!("{comm}) {}\n", fields[..36].join(" ")),
+        );
         let g = rig.graph(1);
         let n = pnode(&g, &p);
         assert_eq!(n.text("cmdline"), Some(""));
-        for k in ["uid", "user", "cgroup", "kernel_thread"] {
+        for k in ["uid", "user", "cgroup", "kernel_thread", "last_cpu"] {
             assert!(n.attr(k).is_none(), "{k}");
         }
         assert_eq!(
@@ -1011,6 +1018,31 @@ mod tests {
         let g = rig.graph(4);
         assert_eq!(pnode(&g, &a).text("user"), Some("bob"));
         assert_eq!(pnode(&g, &b).text("user"), Some("zed"));
+    }
+
+    #[test]
+    fn a_full_user_table_stops_learning_names() {
+        let mut rig = Rig::new();
+        let p = proc(1);
+        rig.proc(&p);
+        rig.status(1, 1000, "");
+        rig.fs.file("/etc/passwd", "ann:x:1000:1000::/h:/sh\n");
+        rig.c
+            .users
+            .extend((0..MAX_USERS as u32).map(|i| (2_000_000 + i, String::new())));
+        let g = rig.graph(1);
+        assert_eq!(pnode(&g, &p).text("user"), Some("1000"));
+        assert_eq!(rig.c.users.len(), MAX_USERS);
+    }
+
+    #[test]
+    fn the_table_is_cut_at_the_process_limit() {
+        let mut rig = Rig::new();
+        for pid in 1..=MAX_PROCESSES as u32 + 10 {
+            rig.proc(&proc(pid));
+        }
+        let g = rig.graph(1);
+        assert_eq!(g.nodes_of(EntityKind::Process).count(), MAX_PROCESSES);
     }
 
     #[test]
