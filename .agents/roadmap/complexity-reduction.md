@@ -14,12 +14,13 @@ with a regression test.
 ## Measurement
 
 - MC/DC (`make verify/mcdc`): `rtop-actions`, `rtop-runtime`, `rtop-core`,
-  `rtop-export`, `rtop-linux` and `rtop-collectors` have no open condition
-  but what `verification/exceptions.toml` records, apart from two: the
-  success of `perf::open` (covered only where the host allows perf events)
-  and the helper-thread spawn failure in `filesystems` (needs the host to
-  refuse a thread). Next: `rtop-app` and `rtop-tui` from their own tests,
-  then `rtop`.
+  `rtop-export` and `rtop-linux` have no open condition but what
+  `verification/exceptions.toml` records, apart from the success of
+  `perf::open` (covered only where the host allows perf events).
+  `rtop-collectors` has 45 of 420 conditions open (sockets, docker,
+  sensors, processes, security, demo, storage noise filter, metric units,
+  GPU problem reporting). Then `rtop-app` and `rtop-tui` from their own
+  tests, then `rtop`.
 - Surviving mutants (`make verify/mutation CRATE=...`): the same crates are
   done, file by file as they changed; next `rtop-app`, `rtop-tui`, `rtop`.
 - Line, region and branch coverage with a pinned `cargo-llvm-cov`.
