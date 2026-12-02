@@ -19,6 +19,15 @@ interfaces covered by semantic versioning are the command-line options, the
 - With more than 1024 recorded series, history graphs lost a different
   series on every run; the least recently updated one is dropped, the same
   one every time.
+- The firewall's host-wide packet rates read 0 on the first sample and
+  after a rule's counters were reset; they are pending until a rule's rate
+  is known, as the storage and network totals are.
+- The direct reclaim rate counted throttled tasks
+  (`pgscan_direct_throttle`) as scanned pages.
+- An NVMe drive whose persistent memory region became read-only or
+  unreliable (critical warning bit 5) was reported healthy; it is failing.
+- With native NVMe multipath, the controller's path devices were described
+  as namespaces.
 
 ### Changed
 
