@@ -65,11 +65,11 @@ panics = 23
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9008
-decisions = 356
-conditions = 417
-cyclomatic = 1192
-cognitive = 1029
+lines = 9000
+decisions = 355
+conditions = 416
+cyclomatic = 1196
+cognitive = 1027
 duplicate_tokens = 2176
 panics = 100
 unsafe_blocks = 0
@@ -322,15 +322,6 @@ nesting = 2
 statements = 39
 conditions = 1
 params = 2
-
-[[allow.function]]
-id = "rtop_collectors::inspect::inspect"
-cyclomatic = 23
-cognitive = 18
-nesting = 3
-statements = 41
-conditions = 2
-params = 3
 
 [[allow.function]]
 id = "rtop_collectors::memory::<MemoryCollector as Collector>::sample"

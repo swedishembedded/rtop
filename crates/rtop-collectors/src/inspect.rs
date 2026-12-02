@@ -70,100 +70,13 @@ pub fn inspect(
         Err(e) => Err(e),
     };
     verify(fs)?;
-    let ticks = clock_ticks.max(1) as f64;
 
-    let mut threads = Vec::new();
-    let mut threads_truncated = false;
-    let mut buf = Vec::new();
-    let mut tids: Vec<u32> = fs
-        .read_dir(&format!("{base}/task"))
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|t| t.parse().ok())
-        .collect();
-    tids.sort_unstable();
-    for tid in tids {
-        if threads.len() >= MAX_THREADS {
-            threads_truncated = true;
-            break;
-        }
-        if fs
-            .read(&format!("{base}/task/{tid}/stat"), &mut buf, SMALL)
-            .is_err()
-        {
-            continue;
-        }
-        if let Some(st) = pid::stat(&buf) {
-            threads.push(ThreadInfo {
-                tid,
-                name: sanitize(&String::from_utf8_lossy(&st.comm)).into_owned(),
-                state: pid::state_name(st.state),
-                cpu_time_seconds: (st.utime + st.stime) as f64 / ticks,
-                last_cpu: st.processor,
-            });
-        }
-    }
-
-    let mut fds_truncated = false;
-    let fds = fs.read_dir(&format!("{base}/fd")).map(|names| {
-        let mut nums: Vec<u32> = names.iter().filter_map(|n| n.parse().ok()).collect();
-        nums.sort_unstable();
-        if nums.len() > MAX_FDS {
-            fds_truncated = true;
-            nums.truncate(MAX_FDS);
-        }
-        nums.into_iter()
-            .filter_map(|fd| {
-                let link = fs.read_link(&format!("{base}/fd/{fd}")).ok()?;
-                let target = sanitize(&link).into_owned();
-                Some(match pid::fd_target(&link) {
-                    FdTarget::Socket(ino) => FdInfo {
-                        fd,
-                        kind: "socket",
-                        target,
-                        socket_inode: Some(ino),
-                    },
-                    FdTarget::Pipe(_) => FdInfo {
-                        fd,
-                        kind: "pipe",
-                        target,
-                        socket_inode: None,
-                    },
-                    FdTarget::AnonInode(_) => FdInfo {
-                        fd,
-                        kind: "anon_inode",
-                        target,
-                        socket_inode: None,
-                    },
-                    FdTarget::Path(p) if p.starts_with("/dev/") => FdInfo {
-                        fd,
-                        kind: "device",
-                        target,
-                        socket_inode: None,
-                    },
-                    FdTarget::Path(_) => FdInfo {
-                        fd,
-                        kind: "file",
-                        target,
-                        socket_inode: None,
-                    },
-                })
-            })
-            .collect()
-    });
-
-    let limits = fs.read_string(&format!("{base}/limits"), SMALL).map(|t| {
-        t.lines()
-            .skip(1)
-            .filter_map(|l| {
-                // Columns are fixed-width: name (26), soft (21), hard (21), units.
-                let name = l.get(..26)?.trim().to_owned();
-                let soft = l.get(26..47)?.trim().to_owned();
-                let hard = l.get(47..68)?.trim().to_owned();
-                Some((name, soft, hard))
-            })
-            .collect()
-    });
+    let (threads, threads_truncated) = threads(fs, &base, clock_ticks);
+    let (fds, fds_truncated) = match descriptors(fs, &base) {
+        Ok((fds, truncated)) => (Ok(fds), truncated),
+        Err(e) => (Err(e), false),
+    };
+    let limits = limits(fs, &base);
 
     let mut namespaces = Vec::new();
     for ns in ["cgroup", "ipc", "mnt", "net", "pid", "time", "user", "uts"] {
@@ -200,6 +113,91 @@ pub fn inspect(
     // result never mixes two processes.
     verify(fs)?;
     Ok(detail)
+}
+
+/// The first MAX_THREADS threads by id, and whether there were more.
+fn threads(fs: &dyn KernelFs, base: &str, clock_ticks: u64) -> (Vec<ThreadInfo>, bool) {
+    let ticks = clock_ticks.max(1) as f64;
+    let mut tids: Vec<u32> = fs
+        .read_dir(&format!("{base}/task"))
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|t| t.parse().ok())
+        .collect();
+    tids.sort_unstable();
+    let mut threads = Vec::new();
+    let mut buf = Vec::new();
+    for tid in tids {
+        // Truncated only when a thread is left over after the bound.
+        if threads.len() >= MAX_THREADS {
+            return (threads, true);
+        }
+        if fs
+            .read(&format!("{base}/task/{tid}/stat"), &mut buf, SMALL)
+            .is_err()
+        {
+            continue;
+        }
+        if let Some(st) = pid::stat(&buf) {
+            threads.push(ThreadInfo {
+                tid,
+                name: sanitize(&String::from_utf8_lossy(&st.comm)).into_owned(),
+                state: pid::state_name(st.state),
+                cpu_time_seconds: (st.utime + st.stime) as f64 / ticks,
+                last_cpu: st.processor,
+            });
+        }
+    }
+    (threads, false)
+}
+
+/// The first MAX_FDS open descriptors by number, and whether there were
+/// more.
+fn descriptors(fs: &dyn KernelFs, base: &str) -> Result<(Vec<FdInfo>, bool), KernelError> {
+    let mut nums: Vec<u32> = fs
+        .read_dir(&format!("{base}/fd"))?
+        .iter()
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    nums.sort_unstable();
+    let truncated = nums.len() > MAX_FDS;
+    nums.truncate(MAX_FDS);
+    let fds = nums
+        .into_iter()
+        .filter_map(|fd| {
+            let link = fs.read_link(&format!("{base}/fd/{fd}")).ok()?;
+            let (kind, socket_inode) = match pid::fd_target(&link) {
+                FdTarget::Socket(ino) => ("socket", Some(ino)),
+                FdTarget::Pipe(_) => ("pipe", None),
+                FdTarget::AnonInode(_) => ("anon_inode", None),
+                FdTarget::Path(p) if p.starts_with("/dev/") => ("device", None),
+                FdTarget::Path(_) => ("file", None),
+            };
+            Some(FdInfo {
+                fd,
+                kind,
+                target: sanitize(&link).into_owned(),
+                socket_inode,
+            })
+        })
+        .collect();
+    Ok((fds, truncated))
+}
+
+/// The resource limits: name, soft and hard value.
+fn limits(fs: &dyn KernelFs, base: &str) -> Result<Vec<(String, String, String)>, KernelError> {
+    fs.read_string(&format!("{base}/limits"), SMALL).map(|t| {
+        t.lines()
+            .skip(1)
+            .filter_map(|l| {
+                // Columns are fixed-width: name (26), soft (21), hard (21), units.
+                let name = l.get(..26)?.trim().to_owned();
+                let soft = l.get(26..47)?.trim().to_owned();
+                let hard = l.get(47..68)?.trim().to_owned();
+                Some((name, soft, hard))
+            })
+            .collect()
+    })
 }
 
 #[cfg(test)]
