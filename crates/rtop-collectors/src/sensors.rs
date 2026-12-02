@@ -496,6 +496,32 @@ mod tests {
     }
 
     #[test]
+    fn discovery_is_bounded_and_repeated_every_thirty_passes() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        for chip in 0..MAX_SENSORS / 100 + 1 {
+            for i in 0..100 {
+                let input = format!("/sys/class/hwmon/hwmon{chip}/temp{i}_input");
+                fs.file(&input, "1000\n");
+            }
+        }
+        let mut c = SensorCollector::new(Env::simulated(fs.clone(), Arc::default()));
+        let count = |g: &SystemGraph| g.nodes_of(EntityKind::Sensor).count();
+        assert_eq!(count(&sample(&mut c, 1)), MAX_SENSORS);
+
+        let fs = Arc::new(MemoryKernelFs::new());
+        fs.file("/sys/class/hwmon/hwmon0/name", "chip\n");
+        fs.file("/sys/class/hwmon/hwmon0/temp1_input", "1000\n");
+        let mut c = SensorCollector::new(Env::simulated(fs.clone(), Arc::default()));
+        assert_eq!(count(&sample(&mut c, 1)), 1);
+        fs.file("/sys/class/hwmon/hwmon0/temp2_input", "2000\n");
+        for pass in 2..=u64::from(DISCOVERY_REFRESH) {
+            assert_eq!(count(&sample(&mut c, pass)), 1, "pass {pass}");
+        }
+        let pass = u64::from(DISCOVERY_REFRESH) + 1;
+        assert_eq!(count(&sample(&mut c, pass)), 2);
+    }
+
+    #[test]
     fn a_slow_sensor_is_read_every_fifth_pass() {
         let fs = MemoryKernelFs::new();
         fs.file("/sys/class/hwmon/hwmon0/name", "nvme\n");
@@ -549,8 +575,23 @@ mod tests {
         ] {
             fs.file(&format!("{ps}/BAT1/{f}"), format!("{v}\n"));
         }
+        // Discharging with nothing left, or with no draw: no time to report.
+        for (bat, energy, power) in [("BAT2", "0", "10000000"), ("BAT3", "1000000", "0")] {
+            for (f, v) in [
+                ("type", "Battery"),
+                ("status", "Discharging"),
+                ("energy_now", energy),
+                ("power_now", power),
+            ] {
+                fs.file(&format!("{ps}/{bat}/{f}"), format!("{v}\n"));
+            }
+        }
         fs.file(&format!("{ps}/AC/type"), "Mains\n");
         fs.file(&format!("{ps}/AC/online"), "0\n");
+        // A USB supply that does not say whether it is online; a supply of
+        // another kind is not listed.
+        fs.file(&format!("{ps}/usb0/type"), "USB\n");
+        fs.file(&format!("{ps}/ups0/type"), "UPS\n");
         fs.file(&format!("{ps}/hid-mouse/type"), "Battery\n");
         let mut c = SensorCollector::new(Env::simulated(Arc::new(fs), Arc::default()));
         let g = sample(&mut c, 1);
@@ -578,10 +619,13 @@ mod tests {
             (b1.f64("power_w"), b1.f64("health_percent")),
             (Some(6.0), Some(75.0))
         );
-        assert_eq!(
-            b1.metric("time_remaining_seconds").copied(),
-            Some(Metric::unavailable(Unavailable::NotMeasurable))
-        );
+        for b in ["BAT1", "BAT2", "BAT3"] {
+            assert_eq!(
+                bat(b).metric("time_remaining_seconds").copied(),
+                Some(Metric::unavailable(Unavailable::NotMeasurable)),
+                "{b}"
+            );
+        }
         assert_eq!(
             b1.metric("energy_now_wh").copied(),
             Some(Metric::unavailable(Unavailable::Unsupported))
@@ -592,6 +636,17 @@ mod tests {
         assert_eq!(
             (ac.text("supply_type"), ac.attr("online")),
             (Some("Mains"), Some(&rtop_core::Attr::Bool(false)))
+        );
+        let usb = g
+            .node(&EntityId::new(EntityKind::PowerSupply, "usb0"))
+            .unwrap();
+        assert_eq!(
+            (usb.text("supply_type"), usb.attr("online")),
+            (Some("USB"), None)
+        );
+        assert!(
+            g.node(&EntityId::new(EntityKind::PowerSupply, "ups0"))
+                .is_none()
         );
         // The last battery seen decides: the mouse's has no status.
         assert_eq!(
