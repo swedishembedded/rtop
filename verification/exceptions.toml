@@ -73,3 +73,27 @@ decision = "rtop_linux::disk_health::<DeviceHealth as DiskHealthSource>::ata#boo
 category = "hardware"
 reason = "The SMART RETURN STATUS sense bytes of a real ATA disk whose thresholds are or are not exceeded."
 evidence = "The health verdict from a known status is tested in the health collector (ata_verdicts_follow_the_drives_own_state)."
+
+[[exception]]
+decision = "rtop_collectors::demo::cluster::Lockstep::advance#if:6b6859dd"
+category = "defensive"
+reason = "The demo cluster stops waiting for an agent that never parks after a 30 s real-time bound; showing it takes a 30 s wait on a stuck agent, and the bound's clock is not injectable."
+evidence = "Lockstep tests park and advance agents step by step; the demo machine tests run the cluster in lockstep to completion."
+
+[[exception]]
+decision = "rtop_collectors::filesystems::FilesystemCollector::usage#if:389a6cad"
+category = "environment"
+reason = "The statvfs helper thread cannot be created: needs the host to refuse thread creation."
+evidence = "a_hung_server_is_reported_once_per_sample_and_queried_again_when_it_answers covers the timed-out result and the cleanup of stuck mounts."
+
+[[exception]]
+decision = "rtop_collectors::security::SecurityCollector::read_records#if:f77284e2"
+category = "environment"
+reason = "A live source whose kernel log opened: needs a readable /dev/kmsg, which test hosts and containers may lack, and Kmsg cannot be constructed outside rtop-linux."
+evidence = "A live source that failed to open stays closed (tested); record handling is tested through snapshots; rtop-linux reads the log through a pipe in kmsg::tests."
+
+[[exception]]
+decision = "rtop_collectors::security::SecurityCollector::read_records#if:0137500d"
+category = "environment"
+reason = "Reading an opened kernel log: needs a readable /dev/kmsg (see the exception above)."
+evidence = "As above: snapshot record handling and the pipe-backed kmsg reader tests."
