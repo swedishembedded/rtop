@@ -472,8 +472,16 @@ mod tests {
         )
         .unwrap();
         let m = analyze(&file, "c::m", "c/src/m.rs");
-        let outer = clones::normalize(quote::quote!({ let x = inner(2); x }));
-        let body = |id: &str| m.bodies.iter().find(|(i, _)| i == id).map(|(_, b)| b.clone());
+        let outer = clones::normalize(quote::quote!({
+            let x = inner(2);
+            x
+        }));
+        let body = |id: &str| {
+            m.bodies
+                .iter()
+                .find(|(i, _)| i == id)
+                .map(|(_, b)| b.clone())
+        };
         assert_eq!(body("c::m::outer"), Some(outer));
         assert!(body("c::m::outer::inner").is_some(), "{:?}", m.bodies);
     }
