@@ -289,6 +289,11 @@ impl World {
         self.refresh();
     }
 
+    /// Forgets every recorded series, so a test supplies exactly the ones it checks.
+    pub fn clear_history(&mut self) {
+        self.s.history = rtop_core::history::HistoryStore::new(1024, 240, 10, 360);
+    }
+
     pub fn refresh(&mut self) {
         self.ev(Event::GraphChanged);
     }

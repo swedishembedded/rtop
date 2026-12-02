@@ -651,6 +651,25 @@ fn a_long_table_scrolls_to_its_cursor_and_says_where_it_is() {
         "{}",
         shot.line(height - 2)
     );
+    // Moving back up scrolls only as far as needed to show the cursor.
+    w.keys("kkkkkkkkkk");
+    let shot = draw_table(&w, 40, height);
+    assert_eq!(w.s.location.table().offset.get(), 19);
+    assert!(
+        shot.line(height - 1).ends_with(" 20/30 ─╯"),
+        "{}",
+        shot.line(height - 1)
+    );
+    w.keys("kk");
+    draw_table(&w, 40, height);
+    assert_eq!(w.s.location.table().offset.get(), 17);
+    // A cursor still on screen leaves the view alone.
+    w.keys("jj");
+    draw_table(&w, 40, height);
+    assert_eq!(w.s.location.table().offset.get(), 17);
+    w.keys("gg");
+    draw_table(&w, 40, height);
+    assert_eq!(w.s.location.table().offset.get(), 0);
     // A note needs room: not in a table ten cells wide, nor when everything fits.
     assert!(!draw_table(&w, 12, height).line(height - 1).contains('/'));
     let shot = draw_table(&w, 40, 40);

@@ -402,3 +402,205 @@ fn a_border_next_to_an_empty_pane_is_not_draggable_and_keeps_the_default_split()
     assert_eq!(rects[0].height, 5);
     assert_eq!(rects[1].y, 5);
 }
+
+/// The `y` of the first row of `needle` and of the bottom border of the block it is in.
+fn block_rows(shot: &Shot, title: &str) -> (u16, u16) {
+    let (_, top) = shot.at(title);
+    let bottom = (top + 1..shot.height)
+        .find(|y| shot.line(*y).starts_with('╰'))
+        .unwrap();
+    (top, bottom)
+}
+
+#[test]
+fn a_summary_block_puts_its_graphs_in_the_right_half_from_70_columns_inside() {
+    let mut w = machine(&[]);
+    w.keys("3");
+    w.clear_history();
+    let host = EntityId::host();
+    w.history(
+        &host,
+        "memory_used_percent",
+        &[Some(100.0), Some(50.0), Some(25.0), Some(100.0)],
+    );
+    w.history(
+        &host,
+        "psi_memory_some_avg10",
+        &[Some(10.0), Some(20.0), Some(40.0)],
+    );
+    // 72 columns: 70 inside, text on the left half and the graphs from the 37th column.
+    let shot = w.draw(72, 40);
+    assert!(shot.has("used %"));
+    let (gx, ly) = shot.at("used %");
+    assert_eq!(
+        gx,
+        1 + 35 + 1,
+        "the graph column starts one cell after the text half"
+    );
+    let (top, bottom) = block_rows(&shot, "╭ Memory");
+    let inner = bottom - top - 1;
+    let each = inner / 2;
+    // The second graph starts `each` rows below the first, its label in the same column.
+    let (gx2, ly2) = shot.at("memory pressure");
+    assert_eq!((gx2, ly2), (gx, ly + each));
+    // The graph is drawn to the right edge of the block, newest sample last: 100 % fills its column.
+    let right = 71 - 1;
+    assert_eq!(shot.line(ly + 1).chars().nth(usize::from(right)), Some('█'));
+    assert_eq!(
+        shot.fg(right, ly + 1),
+        theme::BAD,
+        "100 % is in the red lane"
+    );
+    let bottom_row = ly + each;
+    assert_eq!(
+        shot.line(bottom_row - 1).chars().nth(usize::from(right)),
+        Some('█')
+    );
+    // Earlier samples: 50 % fills the bottom row and half the next, 25 % is six eighths of the bottom row.
+    assert_eq!(
+        shot.line(bottom_row - 1)
+            .chars()
+            .nth(usize::from(right) - 1),
+        Some('▆')
+    );
+    assert_eq!(
+        shot.line(bottom_row - 1)
+            .chars()
+            .nth(usize::from(right) - 2),
+        Some('█')
+    );
+    assert_eq!(
+        shot.line(bottom_row - 2)
+            .chars()
+            .nth(usize::from(right) - 2),
+        Some('▄')
+    );
+    // Below 70 columns inside there are no graphs and the text takes the whole width.
+    let narrow = w.draw(71, 40);
+    assert!(!narrow.has("used %") && !narrow.has("memory pressure"));
+    assert!(narrow.has("swap in 10.0/s"));
+}
+
+#[test]
+fn graphs_without_a_fixed_scale_follow_their_own_maximum() {
+    let mut w = machine(&[]);
+    w.keys("4");
+    w.clear_history();
+    let host = EntityId::host();
+    w.history(
+        &host,
+        "disk_read_bytes_per_second",
+        &[Some(10.0), Some(40.0), Some(20.0), Some(40.0)],
+    );
+    w.history(
+        &host,
+        "disk_write_bytes_per_second",
+        &[Some(0.0), Some(0.0), Some(0.0)],
+    );
+    let shot = w.draw(120, 40);
+    // The tallest sample reaches the top of its cell column and the others scale to it.
+    let text = shot.text();
+    assert!(text.contains('█'), "{text}");
+    assert!(
+        text.contains('▂') || text.contains('▃'),
+        "a quarter-height sample is drawn: {text}"
+    );
+    // A series of zeros draws nothing (and does not divide by zero).
+    assert!(shot.has("write"));
+}
+
+#[test]
+fn borders_are_two_cells_thick_and_sit_on_the_boundary_of_their_panes() {
+    use rtop_tui::hits::Axis;
+    let mut w = machine(&[]);
+    w.add(
+        vec![
+            nu(EntityKind::LogicalCpu, "0")
+                .attr("index", 0u64)
+                .metric("cpu_usage_percent", Metric::f64(1.0)),
+        ],
+        vec![],
+    );
+    // A stacked border (storage) and a side-by-side one (the scheduler beside the CPU grid).
+    for (keys, width, axis, id) in [
+        ("4", 120, Axis::Vertical, "storage.tables"),
+        ("2", 140, Axis::Horizontal, "cpu.scheduler"),
+    ] {
+        w.keys(keys);
+        let shot = w.draw(width, 40);
+        let sp = shot
+            .hits
+            .splitters()
+            .find(|s| s.id == rtop_app::SplitId(id))
+            .unwrap_or_else(|| panic!("{id}"));
+        assert_eq!(sp.axis, axis);
+        match axis {
+            Axis::Vertical => {
+                assert_eq!(
+                    (sp.line.x, sp.line.width, sp.line.height),
+                    (0, width, 2),
+                    "{id}"
+                );
+                assert_eq!(
+                    sp.line.y + 1,
+                    sp.boundary,
+                    "the second pane starts on the second line"
+                );
+                let below = shot.hits.panel_rect(rtop_app::Panel::Mounts).unwrap();
+                assert_eq!(below.y, sp.boundary);
+            }
+            Axis::Horizontal => {
+                assert_eq!(
+                    (sp.line.y, sp.line.width, sp.line.height),
+                    (1, 2, 10),
+                    "{id}"
+                );
+                assert_eq!(sp.line.x + 1, sp.boundary);
+                assert_eq!(sp.boundary, width - 46);
+            }
+        }
+        assert!(sp.start + sp.len > sp.boundary);
+        w.keys("0");
+    }
+}
+
+#[test]
+fn summary_heights_are_one_line_per_row_and_the_frame() {
+    // Memory: eight lines plus the frame, and no more than half the view.
+    let mut w = machine(&[]);
+    w.keys("3");
+    let shot = w.draw(160, 40);
+    let table = shot.hits.panel_rect(Panel::Processes).unwrap();
+    assert_eq!(
+        table.y,
+        1 + 10,
+        "header row, then a summary block of eight lines and its frame"
+    );
+    let tiny = w.draw(160, 14);
+    assert_eq!(
+        tiny.hits.panel_rect(Panel::Processes).unwrap().y,
+        1 + 6,
+        "half of the 12 rows, not fewer than five"
+    );
+    // Network: the summary needs its lines (three, or four with a fabric line) and the frame.
+    let mut n = machine(&[]);
+    n.keys("5");
+    assert_eq!(
+        n.draw(200, 40)
+            .hits
+            .panel_rect(Panel::Communication)
+            .unwrap()
+            .y,
+        1 + 5
+    );
+    let mut f = machine(&[("fabric_rx_bytes_per_second", 1.0)]);
+    f.keys("5");
+    assert_eq!(
+        f.draw(200, 40)
+            .hits
+            .panel_rect(Panel::Communication)
+            .unwrap()
+            .y,
+        1 + 6
+    );
+}
