@@ -203,15 +203,11 @@ pub fn panel(f: &mut Frame, area: Rect, c: &Ctx<'_>, n: &Node, hits: &mut HitMap
             false,
         ),
     );
-    if inner.height == 0 || inner.width == 0 {
-        return;
-    }
-    if !status.is_empty() {
-        let h = wrapped_rows(&status, inner.width).min(inner.height);
-        f.render_widget(status_text(status), Rect { height: h, ..inner });
-        inner.y += h;
-        inner.height -= h;
-    }
+    // The sections are drawn over the rows below the status.
+    let h = wrapped_rows(&status, inner.width).min(inner.height);
+    f.render_widget(status_text(status), inner);
+    inner.y += h;
+    inner.height -= h;
     let (columns, _, _) = flow(&sections, inner.width);
     let right = inner.x + inner.width;
     let mut x = inner.x;
@@ -254,7 +250,6 @@ pub fn panel(f: &mut Frame, area: Rect, c: &Ctx<'_>, n: &Node, hits: &mut HitMap
 /// the width they use. Sections are separated by a blank line.
 fn flow(sections: &[Section], width: u16) -> (Vec<Vec<usize>>, u16, u16) {
     let heights: Vec<u16> = sections.iter().map(Section::height).collect();
-    let total: u16 = heights.iter().sum::<u16>() + heights.len().saturating_sub(1) as u16;
     let tallest = heights.iter().copied().max().unwrap_or(0);
     let pack = |limit: u16| {
         let mut columns: Vec<Vec<usize>> = Vec::new();
@@ -283,11 +278,14 @@ fn flow(sections: &[Section], width: u16) -> (Vec<Vec<usize>>, u16, u16) {
             .unwrap_or(0);
         (columns, height, used)
     };
-    for limit in tallest..=total.max(tallest) {
+    // Taller columns are fewer and no wider, down to one column, the
+    // narrowest packing there is.
+    let mut limit = tallest;
+    loop {
         let packed = pack(limit);
-        if packed.2 <= width {
+        if packed.2 <= width || packed.0.len() <= 1 {
             return packed;
         }
+        limit += 1;
     }
-    pack(total.max(tallest))
 }
