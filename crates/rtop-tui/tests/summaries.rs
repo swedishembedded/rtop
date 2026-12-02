@@ -585,6 +585,14 @@ fn summary_heights_are_their_wrapped_rows_and_the_frame() {
     s.keys("8");
     let shot = s.draw(64, 40);
     assert!(shot.has("firewall configuration."), "{}", shot.text());
+    // Wrapping past its share of the view, a summary stops at it: half of
+    // the 28 rows of the security view, a third of 24 above two tables.
+    let (top, bottom) = block_rows(&s.draw(24, 30), "╭ Security");
+    assert_eq!(bottom - top + 1, 14);
+    let mut d = machine(&[]);
+    d.keys("4");
+    let (top, bottom) = block_rows(&d.draw(30, 26), "╭ Storage");
+    assert_eq!(bottom - top + 1, 8);
     // Memory: eight lines plus the frame, and no more than half the view.
     let mut w = machine(&[]);
     w.keys("3");

@@ -597,7 +597,7 @@ pub fn network(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
         ]),
     ]);
     let sum_h = if area.height >= 26 {
-        summary_rows(&lines, true, area.width).min(area.height / 2)
+        summary_rows(&lines, true, area.width)
     } else {
         0
     };
@@ -621,28 +621,26 @@ pub fn network(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
         c.s,
         hits,
     );
-    if sum_h > 0 {
-        summary_block(
-            f,
-            r[0],
-            "Network",
-            lines,
-            vec![
-                (
-                    "receive".into(),
-                    c.host_series("network_rx_bytes_per_second"),
-                    0.0,
-                    Fill::Solid(theme::GOOD),
-                ),
-                (
-                    "transmit".into(),
-                    c.host_series("network_tx_bytes_per_second"),
-                    0.0,
-                    Fill::Solid(theme::ACCENT),
-                ),
-            ],
-        );
-    }
+    summary_block(
+        f,
+        r[0],
+        "Network",
+        lines,
+        vec![
+            (
+                "receive".into(),
+                c.host_series("network_rx_bytes_per_second"),
+                0.0,
+                Fill::Solid(theme::GOOD),
+            ),
+            (
+                "transmit".into(),
+                c.host_series("network_tx_bytes_per_second"),
+                0.0,
+                Fill::Solid(theme::ACCENT),
+            ),
+        ],
+    );
     if wide {
         let mid = resizable(
             Axis::Horizontal,
@@ -742,9 +740,7 @@ pub fn security(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
         c.s,
         hits,
     );
-    if sum_h > 0 {
-        summary_block(f, r[0], "Security & telemetry health", lines, Vec::new());
-    }
+    summary_block(f, r[0], "Security & telemetry health", lines, Vec::new());
     panel_table(f, r[1], c, 0, hits);
     panel_table(f, r[2], c, 1, hits);
     panel_table(f, r[3], c, 2, hits);
