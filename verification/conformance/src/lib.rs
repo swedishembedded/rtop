@@ -95,6 +95,17 @@ pub fn via_macro(a: bool, b: bool) -> bool {
     both!(a, b)
 }
 
+/// An `||` group inside a let chain: each of its leaves is a condition.
+pub fn chain_or(o: Option<u8>, b: bool) -> u8 {
+    if let Some(x) = o
+        && (x > 3 || b)
+    {
+        1
+    } else {
+        0
+    }
+}
+
 /// A decision in the arguments of a standard expression macro is measured
 /// like any other.
 pub fn in_macro_args(a: bool, b: bool) -> String {
@@ -185,6 +196,11 @@ mod tests {
         assert_eq!(first_gap(&[1]), None);
         assert!(within(5u8, 1, 9) && !within(0.5f64, 1.0, 2.0) && !within(5i32, 1, 4));
         assert!(via_macro(true, true) && !via_macro(false, true));
+        assert_eq!(
+            [(None, true), (Some(5), false), (Some(1), false), (Some(1), true)]
+                .map(|(o, b)| chain_or(o, b)),
+            [0, 1, 0, 1]
+        );
         assert_eq!(in_macro_args(true, true), "a, b: both");
         assert_eq!(in_macro_args(true, false), "a, b: not both");
         assert_eq!(in_macro_args(false, true), "a, b: not both");

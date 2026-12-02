@@ -72,10 +72,11 @@ fn conditions(cond: Expr, m: &Ident) -> Expr {
             if matches!(c, Expr::Let(_)) {
                 parts.push(c);
                 parts.push(parse_quote!(#m.hit(#i)));
+                i += 1;
             } else {
-                parts.push(parse_quote!(#m.c(#i, #c)));
+                // An `||` group is one part with a condition per leaf.
+                parts.push(tree(c, m, &mut i));
             }
-            i += 1;
         }
         let mut it = parts.into_iter();
         let first = it.next().expect("a decision has a condition");
@@ -92,7 +93,10 @@ fn flatten_and(e: Expr) -> Vec<Expr> {
             v.extend(flatten_and(*b.right));
             v
         }
-        Expr::Paren(p) if decisions::is_logical_tree(&p.expr) => flatten_and(*p.expr),
+        // Only an `&&` group joins the chain; any other keeps its parentheses.
+        Expr::Paren(p) if matches!(&*p.expr, Expr::Binary(b) if matches!(b.op, syn::BinOp::And(_))) => {
+            flatten_and(*p.expr)
+        }
         e => vec![e],
     }
 }
@@ -223,6 +227,21 @@ mod tests {
             .collect();
         let n = instrument(&mut file, &sites);
         (print(&file), n, inv.decisions.len())
+    }
+
+    #[test]
+    fn an_or_group_in_a_let_chain_records_each_leaf_and_keeps_its_parentheses() {
+        let (out, n, total) = rewrite(
+            "fn f(o: Option<u8>, b: bool) -> bool {
+                if let Some(x) = o && (x > 3 || b) { true } else { false }
+            }",
+        );
+        assert_eq!((n, total), (1, 1));
+        syn::parse_file(&out).unwrap();
+        assert!(
+            out.contains("(__mcdc_1 . c (1u32 , x > 3) || __mcdc_1 . c (2u32 , b))"),
+            "{out}"
+        );
     }
 
     #[test]
