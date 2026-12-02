@@ -115,13 +115,13 @@ panics = 1
 unsafe_blocks = 0
 
 [totals.rtop-tui]
-lines = 5749
-decisions = 223
-conditions = 268
-cyclomatic = 796
-cognitive = 654
+lines = 5741
+decisions = 220
+conditions = 265
+cyclomatic = 792
+cognitive = 650
 duplicate_tokens = 3204
-panics = 105
+panics = 108
 unsafe_blocks = 2
 
 [totals.xtask]

@@ -9,7 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
-use rtop_app::keymap::{BINDINGS, describe};
+use rtop_app::keymap::{BINDINGS, Binding, describe};
 use rtop_app::reducer::filtered_signals;
 use rtop_app::state::Modal;
 use rtop_app::{AppState, Hit};
@@ -321,28 +321,21 @@ fn help(f: &mut Frame, area: Rect, scroll: usize, hits: &mut HitMap) {
         )),
         Line::from(""),
     ];
-    let mut group = "";
-    let half = inner.width as usize / 2;
-    let mut pending: Option<String> = None;
-    for b in BINDINGS {
-        if b.group != group {
-            if let Some(p) = pending.take() {
-                lines.push(Line::from(p));
-            }
-            group = b.group;
-            lines.push(Line::from(Span::styled(group.to_owned(), theme::accent())));
+    // Wide screens pair entries, the first cut and padded to half the width.
+    let (per_line, half, limit) = if inner.width >= 80 {
+        let half = inner.width as usize / 2;
+        (2, half, half)
+    } else {
+        (1, 0, usize::MAX)
+    };
+    let entry = |b: &Binding| format!("  {:<10} {}", describe(b.keys), b.help);
+    for group in BINDINGS.chunk_by(|a, b| a.group == b.group) {
+        lines.push(Line::from(Span::styled(group[0].group, theme::accent())));
+        for pair in group.chunks(per_line) {
+            let first = crate::fmt::truncate(&entry(&pair[0]), limit);
+            let rest: String = pair[1..].iter().map(entry).collect();
+            lines.push(Line::from(format!("{first:<half$}{rest}")));
         }
-        let entry = format!("  {:<10} {}", describe(b.keys), b.help);
-        match pending.take() {
-            None if inner.width >= 80 => {
-                pending = Some(format!("{:<half$}", crate::fmt::truncate(&entry, half)))
-            }
-            None => lines.push(Line::from(entry)),
-            Some(p) => lines.push(Line::from(format!("{p}{entry}"))),
-        }
-    }
-    if let Some(p) = pending {
-        lines.push(Line::from(p));
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled("Commands: :q  :help  :sort <key> [asc|desc]  :filter <expr>  :nofilter  :signal <name>  :view <name>  :tree  :emergency  :pause  :interval <factor>", theme::dim())));
