@@ -522,6 +522,20 @@ fn a_history_pane_with_graphs_sits_beside_the_sections_when_there_is_room() {
     // The graph column needs 24 cells beside the sections' 24: below 48 there is no pane.
     assert!(!with_history(n.clone()).draw(47, 60).has("History"));
     assert!(with_history(n.clone()).draw(48, 60).has("History"));
+    // Sections too wide to fit beside the pane scroll; the pane, frame included, keeps its 24 cells.
+    for width in [48, 60, 100] {
+        let shot = with_history(rich()).draw(width, 60);
+        let (hx, hy) = shot.at("╭ History");
+        let top: Vec<char> = shot.line(hy).chars().collect();
+        let right = (usize::from(hx)..top.len())
+            .find(|&x| top[x] == '╮')
+            .unwrap();
+        assert!(
+            right + 1 - usize::from(hx) >= 24,
+            "{width} columns:\n{}",
+            shot.text()
+        );
+    }
     // The border between sections and history is draggable.
     assert!(
         wide.hits
