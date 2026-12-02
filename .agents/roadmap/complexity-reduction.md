@@ -13,31 +13,29 @@ with a regression test.
 
 ## Measurement
 
-- MC/DC (`make verify/mcdc`): `rtop-actions`, `rtop-runtime`, `rtop-core`,
-  `rtop-export`, `rtop-linux`, `rtop-collectors`, `rtop-app` and `rtop` have no
-  open condition but what `verification/exceptions.toml` records, apart
-  from the success of `perf::open` (covered only where the host allows
-  perf events). Next: `rtop-tui` from its own tests.
-- Surviving mutants (`make verify/mutation CRATE=...`): the same crates,
-  file by file as they changed; next `rtop-tui`.
+- MC/DC (`make verify/mcdc`): every crate has no open condition but what
+  `verification/exceptions.toml` records, apart from the success of
+  `perf::open` (covered only where the host allows perf events).
+- Surviving mutants (`make verify/mutation CRATE=...`): every crate, file by
+  file as it changed; a whole-workspace run is still to be made.
 - Line, region and branch coverage with a pinned `cargo-llvm-cov`.
 
 ## Simplification, in hotspot order
 
 Ranked by `make verify/complexity`; re-rank after each change. Since v1.4.0
-the product has 8% fewer decisions, 11% fewer conditions, 17% lower
-cognitive complexity and 23% fewer duplicated tokens; lines are 2% fewer,
+the product has 12% fewer decisions, 15% fewer conditions, 21% lower
+cognitive complexity and 43% fewer duplicated tokens; lines are 2% fewer,
 so further gains must come from removing duplicated logic, not from
 splitting it.
 
 - Collector `sample` methods still in one piece: network, processes,
   storage (they share counter/rate and host-total handling), docker,
   security, cpu.
-- `rtop-app` reducer: `run` (cognitive 60), `mouse`, `key`, `modal_key`,
-  `command_line`, `insight::insights`; mouse input should reuse command
-  semantics instead of its own arms.
+- `rtop-app` reducer: `run` (cognitive 60), `mouse`, `key`,
+  `command_line`, `record_history`.
 - `rtop-linux` NVML: the `Fns` fields and the symbol names they resolve
   are written twice; `live` still reads each query in its own block.
-- `rtop-tui`: `widgets::table`; repeated summary layouts of the views.
-- `rtop-collectors` demo machine: its process and socket tables are data
-  the clone detector counts as duplicated logic.
+- `rtop-tui`: `widgets::table`; the column builders of the tables still
+  share cell shapes (an edge's endpoints, a styled text attribute).
+- `rtop-core` graph: `retract_nodes`/`retract_edges` and
+  `put_node`/`put_edge` repeat their bookkeeping per map.
