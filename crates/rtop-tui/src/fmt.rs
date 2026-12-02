@@ -161,7 +161,11 @@ mod tests {
     #[test]
     fn a_variation_selector_counts_in_the_truncated_width() {
         // U+FE0F widens the character before it to two cells.
-        for (s, w) in [("*\u{fe0f}", 1), ("*\u{fe0f}\u{ae}", 2), ("ab*\u{fe0f}cd", 4)] {
+        for (s, w) in [
+            ("*\u{fe0f}", 1),
+            ("*\u{fe0f}\u{ae}", 2),
+            ("ab*\u{fe0f}cd", 4),
+        ] {
             let t = truncate(s, w);
             assert!(t.width() <= w, "{s:?} in {w}: {t:?} is {} wide", t.width());
         }
