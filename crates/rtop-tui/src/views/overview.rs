@@ -57,25 +57,18 @@ fn card(f: &mut Frame, area: Rect, c: Card, hits: &mut HitMap) {
     ]);
     let inner = framed(f, area, panel(title, false));
     hits.push(area, Hit::Tab(c.view));
-    let mut y = inner.y;
+    // Head, graph and detail lines from the top; each part is drawn over
+    // the rows below the one before it.
     let head = Span::styled(
         c.value.clone(),
         Style::default()
             .fg(c.value_color)
             .add_modifier(Modifier::BOLD),
     );
-    f.render_widget(
-        Paragraph::new(Line::from(head)),
-        Rect {
-            y,
-            height: 1,
-            ..inner
-        },
-    );
-    y += 1;
-    let lines_needed = c.lines.len() as u16;
-    let graph_h = inner.height.saturating_sub(1 + lines_needed);
-    if graph_h > 0 && !c.series.is_empty() {
+    f.render_widget(Paragraph::new(Line::from(head)), inner);
+    let mut y = inner.y + 1;
+    let graph_h = inner.height.saturating_sub(1 + c.lines.len() as u16);
+    if !c.series.is_empty() {
         let max = if c.series_max > 0.0 {
             c.series_max
         } else {
@@ -98,20 +91,14 @@ fn card(f: &mut Frame, area: Rect, c: Card, hits: &mut HitMap) {
         );
         y += graph_h;
     }
-    for l in c.lines {
-        if y >= inner.y + inner.height {
-            break;
-        }
-        f.render_widget(
-            Paragraph::new(l),
-            Rect {
-                y,
-                height: 1,
-                ..inner
-            },
-        );
-        y += 1;
-    }
+    f.render_widget(
+        Paragraph::new(c.lines),
+        Rect {
+            y,
+            height: (inner.y + inner.height).saturating_sub(y),
+            ..inner
+        },
+    );
 }
 
 /// One line per accelerator of this machine: name, load and memory in use.
