@@ -8,7 +8,7 @@
 
 use std::fmt::Write;
 
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, Cell};
 use ratatui::style::{Color, Modifier};
 
 use crate::theme;
@@ -50,31 +50,55 @@ fn escape(s: &str, out: &mut String) {
     }
 }
 
+/// How a run of cells looks in the page.
+#[derive(Debug, PartialEq, Eq)]
+struct Look {
+    fg: String,
+    bg: String,
+    bold: bool,
+    underline: bool,
+}
+
+impl Look {
+    fn of(cell: &Cell) -> Look {
+        let (mut fg, mut bg) = (css(cell.fg, theme::TEXT), css(cell.bg, theme::BG));
+        if cell.modifier.contains(Modifier::REVERSED) {
+            std::mem::swap(&mut fg, &mut bg);
+        }
+        Look {
+            fg,
+            bg,
+            bold: cell.modifier.contains(Modifier::BOLD),
+            underline: cell.modifier.contains(Modifier::UNDERLINED),
+        }
+    }
+
+    /// `text` in this look, as one span.
+    fn write(&self, text: &str, body: &mut String) {
+        let _ = write!(
+            body,
+            "<span style=\"color:{};background:{}{}{}\">",
+            self.fg,
+            self.bg,
+            if self.bold { ";font-weight:700" } else { "" },
+            if self.underline {
+                ";text-decoration:underline"
+            } else {
+                ""
+            }
+        );
+        escape(text, body);
+        body.push_str("</span>");
+    }
+}
+
 /// `title` goes into `<title>`; the page is sized to the buffer.
 pub fn buffer_to_html(buf: &Buffer, title: &str) -> String {
     let area = buf.area;
     let mut body = String::new();
     for y in 0..area.height {
-        let mut run_style: Option<(String, String, bool, bool)> = None;
-        let mut run = String::new();
-        let flush =
-            |style: &Option<(String, String, bool, bool)>, run: &mut String, body: &mut String| {
-                if let Some((fg, bg, bold, ul)) = style {
-                    let _ = write!(
-                        body,
-                        "<span style=\"color:{fg};background:{bg}{}{}\">",
-                        if *bold { ";font-weight:700" } else { "" },
-                        if *ul {
-                            ";text-decoration:underline"
-                        } else {
-                            ""
-                        }
-                    );
-                    escape(run, body);
-                    body.push_str("</span>");
-                }
-                run.clear();
-            };
+        // Cells that look alike are one span.
+        let mut run: Option<(Look, String)> = None;
         let mut skip = 0;
         for x in 0..area.width {
             if skip > 0 {
@@ -83,28 +107,22 @@ pub fn buffer_to_html(buf: &Buffer, title: &str) -> String {
             }
             let cell = &buf[(area.x + x, area.y + y)];
             let sym = cell.symbol();
-            let w = unicode_width::UnicodeWidthStr::width(sym);
-            if w > 1 {
-                skip = w - 1;
+            // A wide character covers the cells after it.
+            skip = unicode_width::UnicodeWidthStr::width(sym).saturating_sub(1);
+            let sym = if sym.is_empty() { " " } else { sym };
+            let look = Look::of(cell);
+            match &mut run {
+                Some((l, text)) if *l == look => text.push_str(sym),
+                _ => {
+                    if let Some((l, text)) = run.replace((look, sym.to_owned())) {
+                        l.write(&text, &mut body);
+                    }
+                }
             }
-            let reversed = cell.modifier.contains(Modifier::REVERSED);
-            let (mut fg, mut bg) = (css(cell.fg, theme::TEXT), css(cell.bg, theme::BG));
-            if reversed {
-                std::mem::swap(&mut fg, &mut bg);
-            }
-            let style = Some((
-                fg,
-                bg,
-                cell.modifier.contains(Modifier::BOLD),
-                cell.modifier.contains(Modifier::UNDERLINED),
-            ));
-            if style != run_style {
-                flush(&run_style, &mut run, &mut body);
-                run_style = style;
-            }
-            run.push_str(if sym.is_empty() { " " } else { sym });
         }
-        flush(&run_style, &mut run, &mut body);
+        if let Some((l, text)) = run {
+            l.write(&text, &mut body);
+        }
         body.push('\n');
     }
     let mut t = String::new();
