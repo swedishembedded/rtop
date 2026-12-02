@@ -350,3 +350,55 @@ fn main() -> ExitCode {
     }
     interactive(&cli)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rtop_actions::{Outcome, ProcessController};
+    use rtop_core::ProcessIdentity;
+    use rtop_linux::KernelFs;
+
+    #[test]
+    fn durations_are_positive_and_at_most_an_hour() {
+        assert_eq!(parse_duration("500ms"), Ok(Duration::from_millis(500)));
+        assert_eq!(parse_duration("1h"), Ok(Duration::from_secs(3600)));
+        for refused in ["0s", "3601s", "2h", "forever", ""] {
+            assert!(parse_duration(refused).is_err(), "{refused:?}");
+        }
+    }
+
+    fn demo_target() -> (DemoController, ProcessIdentity) {
+        let machine = DemoMachine::new();
+        let pid = machine
+            .fs()
+            .read_dir("/proc")
+            .unwrap()
+            .iter()
+            .find_map(|e| e.parse::<u32>().ok())
+            .expect("the demo machine has processes");
+        let identity = machine.identity(pid).unwrap();
+        (DemoController(machine), identity)
+    }
+
+    #[test]
+    fn a_demo_process_that_is_gone_or_replaced_is_never_signalled() {
+        let (controller, target) = demo_target();
+        let stale = ProcessIdentity {
+            start_time_ticks: target.start_time_ticks + 1,
+            ..target
+        };
+        assert_eq!(controller.signal(stale, libc::SIGKILL), Outcome::Gone);
+        assert!(controller.0.identity(target.pid).is_some(), "left alone");
+        assert_eq!(controller.signal(target, libc::SIGTERM), Outcome::Exited);
+        assert_eq!(controller.signal(target, libc::SIGTERM), Outcome::Gone);
+    }
+
+    #[test]
+    fn only_terminating_signals_remove_a_demo_process() {
+        let (controller, target) = demo_target();
+        assert_eq!(controller.signal(target, libc::SIGSTOP), Outcome::Delivered);
+        assert!(controller.0.identity(target.pid).is_some());
+        assert_eq!(controller.signal(target, libc::SIGKILL), Outcome::Exited);
+        assert!(controller.0.identity(target.pid).is_none());
+    }
+}

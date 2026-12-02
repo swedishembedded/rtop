@@ -445,4 +445,120 @@ mod tests {
         assert_eq!(sleep_for(MS * 300, true, FRAME * 3), MS * 5);
         assert_eq!(sleep_for(MS * 50, true, Duration::ZERO), MS * 50);
     }
+
+    /// Polls `condition` until it holds, for at most ten seconds.
+    fn eventually(mut condition: impl FnMut() -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end {
+            if condition() {
+                return true;
+            }
+            std::thread::sleep(MS * 5);
+        }
+        false
+    }
+
+    fn target(pid: u32) -> Target {
+        Target {
+            identity: ProcessIdentity {
+                pid,
+                start_time_ticks: 1,
+            },
+            name: format!("p{pid}"),
+        }
+    }
+
+    #[derive(Debug)]
+    struct Delivering;
+
+    impl ProcessController for Delivering {
+        fn signal(&self, _: ProcessIdentity, _: i32) -> Outcome {
+            Outcome::Delivered
+        }
+    }
+
+    #[test]
+    fn every_target_of_a_request_is_signalled_and_reported() {
+        let (requests, results) = spawn_actions(Box::new(Delivering));
+        requests
+            .send((vec![target(7), target(8)], libc::SIGTERM, "SIGTERM"))
+            .unwrap();
+        let wait = Duration::from_secs(10);
+        for pid in [7, 8] {
+            let (t, name, outcome) = results.recv_timeout(wait).unwrap();
+            assert_eq!((t.identity.pid, name), (pid, "SIGTERM"));
+            assert_eq!(outcome, Outcome::Delivered);
+        }
+    }
+
+    #[test]
+    fn the_action_worker_ends_when_nobody_collects_its_results() {
+        let (requests, results) = spawn_actions(Box::new(Delivering));
+        drop(results);
+        requests
+            .send((vec![target(7)], libc::SIGTERM, "SIGTERM"))
+            .unwrap();
+        // The worker has gone once its request queue has no receiver.
+        assert!(eventually(|| requests
+            .try_send((Vec::new(), 0, ""))
+            .is_err_and(|e| e.is_disconnected())));
+    }
+
+    #[test]
+    fn the_inspector_reports_failures_and_ends_when_nobody_collects_results() {
+        let fs = rtop_collectors::demo::DemoMachine::new().fs();
+        let (requests, results) = spawn_inspector(fs.clone(), 100);
+        let missing = ProcessIdentity {
+            pid: u32::MAX,
+            start_time_ticks: 1,
+        };
+        requests.send(missing).unwrap();
+        let failed = results.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(failed, Err((id, _)) if id == missing));
+
+        drop(results);
+        let _ = requests.send(missing);
+        assert!(eventually(|| requests
+            .try_send(missing)
+            .is_err_and(|e| e.is_disconnected())));
+    }
+
+    #[test]
+    fn the_demo_clock_stops_ticking_once_asked_to_stop() {
+        let stopped = Arc::new(AtomicBool::new(true));
+        let ticks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = ticks.clone();
+        let rx = spawn_ticks(
+            Box::new(move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }),
+            stopped,
+        );
+        // The thread ends at once, dropping its sender, without a tick.
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(10)),
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected)
+        );
+        assert_eq!(ticks.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn the_demo_clock_ticks_once_a_second_until_stopped() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let ticks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = ticks.clone();
+        let rx = spawn_ticks(
+            Box::new(move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }),
+            stop.clone(),
+        );
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(()));
+        assert!(ticks.load(Ordering::Relaxed) >= 1);
+        stop.store(true, Ordering::Relaxed);
+        // The tick in flight completes; then the thread ends.
+        assert!(eventually(|| rx
+            .try_recv()
+            .is_err_and(|e| e.is_disconnected())));
+    }
 }
