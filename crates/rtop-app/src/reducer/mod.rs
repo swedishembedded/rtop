@@ -566,14 +566,16 @@ fn run_menu(
 
 // ----- commands ----------------------------------------------------------
 
-fn sort(s: &mut AppState, g: &SystemGraph, key: SortKey, toggle_same: bool) {
+/// Sorts the focused table by `key`; `false` (with a notice) when the
+/// table cannot be sorted by it.
+fn sort(s: &mut AppState, g: &SystemGraph, key: SortKey, toggle_same: bool) -> bool {
     let panel = s.location.table().panel;
     if !panel.sort_keys().contains(&key) {
         s.notice(
             format!("{} cannot be sorted by {}", panel.title(), key.label()),
             true,
         );
-        return;
+        return false;
     }
     let t = s.location.table_mut();
     if t.sort == key && toggle_same {
@@ -589,6 +591,7 @@ fn sort(s: &mut AppState, g: &SystemGraph, key: SortKey, toggle_same: bool) {
         );
     }
     refresh(s, g);
+    true
 }
 
 fn summary(g: &SystemGraph, id: &EntityId) -> String {
@@ -794,7 +797,9 @@ pub fn run(s: &mut AppState, g: &SystemGraph, cmd: Cmd, fx: &mut Vec<Effect>) {
             s.quit = true;
             fx.push(Effect::Quit);
         }
-        Cmd::Sort(k) => sort(s, g, k, false),
+        Cmd::Sort(k) => {
+            sort(s, g, k, false);
+        }
         Cmd::SortReverse => {
             let t = s.location.table_mut();
             t.descending = !t.descending;
@@ -925,7 +930,9 @@ fn command_line(s: &mut AppState, g: &SystemGraph, line: &str, fx: &mut Vec<Effe
             let mut a = arg.split_whitespace();
             match a.next().and_then(SortKey::parse) {
                 Some(k) => {
-                    sort(s, g, k, false);
+                    if !sort(s, g, k, false) {
+                        return;
+                    }
                     match a.next() {
                         Some("asc") => s.location.table_mut().descending = false,
                         Some("desc") => s.location.table_mut().descending = true,
@@ -1128,7 +1135,8 @@ fn modal_key(s: &mut AppState, g: &SystemGraph, modal: Modal, k: Key, fx: &mut V
         Modal::SortMenu { cursor } if k.code == Enter => {
             let keys = s.location.table().panel.sort_keys();
             let key = keys[cursor.min(keys.len() - 1)];
-            return sort(s, g, key, true);
+            sort(s, g, key, true);
+            return;
         }
         modal => modal,
     };

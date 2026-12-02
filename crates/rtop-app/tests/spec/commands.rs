@@ -239,6 +239,12 @@ fn a_sort_key_the_table_cannot_use_is_refused_with_the_reason() {
     assert!(t.s.location.table().descending, "sr reverses the order");
     t.keys("sr");
     assert!(!t.s.location.table().descending);
+    // A refused :sort changes nothing, its direction included.
+    t.command("sort cpu desc");
+    assert_eq!(
+        (t.s.location.table().sort, t.s.location.table().descending),
+        (SortKey::Name, false)
+    );
 }
 
 #[test]
