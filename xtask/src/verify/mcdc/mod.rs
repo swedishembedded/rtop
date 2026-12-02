@@ -154,9 +154,11 @@ pub fn run(root: &Path, work: &Path, test: &[&str]) -> Result<Vec<Outcome>> {
     for p in deps::packages(&tree)? {
         for root_file in ["src/lib.rs", "src/main.rs"].map(|f| p.dir.join(f)) {
             if root_file.exists() {
-                let mut text = std::fs::read_to_string(&root_file)
+                let text = std::fs::read_to_string(&root_file)
                     .map_err(|e| format!("{}: {e}", root_file.display()))?;
-                text.push_str(runtime::RUNTIME);
+                // A recorded Boolean is computed into a parenthesised
+                // value; the lint about it is noise in the copy.
+                let text = format!("#![allow(unused_parens)]\n{text}{}", runtime::RUNTIME);
                 std::fs::write(&root_file, text)
                     .map_err(|e| format!("{}: {e}", root_file.display()))?;
             }
