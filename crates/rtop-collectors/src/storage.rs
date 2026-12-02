@@ -546,10 +546,11 @@ mod tests {
         let mut rig = Rig::new();
         let rows = |n: u64| {
             [
-                "ram0", "loop0", "loop1", "sda", "sda1", "dm-0", "md0", "nvme0n1",
+                "ram0", "loop0", "loop1", "loop2", "sda", "sda1", "dm-0", "md0", "nvme0n1",
             ]
             .map(|name| Row {
                 reads: u64::from(name == "loop1"),
+                writes: u64::from(name == "loop2"),
                 sectors_read: n,
                 ..row(name)
             })
@@ -566,7 +567,9 @@ mod tests {
             .map(|n| n.label().to_owned())
             .collect();
         assert!(!names.iter().any(|n| n == "ram0" || n == "loop0"));
-        assert_eq!(names.len(), 6, "{names:?}");
+        // A loop device is kept once it has seen reads or writes.
+        assert_eq!(names.len(), 7, "{names:?}");
+        assert!(names.iter().any(|n| n == "loop1") && names.iter().any(|n| n == "loop2"));
         rig.stats(&rows(1000));
         let g = rig.sample(2);
         let h = g.node(&EntityId::host()).unwrap();
