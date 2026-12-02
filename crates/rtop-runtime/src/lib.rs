@@ -63,7 +63,99 @@ struct Worker {
     effective_interval: Duration,
 }
 
+/// Runs `collector` on a thread of its own: every request is one sample,
+/// whose completion goes to `done`. Returns where requests go, and whether
+/// the thread started.
+fn spawn_worker(
+    index: usize,
+    mut collector: Box<dyn Collector>,
+    desc: Descriptor,
+    done: Sender<Completion>,
+    clock: std::sync::Arc<dyn Clock>,
+) -> (Sender<SampleContext>, std::io::Result<()>) {
+    let (requests, incoming) = bounded::<SampleContext>(1);
+    let spawned = std::thread::Builder::new()
+        .name(format!("rtop-{}", desc.id))
+        .spawn(move || {
+            if desc.nice != 0 {
+                rtop_linux::sys::set_thread_nice(desc.nice);
+            }
+            for ctx in incoming {
+                let started = clock.now();
+                let result = collector.sample(&ctx);
+                let duration = clock.now().saturating_since(started);
+                let c = Completion {
+                    index,
+                    result,
+                    duration,
+                };
+                if done.send(c).is_err() {
+                    break;
+                }
+            }
+        });
+    (requests, spawned.map(drop))
+}
+
 impl Worker {
+    /// A worker whose thread started (or did not: `failure`) at `now`.
+    fn new(
+        desc: Descriptor,
+        requests: Sender<SampleContext>,
+        failure: Option<std::io::Error>,
+        now: Timestamp,
+    ) -> Worker {
+        let mut status = CollectorStatus::pending(desc.interval);
+        if let Some(e) = failure {
+            status.state = CollectorState::Unavailable;
+            status.detail = Some(format!("cannot start worker thread: {e}"));
+        }
+        Worker {
+            desc,
+            requests,
+            in_flight: None,
+            // Slow, infrequent collectors (disk health) usually augment
+            // entities other collectors create; let those exist first.
+            next_due: if desc.interval >= Duration::from_secs(30) {
+                now.plus(Duration::from_secs(2))
+            } else {
+                now
+            },
+            status,
+            enabled: true,
+            sequence: 0,
+            consecutive_failures: 0,
+            effective_interval: desc.interval,
+        }
+    }
+
+    /// A worker still sampling since `sent`: blocked once past its timeout;
+    /// a deadline it misses meanwhile is counted, not queued.
+    fn still_busy(&mut self, sent: Timestamp, now: Timestamp, scale: f64, graph: &mut SystemGraph) {
+        let waited = now.saturating_since(sent);
+        if waited > self.desc.timeout && self.status.state != CollectorState::Blocked {
+            self.block(format!("no answer for {:.1} s", waited.as_secs_f64()));
+            graph.set_collector_status(self.desc.id, self.status.clone());
+        }
+        if now >= self.next_due {
+            self.status.missed_deadlines += 1;
+            self.next_due = now.plus(self.interval(scale));
+        }
+    }
+
+    /// Asks for the next sample.
+    fn request(&mut self, now: Timestamp, scale: f64) {
+        self.sequence += 1;
+        let ctx = SampleContext {
+            now,
+            sequence: self.sequence,
+        };
+        if self.requests.try_send(ctx).is_ok() {
+            self.in_flight = Some(now);
+        }
+        self.next_due = now.plus(self.interval(scale));
+    }
+
     fn interval(&self, scale: f64) -> Duration {
         self.effective_interval.mul_f64(scale)
     }
@@ -112,57 +204,16 @@ impl Runtime {
     pub fn start(collectors: Vec<Box<dyn Collector>>, clock: std::sync::Arc<dyn Clock>) -> Self {
         let (done_tx, done_rx) = bounded::<Completion>(collectors.len().max(1));
         let now = clock.now();
-        let mut workers = Vec::with_capacity(collectors.len());
-        for (index, mut collector) in collectors.into_iter().enumerate() {
-            let desc = collector.descriptor();
-            let (req_tx, req_rx) = bounded::<SampleContext>(1);
-            let done = done_tx.clone();
-            let worker_clock = clock.clone();
-            let spawned = std::thread::Builder::new()
-                .name(format!("rtop-{}", desc.id))
-                .spawn(move || {
-                    if desc.nice != 0 {
-                        rtop_linux::sys::set_thread_nice(desc.nice);
-                    }
-                    for ctx in req_rx {
-                        let started = worker_clock.now();
-                        let result = collector.sample(&ctx);
-                        let duration = worker_clock.now().saturating_since(started);
-                        if done
-                            .send(Completion {
-                                index,
-                                result,
-                                duration,
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                });
-            let mut status = CollectorStatus::pending(desc.interval);
-            if let Err(e) = spawned {
-                status.state = CollectorState::Unavailable;
-                status.detail = Some(format!("cannot start worker thread: {e}"));
-            }
-            workers.push(Worker {
-                desc,
-                requests: req_tx,
-                in_flight: None,
-                // Slow, infrequent collectors (disk health) usually augment
-                // entities other collectors create; let those exist first.
-                next_due: if desc.interval >= Duration::from_secs(30) {
-                    now.plus(Duration::from_secs(2))
-                } else {
-                    now
-                },
-                status,
-                enabled: true,
-                sequence: 0,
-                consecutive_failures: 0,
-                effective_interval: desc.interval,
-            });
-        }
+        let workers = collectors
+            .into_iter()
+            .enumerate()
+            .map(|(index, collector)| {
+                let desc = collector.descriptor();
+                let (requests, spawned) =
+                    spawn_worker(index, collector, desc, done_tx.clone(), clock.clone());
+                Worker::new(desc, requests, spawned.err(), now)
+            })
+            .collect();
         Runtime {
             workers,
             completions: done_rx,
@@ -222,31 +273,11 @@ impl Runtime {
         let now = self.clock.now();
         let scale = self.interval_scale;
         for w in &mut self.workers {
-            if let Some(sent) = w.in_flight {
-                let waited = now.saturating_since(sent);
-                if waited > w.desc.timeout && w.status.state != CollectorState::Blocked {
-                    w.block(format!("no answer for {:.1} s", waited.as_secs_f64()));
-                    graph.set_collector_status(w.desc.id, w.status.clone());
-                }
-                if now >= w.next_due {
-                    // Deadline passed while still busy: count, do not queue.
-                    w.status.missed_deadlines += 1;
-                    w.next_due = now.plus(w.interval(scale));
-                }
-                continue;
+            match w.in_flight {
+                Some(sent) => w.still_busy(sent, now, scale, graph),
+                None if w.enabled && !self.paused && now >= w.next_due => w.request(now, scale),
+                None => {}
             }
-            if !w.enabled || self.paused || now < w.next_due {
-                continue;
-            }
-            w.sequence += 1;
-            let ctx = SampleContext {
-                now,
-                sequence: w.sequence,
-            };
-            if w.requests.try_send(ctx).is_ok() {
-                w.in_flight = Some(now);
-            }
-            w.next_due = now.plus(w.interval(scale));
         }
     }
 

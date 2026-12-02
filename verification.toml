@@ -105,11 +105,11 @@ panics = 128
 unsafe_blocks = 47
 
 [totals.rtop-runtime]
-lines = 282
-decisions = 19
-conditions = 24
-cyclomatic = 49
-cognitive = 57
+lines = 303
+decisions = 18
+conditions = 23
+cyclomatic = 53
+cognitive = 44
 duplicate_tokens = 0
 panics = 1
 unsafe_blocks = 0
@@ -466,15 +466,6 @@ nesting = 2
 statements = 7
 conditions = 0
 params = 1
-
-[[allow.function]]
-id = "rtop_runtime::Runtime::start"
-cyclomatic = 7
-cognitive = 16
-nesting = 4
-statements = 25
-conditions = 1
-params = 2
 
 [[allow.function]]
 id = "rtop_tui::html::buffer_to_html"

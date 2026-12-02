@@ -9,13 +9,13 @@
 # condition is never an exception.
 
 [[exception]]
-decision = "rtop_runtime::Runtime::start#if:66b2caeb"
+decision = "rtop_runtime::Worker::new#if:b39911a2"
 category = "environment"
 reason = "A worker thread that cannot be created: needs the host to refuse thread creation (RLIMIT_NPROC, memory)."
 evidence = "The failure path sets an Unavailable status with the OS error; the request channel then disconnects, which the next exception covers."
 
 [[exception]]
-decision = "rtop_runtime::Runtime::dispatch#if:91ec3f9f"
+decision = "rtop_runtime::Worker::request#if:0a26714e"
 category = "environment"
 reason = "try_send fails only when the worker thread never started: the request slot is empty whenever no request is in flight."
 evidence = "Coupled to the thread-creation exception above; a request that cannot be sent leaves the collector idle and retried each interval."
