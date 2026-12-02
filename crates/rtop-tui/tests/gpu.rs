@@ -519,6 +519,9 @@ fn a_history_pane_with_graphs_sits_beside_the_sections_when_there_is_room() {
     );
     let wide = with_history(n.clone()).draw(120, 60);
     assert!(wide.has("╭ History "));
+    // The graph column needs 24 cells beside the sections' 24: below 48 there is no pane.
+    assert!(!with_history(n.clone()).draw(47, 60).has("History"));
+    assert!(with_history(n.clone()).draw(48, 60).has("History"));
     // The border between sections and history is draggable.
     assert!(
         wide.hits

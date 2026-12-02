@@ -353,3 +353,52 @@ fn the_nodes_view_lists_the_job_nodes_and_their_accelerators() {
         Metric::u64(1),
     );
 }
+
+#[test]
+fn a_border_next_to_an_empty_pane_is_not_draggable_and_keeps_the_default_split() {
+    use ratatui::layout::{Constraint, Rect};
+    use rtop_app::{AppState, SplitId};
+    use rtop_tui::HitMap;
+    use rtop_tui::hits::Axis;
+    use rtop_tui::views::resizable;
+
+    let mut s = AppState::new(true);
+    let id = SplitId("t.border");
+    let area = Rect::new(0, 0, 20, 10);
+    for (constraints, empty_first) in [
+        ([Constraint::Length(0), Constraint::Length(10)], true),
+        ([Constraint::Length(10), Constraint::Length(0)], false),
+    ] {
+        s.splits.insert(id, 500);
+        let mut hits = HitMap::default();
+        let rects = resizable(Axis::Vertical, area, constraints, &[id], &s, &mut hits);
+        assert_eq!(
+            hits.splitters().count(),
+            0,
+            "no border beside an empty pane"
+        );
+        let (empty, full) = if empty_first {
+            (rects[0], rects[1])
+        } else {
+            (rects[1], rects[0])
+        };
+        assert_eq!(empty.height, 0);
+        assert_eq!(
+            full.height, 10,
+            "the dragged position is ignored: {rects:?}"
+        );
+    }
+    // Between two panes the same stored position moves the border and registers it.
+    let mut hits = HitMap::default();
+    let rects = resizable(
+        Axis::Vertical,
+        area,
+        [Constraint::Length(3), Constraint::Length(7)],
+        &[id],
+        &s,
+        &mut hits,
+    );
+    assert_eq!(hits.splitters().count(), 1);
+    assert_eq!(rects[0].height, 5);
+    assert_eq!(rects[1].y, 5);
+}
