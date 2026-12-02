@@ -749,6 +749,11 @@ fn ux_interaction_threads_outrank_the_inspector() {
     let mut expected = vec![(Some("rtop-inspect"), 5)];
     if may_raise_priority() {
         expected.extend([(None, -10), (Some("rtop-actions"), -5)]);
+    } else {
+        // Refused: nothing is lowered, the threads keep what they inherit.
+        // SAFETY: getpriority of the calling thread.
+        let inherited = i64::from(unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) });
+        expected.extend([(None, inherited), (Some("rtop-actions"), inherited)]);
     }
     for (comm, nice) in expected {
         let end = Instant::now() + Duration::from_secs(5);
