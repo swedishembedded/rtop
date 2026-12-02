@@ -13,6 +13,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod common;
+use common::Sysroot;
+
 struct Tui {
     child: Child,
     master: std::fs::File,
@@ -33,29 +36,54 @@ fn winsize(cols: u16, rows: u16) -> libc::winsize {
     }
 }
 
+/// A pseudo-terminal pair of the given size, neither end inherited by
+/// children (closing the master is how a terminal goes away, and tests run
+/// in parallel: the close-on-exec flag must be set when the descriptor is
+/// created, not afterwards).
+fn open_pty(cols: u16, rows: u16) -> (OwnedFd, OwnedFd) {
+    let flags = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
+    // SAFETY: plain libc calls on descriptors and buffers owned here.
+    unsafe {
+        let master = libc::posix_openpt(flags);
+        assert!(master >= 0, "posix_openpt");
+        let master = OwnedFd::from_raw_fd(master);
+        assert_eq!(libc::grantpt(master.as_raw_fd()), 0, "grantpt");
+        assert_eq!(libc::unlockpt(master.as_raw_fd()), 0, "unlockpt");
+        let mut name = [0 as libc::c_char; 128];
+        let r = libc::ptsname_r(master.as_raw_fd(), name.as_mut_ptr(), name.len());
+        assert_eq!(r, 0, "ptsname_r");
+        let slave = libc::open(name.as_ptr(), flags);
+        assert!(slave >= 0, "open slave");
+        let slave = OwnedFd::from_raw_fd(slave);
+        let ws = winsize(cols, rows);
+        libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &ws);
+        (master, slave)
+    }
+}
+
+/// Where the program under test reads its input from.
+enum Stdin {
+    /// The terminal it is shown on.
+    Terminal,
+    /// `/dev/null`: the output is a terminal, the input is not.
+    Null,
+}
+
 impl Tui {
     fn launch(args: &[&str], cols: u16, rows: u16) -> Tui {
-        let (mut master, mut slave) = (0, 0);
-        let ws = winsize(cols, rows);
-        // SAFETY: openpty writes two fds; null name/termios are allowed.
-        let r = unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                &ws,
-            )
-        };
-        assert_eq!(r, 0, "openpty");
-        // SAFETY: fresh descriptors owned here.
-        let (master, slave) =
-            unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+        Tui::launch_with(args, cols, rows, Stdin::Terminal)
+    }
+
+    fn launch_with(args: &[&str], cols: u16, rows: u16, stdin: Stdin) -> Tui {
+        let (master, slave) = open_pty(cols, rows);
         let fd = slave.as_raw_fd();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_rtop"));
         cmd.args(args)
             .env("TERM", "xterm-256color")
-            .stdin(Stdio::from(slave.try_clone().unwrap()))
+            .stdin(match stdin {
+                Stdin::Terminal => Stdio::from(slave.try_clone().unwrap()),
+                Stdin::Null => Stdio::null(),
+            })
             .stdout(Stdio::from(slave.try_clone().unwrap()))
             .stderr(Stdio::from(slave));
         // SAFETY: only async-signal-safe calls between fork and exec.
@@ -582,4 +610,140 @@ fn ux_ctrl_c_quits_from_every_mode() {
             t.text()
         );
     }
+}
+
+#[test]
+fn ux_a_terminal_output_with_input_that_is_not_a_terminal_is_refused() {
+    let mut t = Tui::launch_with(&[], 100, 20, Stdin::Null);
+    let status = t.wait_exit(Duration::from_secs(10)).expect("exits at once");
+    assert_eq!(status.code(), Some(1));
+    t.expect("needs a terminal");
+}
+
+const ACTIONS_OFF: &str = "Process actions are disabled";
+
+#[test]
+fn ux_read_only_refuses_every_process_action() {
+    let mut t = Tui::launch(&["--read-only"], 140, 40);
+    t.expect("Memory");
+    t.send("x");
+    t.expect(ACTIONS_OFF);
+}
+
+#[test]
+fn ux_a_captured_tree_is_observed_without_actions() {
+    let tree = Sysroot::new("pty");
+    let mut t = Tui::launch(&["--sysroot", tree.0.to_str().unwrap()], 140, 40);
+    t.expect("Memory");
+    t.send("x");
+    t.expect(ACTIONS_OFF);
+}
+
+/// A victim that ignores SIGTERM, so each termination request holds the
+/// action worker for its whole grace period.
+fn stubborn_victim(tag: &str) -> (Child, String) {
+    let name = format!("rtop-e2e-{tag}-{}", std::process::id());
+    let mut cmd = Command::new("sleep");
+    cmd.arg0(&name).arg("600");
+    // SAFETY: signal(2) is async-signal-safe; the disposition survives exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::signal(libc::SIGTERM, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    (cmd.spawn().expect("spawn victim"), name)
+}
+
+#[test]
+fn ux_more_requests_than_the_action_queue_holds_are_refused_visibly() {
+    let (mut v, name) = stubborn_victim("queue");
+    let mut t = Tui::launch(&[], 160, 48);
+    find_victim(&mut t, &name);
+    t.send(&"xy".repeat(100));
+    t.expect("Too many pending actions");
+    assert!(
+        v.try_wait().unwrap().is_none(),
+        "the victim ignores SIGTERM"
+    );
+    v.kill().unwrap();
+    v.wait().unwrap();
+}
+
+/// Quit requests that arrive together all take effect once: view changes
+/// keep the loop drawing while the quit requests queue up behind them, so
+/// that it reads several in one batch.
+#[test]
+fn ux_several_quit_requests_in_one_batch_quit() {
+    let mut t = Tui::launch(&["--demo"], 120, 40);
+    t.expect("Memory");
+    let mut burst = "12".repeat(100);
+    burst.push_str(&"\x03".repeat(200));
+    let mut w = t.master.try_clone().unwrap();
+    std::thread::spawn(move || {
+        let _ = w.write_all(burst.as_bytes());
+    });
+    assert!(
+        t.wait_exit(Duration::from_secs(5))
+            .is_some_and(|s| s.success())
+    );
+}
+
+/// The input is one terminal, the output another that nobody reads any
+/// more: the next frame cannot be laid out and the session ends with an
+/// error instead of drawing into the void.
+#[test]
+fn ux_a_terminal_that_went_away_ends_the_session_with_an_error() {
+    let ((input, input_slave), (output, output_slave)) = (open_pty(120, 36), open_pty(120, 36));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rtop"));
+    // Without `tput` to ask, a screen size cannot be found by any means.
+    cmd.arg("--demo")
+        .env("TERM", "xterm-256color")
+        .env("PATH", "/nonexistent")
+        .stdin(Stdio::from(input_slave))
+        .stdout(Stdio::from(output_slave))
+        .stderr(Stdio::piped());
+    // SAFETY: setsid is async-signal-safe; with no controlling terminal
+    // the child cannot size its screen through /dev/tty.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn().expect("spawn rtop");
+    let mut output = std::fs::File::from(output);
+    let mut drawn = Vec::new();
+    let end = Instant::now() + Duration::from_secs(10);
+    while !String::from_utf8_lossy(&drawn).contains("Memory") && Instant::now() < end {
+        let mut buf = [0u8; 65536];
+        let n = output.read(&mut buf).unwrap();
+        drawn.extend_from_slice(&buf[..n]);
+    }
+    assert!(
+        String::from_utf8_lossy(&drawn).contains("Memory"),
+        "first frame"
+    );
+    drop(output);
+    let mut input = std::fs::File::from(input);
+    let end = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        // Switching views changes what the next frame shows.
+        input.write_all(b"1").unwrap();
+        input.write_all(b"2").unwrap();
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        assert!(Instant::now() < end, "rtop kept running without a terminal");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert_eq!(status.code(), Some(1), "{err}");
+    assert!(err.contains("terminal error"), "{err}");
 }

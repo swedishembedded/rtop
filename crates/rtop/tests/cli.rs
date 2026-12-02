@@ -4,8 +4,12 @@
 
 //! End-to-end tests of the `rtop` command line.
 
-use std::io::Read;
-use std::process::{Command, Stdio};
+use std::io::{BufRead, BufReader, Read};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+mod common;
+use common::Sysroot;
 
 fn rtop() -> Command {
     Command::new(env!("CARGO_BIN_EXE_rtop"))
@@ -57,23 +61,19 @@ fn stats_yaml_on_live_system_has_no_terminal_escapes() {
     assert!(text.contains("kind: process"));
 }
 
+/// `rtop --stats | head`: the reader is gone before the document is
+/// written (collection takes at least the sample window), which is the
+/// reader's choice and not an error.
 #[test]
 fn broken_pipe_is_not_an_error() {
     let mut child = rtop()
-        .args(["--stats", "--demo", "--interval", "100ms"])
+        .args(["--stats", "--demo", "--interval", "300ms"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut first = [0u8; 16];
-    child
-        .stdout
-        .as_mut()
-        .unwrap()
-        .read_exact(&mut first)
-        .unwrap();
     drop(child.stdout.take());
-    let status = child.wait().unwrap();
+    let status = wait(&mut child, Duration::from_secs(30));
     let mut err = String::new();
     child
         .stderr
@@ -83,6 +83,154 @@ fn broken_pipe_is_not_an_error() {
         .unwrap();
     assert!(status.success(), "{err}");
     assert!(err.is_empty(), "stderr: {err}");
+}
+
+/// A failing output that is not a closed pipe is reported and fails.
+#[test]
+fn a_full_output_device_fails_the_snapshot() {
+    let out = rtop()
+        .args(["--stats", "--demo", "--interval", "200ms"])
+        .stdout(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        )
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("rtop: writing output"));
+}
+
+/// Waits for `child` to exit, killing it when it does not within `limit`.
+fn wait(child: &mut Child, limit: Duration) -> ExitStatus {
+    let end = Instant::now() + limit;
+    while Instant::now() < end {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let status = child.wait().unwrap();
+    panic!("did not exit within {limit:?} (killed: {status})");
+}
+
+#[test]
+fn strict_fails_a_captured_tree_that_lacks_what_collectors_need() {
+    let tree = Sysroot::new("strict");
+    let args = ["--stats", "--json", "--interval", "200ms", "--sysroot"];
+    let lenient = rtop().args(args).arg(&tree.0).output().unwrap();
+    assert!(
+        lenient.status.success(),
+        "{}",
+        String::from_utf8_lossy(&lenient.stderr)
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&lenient.stdout).unwrap();
+    assert_eq!(doc["complete"], false);
+
+    let strict = rtop()
+        .args(args)
+        .arg(&tree.0)
+        .arg("--strict")
+        .output()
+        .unwrap();
+    assert_eq!(strict.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&strict.stderr).contains("incomplete collection"));
+    assert!(serde_json::from_slice::<serde_json::Value>(&strict.stdout).is_ok());
+}
+
+#[test]
+fn stats_on_the_live_system_without_cluster_agents() {
+    let out = rtop()
+        .args(["--stats", "--no-cluster", "--interval", "200ms"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("schema_version: 1\n"));
+}
+
+#[test]
+fn the_interactive_interface_needs_a_terminal_for_output() {
+    let out = rtop().stdin(Stdio::null()).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("needs a terminal"));
+    assert!(out.stdout.is_empty());
+}
+
+fn agent(interval: &str) -> Child {
+    rtop()
+        .args(["--agent", "--interval", interval])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+#[test]
+fn the_agent_streams_json_lines_until_stdin_closes() {
+    let mut child = agent("200ms");
+    let mut lines = BufReader::new(child.stdout.take().unwrap());
+    for _ in 0..2 {
+        let mut line = String::new();
+        lines.read_line(&mut line).unwrap();
+        let report: serde_json::Value = serde_json::from_str(&line).expect("one JSON object");
+        assert!(report.is_object(), "{line}");
+    }
+    drop(child.stdin.take());
+    assert!(wait(&mut child, Duration::from_secs(10)).success());
+}
+
+#[test]
+fn the_agent_ends_quietly_when_its_reader_goes_away() {
+    let mut child = agent("100ms");
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(!line.is_empty());
+    // stdin stays open: only the closed output ends the agent.
+    let status = wait(&mut child, Duration::from_secs(10));
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert!(status.success(), "{err}");
+    assert!(err.is_empty(), "stderr: {err}");
+}
+
+#[test]
+fn the_agent_reports_an_output_that_fails() {
+    let mut child = rtop()
+        .args(["--agent", "--interval", "100ms"])
+        .stdin(Stdio::piped())
+        .stdout(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        )
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let status = wait(&mut child, Duration::from_secs(10));
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert!(err.contains("rtop --agent:"), "{err}");
 }
 
 #[test]
