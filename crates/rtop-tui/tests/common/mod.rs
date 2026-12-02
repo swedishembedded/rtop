@@ -267,6 +267,28 @@ impl World {
         self.ev(Event::Key(k));
     }
 
+    /// Records `series` (oldest first) as the history of `key` of `id`, one
+    /// sample per second.
+    pub fn history(&mut self, id: &EntityId, key: &'static str, series: &[Option<f64>]) {
+        for (i, v) in series.iter().enumerate() {
+            self.s.history.push(
+                (id.clone(), key),
+                *v,
+                Timestamp::from_millis(1000 * (i as u64 + 1)),
+            );
+        }
+    }
+
+    /// Adds `nodes` and `edges` to the graph as a later collector's patch.
+    pub fn add(&mut self, nodes: Vec<NodeUpdate>, edges: Vec<rtop_core::EdgeUpdate>) {
+        self.t += 1;
+        let mut p = GraphPatch::new(CollectorId("more"), self.t, Timestamp::from_millis(self.t));
+        p.nodes = nodes;
+        p.edges = edges;
+        self.g.apply(p);
+        self.refresh();
+    }
+
     pub fn refresh(&mut self) {
         self.ev(Event::GraphChanged);
     }
@@ -293,4 +315,98 @@ pub fn process(pid: u64, name: &str, cpu: f64) -> NodeUpdate {
     .text("name", name)
     .text("cmdline", name)
     .metric("cpu_usage_percent", Metric::f64(cpu))
+}
+
+/// Logical CPU `i` of an invented machine: even ones are performance cores.
+pub fn cpu(i: u64, usage: Option<f64>, mhz: Option<f64>) -> NodeUpdate {
+    let mut n = NodeUpdate::new(
+        EntityKind::LogicalCpu,
+        EntityId::new(EntityKind::LogicalCpu, i),
+    )
+    .attr("index", i)
+    .text("name", &format!("cpu{i}"));
+    if let Some(u) = usage {
+        n = n.metric("cpu_usage_percent", Metric::f64(u));
+    }
+    if let Some(f) = mhz {
+        n = n.metric("frequency_mhz", Metric::f64(f));
+    }
+    n
+}
+
+/// An invented host carrying `metrics` on top of the basics.
+pub fn host_with(metrics: &[(&'static str, f64)]) -> NodeUpdate {
+    let mut h = host();
+    for (k, v) in metrics {
+        h = h.metric(k, Metric::f64(*v));
+    }
+    h
+}
+
+pub fn nu(kind: EntityKind, key: &str) -> NodeUpdate {
+    NodeUpdate::new(kind, EntityId::new(kind, key))
+}
+
+/// A machine with something to say in every card.
+pub fn machine(extra: &[(&'static str, f64)]) -> World {
+    let mut metrics = vec![
+        ("cpu_usage_percent", 40.0),
+        ("load_1", 1.5),
+        ("psi_cpu_some_avg10", 12.0),
+        ("memory_used_percent", 62.5),
+        ("memory_available_bytes", 3e9),
+        ("memory_total_bytes", 8e9),
+        ("swap_used_bytes", 4e8),
+        ("swap_total_bytes", 1e9),
+        ("swap_in_pages_per_second", 10.0),
+        ("psi_memory_some_avg10", 1.0),
+        ("disk_read_bytes_per_second", 1e6),
+        ("disk_write_bytes_per_second", 2e6),
+        ("network_rx_bytes_per_second", 3e6),
+        ("network_tx_bytes_per_second", 4e6),
+        ("tcp_established", 12.0),
+        ("sockets_tcp_listening", 3.0),
+        ("tcp_retransmits_per_second", 5.0),
+        ("temperature_max_celsius", 71.0),
+        ("cpu_package_power_w", 33.0),
+        ("security_events_per_minute", 4.0),
+        ("conntrack_entries", 100.0),
+        ("conntrack_drops_per_second", 0.0),
+    ];
+    metrics.extend_from_slice(extra);
+    let mut b = Build::new();
+    b.nodes(vec![
+        host_with(&metrics),
+        process(1, "init", 1.0),
+        nu(EntityKind::Gpu, "g0")
+            .text("name", "Demo Card")
+            .metric("gpu_usage_percent", Metric::f64(55.0))
+            .metric("vram_used_bytes", Metric::u64(1 << 30)),
+        nu(EntityKind::Gpu, "g1")
+            .text("name", "Remote Card")
+            .text("node", "n2")
+            .metric("gpu_usage_percent", Metric::f64(10.0)),
+        nu(EntityKind::Container, "web")
+            .text("name", "web")
+            .text("state", "running")
+            .metric("cpu_usage_percent", Metric::f64(12.0))
+            .metric("memory_current_bytes", Metric::u64(1 << 28)),
+        nu(EntityKind::Container, "cache")
+            .text("name", "cache")
+            .metric("cpu_usage_percent", Metric::f64(3.0)),
+        nu(EntityKind::Container, "db")
+            .text("name", "db")
+            .text("state", "exited"),
+        nu(EntityKind::Battery, "BAT0")
+            .metric("capacity_percent", Metric::f64(80.0))
+            .text("status", "Charging"),
+        nu(EntityKind::Mount, "/")
+            .text("mount_point", "/")
+            .metric("used_percent", Metric::f64(70.0)),
+        nu(EntityKind::BlockDevice, "sda").metric("utilization_percent", Metric::f64(80.0)),
+        nu(EntityKind::BlockDevice, "sda1")
+            .attr("partition", true)
+            .metric("utilization_percent", Metric::f64(99.0)),
+    ]);
+    world_of(b.g)
 }

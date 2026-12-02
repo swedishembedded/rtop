@@ -1,0 +1,322 @@
+// Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+// Swedish Embedded AB implements solutions for system overviews that show
+// where a machine is under strain for its clients. If your team needs
+// expertise in operations dashboards then you can procure our services by
+// sending an email to info@swedishembedded.com.
+
+//! The overview: a card per subsystem with its headline, graph and detail
+//! line, the insights beside or above the process table, the compact form
+//! of small terminals and the reduced screen of emergency mode.
+
+#[allow(dead_code)]
+mod common;
+
+use common::*;
+use ratatui::layout::Rect;
+use rtop_app::{Hit, View};
+use rtop_tui::theme;
+
+fn card(shot: &Shot, view: View) -> Rect {
+    shot.hits
+        .iter()
+        .find(|(r, h)| *h == Hit::Tab(view) && r.height > 1)
+        .map(|(r, _)| *r)
+        .unwrap_or_else(|| panic!("no {view:?} card:\n{}", shot.text()))
+}
+
+#[test]
+fn every_card_names_its_subsystem_and_summarises_it() {
+    let shot = machine(&[]).draw(200, 50);
+    for title in [
+        " 2  CPU ",
+        " 3  Memory ",
+        " 4  Storage ",
+        " 5  Network ",
+        " 7  GPU ",
+        " 6  Containers ",
+        " 9  Sensors & power ",
+        " 8  Security ",
+    ] {
+        assert!(shot.has(&format!("╭{title}")), "{title}\n{}", shot.text());
+    }
+    for want in [
+        "40.0%",
+        "load 1.50 · cpus 4 · wait 12.0%",
+        "62.5%",
+        "avail 2.79 GiB · of 7.45 GiB",
+        "swap 40.0% · in 10.0/s · psi 1.0%",
+        "977 KiB/s r · 1.91 MiB/s w",
+        "busiest sda 80.0% · / 70% full",
+        "↓ 2.86 MiB/s  ↑ 3.81 MiB/s",
+        "tcp 12 · listen 3 · retrans 5.0/s",
+        "55.0%",
+        "Demo Card",
+        "1.00 GiB",
+        "2 running",
+        "top web · cpu 12.0% · mem 256 MiB",
+        "71°C",
+        "cpu 33.0 W · battery 80% Charging",
+        "4 events/min",
+        "conntrack 100 · drops 0.0/s",
+    ] {
+        assert!(shot.has(want), "{want}\n{}", shot.text());
+    }
+    // A remote node's accelerator belongs to the Nodes view, not this machine's card.
+    assert!(!shot.has("Remote Card"));
+    // The card is one click target; the badge on its title is drawn as a key.
+    let cpu = card(&shot, View::Cpu);
+    assert_eq!(
+        shot.hits.at(cpu.x + 3, cpu.y + 2),
+        Some(&Hit::Tab(View::Cpu))
+    );
+    let (x, y) = shot.at("╭ 2 ");
+    assert_eq!(shot.bg(x + 2, y), theme::DIM);
+}
+
+#[test]
+fn headline_colours_follow_the_level_of_what_they_show() {
+    let shot = machine(&[("cpu_usage_percent", 85.0)]).draw(200, 50);
+    assert_eq!(shot.fg_of("85.0%"), theme::BAD);
+    assert_eq!(shot.fg_of("62.5%"), theme::WARN);
+    let gpu = card(&shot, View::Gpu);
+    assert_eq!(
+        shot.fg(gpu.x + 1, gpu.y + 1),
+        theme::MAGENTA,
+        "the headline"
+    );
+    assert_eq!(
+        shot.fg_of("55.0% 1.00"),
+        theme::WARN,
+        "the accelerator's own line"
+    );
+    assert_eq!(shot.fg_of("2 running"), theme::ACCENT);
+    assert_eq!(shot.fg_of("71°C"), theme::WARN);
+    assert_eq!(shot.fg_of("4 events/min"), theme::WARN);
+    assert_eq!(shot.fg_of("977 KiB/s r"), theme::CYAN);
+    assert_eq!(shot.fg_of("↓ 2.86"), theme::GOOD);
+    // Details carry their own colours: the swap share and the mount fullness.
+    assert_eq!(shot.fg_of("40.0% · in"), theme::GOOD);
+    assert_eq!(shot.fg_of("70% full"), theme::WARN);
+    let (x, y) = shot.at("wait ");
+    assert_eq!(shot.fg(x + 5, y), theme::GOOD);
+    let shot = machine(&[("psi_cpu_some_avg10", 20.0)]).draw(200, 50);
+    let (x, y) = shot.at("wait ");
+    assert_eq!(
+        shot.fg(x + 5, y),
+        theme::WARN,
+        "waiting counts three times as much as busy"
+    );
+    // No security events is calm.
+    let shot = machine(&[("security_events_per_minute", 0.0)]).draw(200, 50);
+    assert_eq!(shot.fg_of("0 events/min"), theme::GOOD);
+    let hot = machine(&[("temperature_max_celsius", 95.0)]).draw(200, 50);
+    assert_eq!(hot.fg_of("95°C"), theme::BAD);
+}
+
+#[test]
+fn cards_for_what_a_machine_lacks_say_so() {
+    let mut b = Build::new();
+    b.nodes(vec![host(), process(1, "init", 1.0)]);
+    let shot = world_of(b.g).draw(200, 50);
+    for want in [
+        "no accelerator found",
+        "none",
+        "no container cgroups found",
+        "N/A r · N/A w",
+        "↓ N/A  ↑ N/A",
+        "busiest — · / N/A",
+        "battery — ",
+    ] {
+        assert!(shot.has(want), "{want}\n{}", shot.text());
+    }
+    assert_eq!(shot.fg_of("none"), theme::ACCENT);
+    assert_eq!(shot.fg_of("N/A"), theme::FAINT);
+    // The colour of nothing is the faint one; a host that reports nothing at all too.
+    let shot = world_of(rtop_core::SystemGraph::default()).draw(200, 50);
+    assert!(shot.has("N/A"));
+    assert!(shot.has("╭ 2  CPU "));
+}
+
+#[test]
+fn a_container_with_no_state_counts_as_running() {
+    let shot = machine(&[]).draw(200, 50);
+    assert!(
+        shot.has("2 running"),
+        "web is running, cache has no state, db exited"
+    );
+}
+
+#[test]
+fn the_card_grid_adapts_columns_and_height_to_the_terminal() {
+    let w = machine(&[]);
+    // Four cards to a row from 100 columns, two below.
+    let shot = w.draw(100, 42);
+    let cpu = card(&shot, View::Cpu);
+    assert_eq!(card(&shot, View::Memory).y, cpu.y);
+    assert_eq!(card(&shot, View::Network).y, cpu.y);
+    assert_eq!(card(&shot, View::Gpu).y, cpu.y + cpu.height);
+    let shot = w.draw(99, 42);
+    let cpu = card(&shot, View::Cpu);
+    assert_eq!(card(&shot, View::Memory).y, cpu.y);
+    assert_eq!(card(&shot, View::Storage).y, cpu.y + cpu.height);
+    // Taller terminals make taller cards: 5, 7 then 8 rows.
+    for (rows, height) in [(30, 5), (31, 5), (32, 7), (41, 7), (42, 8)] {
+        let shot = w.draw(120, rows);
+        assert_eq!(card(&shot, View::Cpu).height, height, "{rows} rows");
+    }
+    // A short terminal shows as many rows of cards as leave room for the table.
+    let shot = w.draw(100, 20);
+    assert_eq!(card(&shot, View::Cpu).height, 5);
+    let shot = w.draw(99, 42);
+    assert!(
+        shot.hits
+            .iter()
+            .any(|(r, h)| *h == Hit::Tab(View::Security) && r.height > 1)
+    );
+    let shot = w.draw(99, 22);
+    assert!(
+        shot.hits
+            .iter()
+            .all(|(r, h)| *h != Hit::Tab(View::Security) || r.height == 1)
+    );
+    // The table always keeps a few rows.
+    for h in [18, 20, 24, 30, 50] {
+        let shot = w.draw(120, h + 2);
+        let table = shot.hits.panel_rect(rtop_app::Panel::Processes).unwrap();
+        assert!(table.height >= 4, "{h}: {table:?}");
+    }
+}
+
+#[test]
+fn small_terminals_get_one_line_per_resource_above_the_table() {
+    let w = machine(&[]);
+    for (cols, rows) in [(100, 17), (59, 40)] {
+        let shot = w.draw(cols, rows);
+        assert!(
+            shot.line(1).starts_with("CPU     40.0%"),
+            "{}",
+            shot.line(1)
+        );
+        assert!(shot.line(2).starts_with("Memory  62.5%"));
+        assert!(
+            shot.line(3)
+                .starts_with("Storage 977 KiB/s r · 1.91 MiB/s w")
+        );
+        assert!(
+            shot.line(4)
+                .starts_with("Network ↓ 2.86 MiB/s  ↑ 3.81 MiB/s")
+        );
+        assert!(shot.line(5).starts_with("╭ Processes"));
+        assert!(!shot.has("GPU"), "only the first four");
+        assert_eq!(shot.fg_of("40.0%"), theme::GOOD);
+        assert_eq!(shot.fg_of("CPU"), theme::DIM);
+    }
+    // 60 columns and 18 rows of room is the smallest full overview.
+    assert!(w.draw(60, 20).has("╭ 2  CPU"));
+    assert!(!w.draw(60, 19).has("╭ 2  CPU"));
+    assert!(!w.draw(59, 20).has("╭ 2  CPU"));
+}
+
+#[test]
+fn insights_sit_beside_the_table_on_wide_terminals_and_above_it_otherwise() {
+    let w = machine(&[
+        ("swap_used_bytes", 9e8),
+        ("swap_in_pages_per_second", 100.0),
+        ("psi_memory_full_avg10", 3.0),
+        ("tcp_retransmits_per_second", 60.0),
+    ]);
+    // Beside: all of them in a titled panel.
+    let shot = w.draw(160, 50);
+    assert!(shot.has("╭ Insights "));
+    for want in [
+        "▲ Swap 90% occupied and actively paging",
+        "▲ All runnable tasks stalled on memory 3.0%",
+        "● 60 TCP retransmissions/s",
+        "ℹ 4 security-related kernel events",
+    ] {
+        assert!(shot.has(want), "{want}\n{}", shot.text());
+    }
+    assert_eq!(shot.fg_of("▲"), theme::BAD);
+    assert_eq!(shot.fg_of("●"), theme::WARN);
+    assert_eq!(shot.fg_of("ℹ"), theme::ACCENT);
+    let table = shot.hits.panel_rect(rtop_app::Panel::Processes).unwrap();
+    assert!(table.width < 160 && table.width > 80, "{table:?}");
+    // Narrower than 140 columns: the two most important above the table.
+    let shot = w.draw(139, 50);
+    assert!(!shot.has("Insights"));
+    assert!(shot.has("▲ Swap 90%") && shot.has("▲ All runnable"));
+    assert!(!shot.has("TCP retransmissions"), "only two lines");
+    assert_eq!(
+        shot.hits
+            .panel_rect(rtop_app::Panel::Processes)
+            .unwrap()
+            .width,
+        139
+    );
+    // Wide, but nothing to say: the table has the whole width and no panel is drawn.
+    let quiet = machine(&[
+        ("security_events_per_minute", 0.0),
+        ("tcp_retransmits_per_second", 0.0),
+    ]);
+    let shot = quiet.draw(200, 50);
+    assert!(!shot.has("Insights"));
+    assert_eq!(
+        shot.hits
+            .panel_rect(rtop_app::Panel::Processes)
+            .unwrap()
+            .width,
+        200
+    );
+    // One insight above the table takes one line.
+    let one = machine(&[
+        ("security_events_per_minute", 1.0),
+        ("tcp_retransmits_per_second", 0.0),
+    ]);
+    let shot = one.draw(120, 50);
+    assert!(shot.has("ℹ 1 security-related"));
+    let table = shot.hits.panel_rect(rtop_app::Panel::Processes).unwrap();
+    let none = quiet
+        .draw(120, 50)
+        .hits
+        .panel_rect(rtop_app::Panel::Processes)
+        .unwrap();
+    assert_eq!(table.y, none.y + 1);
+}
+
+#[test]
+fn emergency_mode_shows_a_minimal_summary_and_the_process_table() {
+    let mut w = machine(&[("psi_io_some_avg10", 2.0), ("processes_blocked", 3.0)]);
+    w.s.emergency = true;
+    let shot = w.draw(120, 30);
+    assert!(
+        shot.line(1)
+            .starts_with("EMERGENCY MODE — minimal collection; press ! to restore")
+    );
+    assert_eq!(shot.fg_of("EMERGENCY MODE"), theme::BAD);
+    let l = shot.line(2);
+    for want in [
+        "cpu 40.0%",
+        "load 1.50",
+        "mem 62.5%",
+        "avail 2.79 GiB",
+        "psi cpu/mem/io 12.0% / 1.0% / 2.0%",
+        "blocked 3",
+    ] {
+        assert!(l.contains(want), "{want}: {l}");
+    }
+    assert!(shot.line(3).starts_with("╭ Processes"));
+    assert!(!shot.has("╭ 2  CPU"), "no cards");
+    // Missing numbers are N/A, not zero.
+    let mut b = Build::new();
+    b.nodes(vec![host(), process(1, "init", 1.0)]);
+    let mut w = world_of(b.g);
+    w.s.emergency = true;
+    assert!(
+        w.draw(120, 30)
+            .line(2)
+            .contains("psi cpu/mem/io N/A / N/A / N/A")
+    );
+}
