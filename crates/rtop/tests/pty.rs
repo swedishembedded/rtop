@@ -630,6 +630,37 @@ fn ux_read_only_refuses_every_process_action() {
     t.expect(ACTIONS_OFF);
 }
 
+/// Without anything selected an enabled action asks for a selection.
+const NO_SELECTION: &str = "Select a process first";
+
+#[test]
+fn ux_actions_are_enabled_unless_read_only_on_the_demo_and_the_live_system() {
+    for args in [&["--demo"][..], &[]] {
+        let mut t = Tui::launch(args, 140, 40);
+        t.expect("Memory");
+        t.send("x");
+        t.expect(NO_SELECTION);
+    }
+    let mut t = Tui::launch(&["--demo", "--read-only"], 140, 40);
+    t.expect("Memory");
+    t.send("x");
+    t.expect(ACTIONS_OFF);
+}
+
+#[test]
+fn ux_the_mouse_is_captured_unless_asked_not_to() {
+    let captures = |args: &[&str]| {
+        let mut t = Tui::launch(args, 120, 40);
+        t.expect("Memory");
+        t.send("q");
+        assert!(t.wait_exit(Duration::from_secs(5)).is_some());
+        let raw = t.raw.lock().unwrap().clone();
+        String::from_utf8_lossy(&raw).contains("\x1b[?1000h")
+    };
+    assert!(captures(&["--demo"]));
+    assert!(!captures(&["--demo", "--no-mouse"]));
+}
+
 #[test]
 fn ux_a_captured_tree_is_observed_without_actions() {
     let tree = Sysroot::new("pty");
@@ -668,6 +699,64 @@ fn ux_more_requests_than_the_action_queue_holds_are_refused_visibly() {
     );
     v.kill().unwrap();
     v.wait().unwrap();
+}
+
+/// Nice value of the thread `tid` of process `pid`.
+fn thread_nice(pid: u32, tid: u32) -> Option<i64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat")).ok()?;
+    let fields: Vec<&str> = stat[stat.rfind(')')? + 2..].split_whitespace().collect();
+    fields.get(16)?.parse().ok()
+}
+
+/// The thread of process `pid` named `comm`.
+fn thread_named(pid: u32, comm: &str) -> Option<u32> {
+    std::fs::read_dir(format!("/proc/{pid}/task"))
+        .ok()?
+        .filter_map(|t| t.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .find(|tid| {
+            std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/comm"))
+                .is_ok_and(|name| name.trim() == comm)
+        })
+}
+
+/// Whether this process may lower a thread's nice value (CAP_SYS_NICE or
+/// RLIMIT_NICE), probed on a thread of its own that ends right after.
+fn may_raise_priority() -> bool {
+    std::thread::spawn(|| {
+        // SAFETY: setpriority on the calling thread's own id.
+        unsafe {
+            let tid = libc::syscall(libc::SYS_gettid) as libc::id_t;
+            libc::setpriority(libc::PRIO_PROCESS, tid, -1) == 0
+        }
+    })
+    .join()
+    .unwrap()
+}
+
+/// The interaction threads ask for priority over everything else and the
+/// inspector yields to it. Raising priority needs privilege (the request is
+/// otherwise refused, which is fine), so that part is checked where it can
+/// be granted.
+#[test]
+fn ux_interaction_threads_outrank_the_inspector() {
+    let t = Tui::launch(&["--demo"], 120, 40);
+    t.expect("Memory");
+    let pid = t.child.id();
+    let nice_of = |comm: Option<&str>| match comm {
+        None => thread_nice(pid, pid),
+        Some(comm) => thread_named(pid, comm).and_then(|tid| thread_nice(pid, tid)),
+    };
+    let mut expected = vec![(Some("rtop-inspect"), 5)];
+    if may_raise_priority() {
+        expected.extend([(None, -10), (Some("rtop-actions"), -5)]);
+    }
+    for (comm, nice) in expected {
+        let end = Instant::now() + Duration::from_secs(5);
+        while nice_of(comm) != Some(nice) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(nice_of(comm), Some(nice), "{comm:?}");
+    }
 }
 
 /// Quit requests that arrive together all take effect once: view changes

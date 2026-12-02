@@ -186,6 +186,29 @@ fn the_agent_streams_json_lines_until_stdin_closes() {
     assert!(wait(&mut child, Duration::from_secs(10)).success());
 }
 
+/// One report per interval, the first one after the first interval: the
+/// k-th line never arrives before k intervals have passed (a loaded host
+/// may deliver later, and then catch up, but never earlier).
+#[test]
+fn the_agent_reports_once_per_interval() {
+    let interval = Duration::from_millis(500);
+    let start = Instant::now();
+    let mut child = agent("500ms");
+    let mut lines = BufReader::new(child.stdout.take().unwrap());
+    for k in 1..=3u32 {
+        let mut line = String::new();
+        lines.read_line(&mut line).unwrap();
+        assert!(!line.is_empty(), "line {k}");
+        assert!(
+            start.elapsed() + Duration::from_millis(50) >= interval * k,
+            "line {k} after {:?}",
+            start.elapsed()
+        );
+    }
+    drop(child.stdin.take());
+    assert!(wait(&mut child, Duration::from_secs(10)).success());
+}
+
 #[test]
 fn the_agent_ends_quietly_when_its_reader_goes_away() {
     let mut child = agent("100ms");
