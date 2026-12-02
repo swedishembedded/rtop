@@ -905,6 +905,27 @@ mod tests {
             r.nodes.iter().map(|n| n.kind).collect::<Vec<_>>(),
             [EntityKind::Host]
         );
+        // Every JSON value an agent may send keeps its type.
+        let r = decode_report(&format!(
+            r#"{{"v":{PROTOCOL},"host":"x","nodes":[{{"kind":"gpu","key":"0","attrs":{{"serial":true,"index":-3,"uuid":7}},"metrics":{{"temperature_celsius":-5,"power_w":12.5}}}}]}}"#
+        ))
+        .unwrap();
+        let n = &r.nodes[0];
+        assert_eq!(
+            n.attrs,
+            [
+                ("index", Attr::Int(-3)),
+                ("serial", Attr::Bool(true)),
+                ("uuid", Attr::UInt(7)),
+            ]
+        );
+        assert_eq!(
+            n.metrics,
+            [
+                ("power_w", Metric::f64(12.5)),
+                ("temperature_celsius", Metric::i64(-5)),
+            ]
+        );
     }
 
     /// One remote node whose agent delivers the lines a test sends, when
