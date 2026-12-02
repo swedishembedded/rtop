@@ -387,6 +387,12 @@ mod tests {
                 .reason,
             Unavailable::PermissionDenied
         );
+        assert_eq!(
+            parse_http_json(b"HTTP/1.0 500 Oops\r\n\r\n{}")
+                .unwrap_err()
+                .reason,
+            Unavailable::InvalidData
+        );
         assert!(parse_http_json(b"garbage").is_err());
         assert!(parse_http_json(b"HTTP/1.0 200 OK\r\n\r\n{bad").is_err());
     }
@@ -399,6 +405,8 @@ mod tests {
     const RUNNING: &str = "1111111111111111111111111111111111111111111111111111111111111111";
     const EXITED: &str = "2222222222222222222222222222222222222222222222222222222222222222";
     const BROKEN: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+    const NEVER_RESTARTED: &str =
+        "4444444444444444444444444444444444444444444444444444444444444444";
 
     /// The Engine API: the container list, and inspections by id.
     #[derive(Debug, Default)]
@@ -418,6 +426,9 @@ mod tests {
                     Unavailable::PermissionDenied,
                     "inspect refused",
                 ));
+            }
+            if path.contains(NEVER_RESTARTED) {
+                return Ok(json!({"State": {"Pid": 4322}}));
             }
             Ok(json!({"State": {"Pid": 4321, "Health": {"Status": "healthy"}}, "RestartCount": 2}))
         }
@@ -457,19 +468,27 @@ mod tests {
         let mounts = json!([
             {"Type": "volume", "Name": "pgdata", "Source": "/data/docker/volumes/pgdata", "Destination": "/var/lib/pg", "RW": false},
             {"Type": "bind", "Name": "", "Source": "/database/x", "Destination": "/x"},
-            {"Type": "tmpfs", "Destination": "/tmp"}
+            {"Type": "tmpfs", "Destination": "/tmp"},
+            {"Type": "volume", "Name": "scratch", "Source": "", "Destination": "/scratch"}
         ]);
         *api.list.lock().unwrap() = json!([
             container(RUNNING, "running", mounts),
             container(EXITED, "exited", json!([])),
             container(BROKEN, "running", json!([])),
+            container(NEVER_RESTARTED, "running", json!([])),
             {"Names": ["/no-id"]}
         ]);
         let env = Env::simulated(fs.clone(), Arc::default());
         let mut c = DockerCollector::with_api(env, Box::new(api.clone()));
         let (g, degraded) = sample(&mut c, 1);
         assert_eq!(degraded.as_deref(), Some("inspect refused"));
-        assert_eq!(g.nodes_of(EntityKind::Container).count(), 3);
+        assert_eq!(g.nodes_of(EntityKind::Container).count(), 4);
+        // A container that never restarted reports no restart counter.
+        let calm = g.node(&container_id(NEVER_RESTARTED)).unwrap();
+        assert_eq!(
+            (calm.metric("restarts_total"), calm.attr("init_pid")),
+            (None, Some(&Attr::UInt(4322)))
+        );
         let web = g.node(&container_id(RUNNING)).unwrap();
         assert_eq!(
             (web.text("name"), web.text("image"), web.text("health")),
@@ -495,7 +514,10 @@ mod tests {
             g.node(&EntityId::new(EntityKind::Volume, "/database/x"))
                 .is_some()
         );
-        assert_eq!(g.nodes_of(EntityKind::Volume).count(), 2);
+        assert_eq!(g.nodes_of(EntityKind::Volume).count(), 3);
+        // A volume with no host path is not backed by any filesystem.
+        let scratch = EntityId::new(EntityKind::Volume, "scratch");
+        assert_eq!(g.outgoing(&scratch).count(), 0);
         let edge = |kind, from: &EntityId| {
             g.edges_of(kind)
                 .find(|e| &e.key.source == from)
@@ -535,6 +557,40 @@ mod tests {
                 web.f64("network_tx_bytes_per_second")
             ),
             (Some(1000.0), Some(250.0))
+        );
+    }
+
+    /// Serves one request on a fresh socket with `reply`, then closes.
+    fn serve_once(name: &str, reply: impl FnOnce() -> Vec<u8> + Send + 'static) -> String {
+        let path = std::env::temp_dir().join(format!("rtop-docker-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut request = [0u8; 256];
+            let _ = conn.read(&mut request);
+            // The client may stop reading an oversized reply early.
+            let _ = conn.write_all(&reply());
+        });
+        path.to_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn the_socket_client_decodes_replies_and_refuses_oversized_ones() {
+        let ok = serve_once("ok", || b"HTTP/1.0 200 OK\r\n\r\n{\"a\":1}".to_vec());
+        assert_eq!(
+            UnixSocketApi::new(ok).get("/info").unwrap(),
+            json!({"a": 1})
+        );
+        let huge = serve_once("huge", || {
+            let mut reply = b"HTTP/1.0 200 OK\r\n\r\n".to_vec();
+            reply.resize(MAX_RESPONSE + 4096, b' ');
+            reply
+        });
+        let e = UnixSocketApi::new(huge).get("/info").unwrap_err();
+        assert_eq!(
+            (e.reason, e.detail.as_str()),
+            (Unavailable::InvalidData, "docker response too large")
         );
     }
 
