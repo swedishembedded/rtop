@@ -115,7 +115,7 @@ panics = 1
 unsafe_blocks = 0
 
 [totals.rtop-tui]
-lines = 5758
+lines = 5759
 decisions = 220
 conditions = 265
 cyclomatic = 796
@@ -517,7 +517,7 @@ id = "rtop_tui::views::cpugrid::micro"
 cyclomatic = 11
 cognitive = 16
 nesting = 3
-statements = 36
+statements = 37
 conditions = 1
 params = 4
 

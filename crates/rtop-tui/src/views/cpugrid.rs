@@ -283,8 +283,10 @@ fn micro(f: &mut Frame, c: &Ctx<'_>, grid: &Grid<'_>, hits: &mut HitMap) {
     let offset =
         crate::widgets::scroll_offset(t.offset.get(), cursor_row, visible, g.rows as usize);
     t.offset.set(offset);
-    t.viewport.set(visible.min(g.rows as usize) * per_row);
-    for line in 0..visible.min(g.rows as usize - offset) {
+    // scroll_offset leaves at least `shown` rows below the offset.
+    let shown = visible.min(g.rows as usize);
+    t.viewport.set(shown * per_row);
+    for line in 0..shown {
         let row = offset + line;
         let y = inner.y + line as u16;
         let first = row * per_row;

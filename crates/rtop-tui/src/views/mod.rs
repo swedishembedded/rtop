@@ -149,7 +149,7 @@ pub fn resizable(
     // e[i]..e[i + 1] is pane i; the user moves e[1..n].
     let mut e: Vec<u16> = rects.iter().map(|r| extent(*r).0).collect();
     e.push(start + len);
-    for (i, id) in ids.iter().enumerate().take(n - 1) {
+    for (i, id) in ids.iter().enumerate() {
         if let Some(p) = s.splits.get(id).filter(|_| draggable(i)) {
             e[i + 1] = boundary_at(start, len, *p);
         }
