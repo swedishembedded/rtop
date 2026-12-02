@@ -199,7 +199,8 @@ fn move_cursor(s: &mut AppState, panel_idx: usize, delta: i64) {
     let t = &s.location.tables[panel_idx];
     let detailed = t.panel == Panel::Gpus;
     let next = match t.selected.as_ref().and_then(|r| rows.position(r)) {
-        Some(cur) => (cur as i64 + delta).clamp(0, rows.len() as i64 - 1) as usize,
+        // select_index keeps it within the rows.
+        Some(cur) => (cur as i64 + delta).max(0) as usize,
         // Nothing selected: the first motion selects the top visible row.
         None => t.offset.get().min(rows.len() - 1),
     };
@@ -306,7 +307,6 @@ fn row_target(s: &AppState, g: &SystemGraph, row: &RowId) -> Option<EntityId> {
         RowId::Node(id) => Some(id.clone()),
         RowId::Edge(k) => match &s.location.inspect {
             Some(cur) if *cur == k.source => Some(k.target.clone()),
-            Some(cur) if *cur == k.target => Some(k.source.clone()),
             _ => Some(k.source.clone()),
         },
         RowId::Seq(seq) => {

@@ -215,13 +215,13 @@ fn term_matches(t: &Term, n: &Node) -> bool {
             let v = if metric == &["pid"] {
                 n.attr("pid").and_then(|p| p.as_u64()).map(|p| p as f64)
             } else {
-                // Sum the metric family (e.g. read + write) when several exist.
+                // A pair of byte rates (read + write) is their sum; a single
+                // one sums to itself.
                 let vals: Vec<f64> = metric.iter().filter_map(|m| n.f64(m)).collect();
-                let pair = metric.len() > 1
-                    && metric
-                        .iter()
-                        .take(2)
-                        .all(|m| m.contains("_bytes_per_second"));
+                let pair = metric
+                    .iter()
+                    .take(2)
+                    .all(|m| m.contains("_bytes_per_second"));
                 if pair {
                     (!vals.is_empty()).then(|| vals.iter().take(2).sum())
                 } else {

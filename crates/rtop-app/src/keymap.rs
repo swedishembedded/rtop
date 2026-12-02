@@ -208,7 +208,8 @@ pub fn resolve(pending: &[Key], key: Key) -> Resolution {
         if b.keys == seq.as_slice() {
             return Resolution::Cmd(b.cmd);
         }
-        if b.keys.len() > seq.len() && b.keys.starts_with(&seq) {
+        // A binding equal to the sequence has returned above.
+        if b.keys.starts_with(&seq) {
             prefix = true;
         }
     }

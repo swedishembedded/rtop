@@ -55,11 +55,11 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 2950
-decisions = 153
-conditions = 210
-cyclomatic = 677
-cognitive = 403
+lines = 2947
+decisions = 151
+conditions = 206
+cyclomatic = 673
+cognitive = 401
 duplicate_tokens = 736
 panics = 23
 unsafe_blocks = 0
@@ -136,8 +136,8 @@ unsafe_blocks = 0
 
 [[allow.function]]
 id = "rtop_app::filter::term_matches"
-cyclomatic = 23
-cognitive = 23
+cyclomatic = 22
+cognitive = 22
 nesting = 4
 statements = 16
 conditions = 5
@@ -202,7 +202,7 @@ id = "rtop_app::reducer::mouse::mouse"
 cyclomatic = 33
 cognitive = 25
 nesting = 3
-statements = 35
+statements = 34
 conditions = 2
 params = 4
 

@@ -49,10 +49,9 @@ pub(super) fn mouse(s: &mut AppState, g: &SystemGraph, m: MouseAction, fx: &mut 
     match m {
         MouseAction::Resize { split, permille } => {
             s.splits.insert(split, permille.min(1000));
-            s.dirty = true;
         }
         MouseAction::ResetSplit(split) => {
-            s.dirty |= s.splits.remove(&split).is_some();
+            s.splits.remove(&split);
         }
         MouseAction::Click(Hit::Tab(v)) => switch_view(s, g, v, fx),
         MouseAction::Click(Hit::Back) => {
