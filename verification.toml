@@ -65,11 +65,11 @@ panics = 23
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9000
-decisions = 357
-conditions = 418
+lines = 9002
+decisions = 356
+conditions = 417
 cyclomatic = 1198
-cognitive = 1042
+cognitive = 1035
 duplicate_tokens = 2176
 panics = 100
 unsafe_blocks = 0
@@ -295,15 +295,6 @@ nesting = 2
 statements = 32
 conditions = 2
 params = 3
-
-[[allow.function]]
-id = "rtop_collectors::filesystems::<FilesystemCollector as Collector>::sample"
-cyclomatic = 10
-cognitive = 20
-nesting = 4
-statements = 35
-conditions = 1
-params = 1
 
 [[allow.function]]
 id = "rtop_collectors::gpu::fdinfo::scan"

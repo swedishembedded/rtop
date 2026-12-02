@@ -132,39 +132,9 @@ impl Collector for FilesystemCollector {
                 .text("root", &m.root)
                 .attr("read_only", m.options.split(',').any(|o| o == "ro"))
                 .attr("remote", remote);
-            match self.usage(&m.mount_point, remote) {
-                Ok(u) => {
-                    let used = u.total_bytes.saturating_sub(u.free_bytes);
-                    n.push_metric("capacity_bytes", Metric::u64(u.total_bytes));
-                    n.push_metric("used_bytes", Metric::u64(used));
-                    n.push_metric("available_bytes", Metric::u64(u.available_bytes));
-                    // As df: used / (used + available), reserved blocks excluded.
-                    let denom = used + u.available_bytes;
-                    n.push_metric(
-                        "used_percent",
-                        if denom == 0 {
-                            Metric::unavailable(Unavailable::NotMeasurable)
-                        } else {
-                            Metric::f64(100.0 * used as f64 / denom as f64)
-                        },
-                    );
-                    n.push_metric("inodes_total", Metric::u64(u.total_inodes));
-                    n.push_metric("inodes_free", Metric::u64(u.free_inodes));
-                }
-                Err(reason) => {
-                    if reason == Unavailable::TimedOut {
-                        timed_out += 1;
-                    }
-                    for k in [
-                        "capacity_bytes",
-                        "used_bytes",
-                        "available_bytes",
-                        "used_percent",
-                    ] {
-                        n.push_metric(k, Metric::unavailable(reason));
-                    }
-                }
-            }
+            let usage = self.usage(&m.mount_point, remote);
+            timed_out += usize::from(usage == Err(Unavailable::TimedOut));
+            usage_metrics(&mut n, usage);
             patch.node(n);
             if m.major != 0 {
                 let name = devnames
@@ -189,6 +159,40 @@ impl Collector for FilesystemCollector {
             .then(|| format!("{timed_out} remote filesystem(s) did not answer statvfs"));
         Ok(Sample { patch, degraded })
     }
+}
+
+/// Capacity, use and inodes of a mount, or why they are unknown.
+fn usage_metrics(n: &mut NodeUpdate, usage: Result<FsUsage, Unavailable>) {
+    let u = match usage {
+        Ok(u) => u,
+        Err(reason) => {
+            for k in [
+                "capacity_bytes",
+                "used_bytes",
+                "available_bytes",
+                "used_percent",
+            ] {
+                n.push_metric(k, Metric::unavailable(reason));
+            }
+            return;
+        }
+    };
+    let used = u.total_bytes.saturating_sub(u.free_bytes);
+    n.push_metric("capacity_bytes", Metric::u64(u.total_bytes));
+    n.push_metric("used_bytes", Metric::u64(used));
+    n.push_metric("available_bytes", Metric::u64(u.available_bytes));
+    // As df: used / (used + available), reserved blocks excluded.
+    let denom = used + u.available_bytes;
+    n.push_metric(
+        "used_percent",
+        if denom == 0 {
+            Metric::unavailable(Unavailable::NotMeasurable)
+        } else {
+            Metric::f64(100.0 * used as f64 / denom as f64)
+        },
+    );
+    n.push_metric("inodes_total", Metric::u64(u.total_inodes));
+    n.push_metric("inodes_free", Metric::u64(u.free_inodes));
 }
 
 #[cfg(test)]
