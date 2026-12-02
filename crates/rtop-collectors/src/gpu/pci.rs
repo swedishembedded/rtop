@@ -135,9 +135,33 @@ pub fn node(
     rates: &mut RateTracker<(String, String)>,
     now: Timestamp,
 ) -> NodeUpdate {
+    let mut n = identity(fs, d, class, provider, names);
+    attributes(fs, d, &mut n);
+    runtime_power(fs, d, &mut n, rates, now);
+    pcie_errors(fs, d, &mut n);
+    // Reading link state accesses configuration space, which resumes a
+    // suspended device.
+    if read(fs, d, "power/runtime_status").as_deref() != Some("suspended") {
+        pcie_link(fs, d, &mut n);
+    }
+    n
+}
+
+/// An attribute file of the device, trimmed.
+fn read(fs: &dyn KernelFs, d: &Device, file: &str) -> Option<String> {
+    fs.read_attr(&format!("{}/{file}", d.dir)).ok()
+}
+
+/// Name, vendor, class, driver and its version, and the PCI ids.
+fn identity(
+    fs: &dyn KernelFs,
+    d: &Device,
+    class: &'static str,
+    provider: &'static str,
+    names: &mut Names,
+) -> NodeUpdate {
     let vendor = d.vendor();
-    let attr = |f: &str| fs.read_attr(&format!("{}/{f}", d.dir)).ok();
-    let name = attr("product_name")
+    let name = read(fs, d, "product_name")
         .or_else(|| names.product(fs, d))
         .unwrap_or_else(|| {
             let what = match class {
@@ -174,9 +198,17 @@ pub fn node(
         "pci_device_id",
         format!("{}:{}", id(&d.vendor_id), id(&d.device_id)),
     );
-    if let (Some(v), Some(s)) = (attr("subsystem_vendor"), attr("subsystem_device")) {
+    if let (Some(v), Some(s)) = (
+        read(fs, d, "subsystem_vendor"),
+        read(fs, d, "subsystem_device"),
+    ) {
         n.push_attr("pci_subsystem_id", format!("{}:{}", id(&v), id(&s)));
     }
+    n
+}
+
+/// PCI class and revision, interrupt, locality, power state and IOMMU group.
+fn attributes(fs: &dyn KernelFs, d: &Device, n: &mut NodeUpdate) {
     for (key, file) in [
         ("pci_class", "class"),
         ("pci_revision", "revision"),
@@ -186,13 +218,26 @@ pub fn node(
         ("runtime_status", "power/runtime_status"),
         ("runtime_control", "power/control"),
     ] {
-        if let Some(v) = attr(file) {
-            n = n.text(key, &v);
+        if let Some(v) = read(fs, d, file) {
+            n.push_text(key, &v);
         }
     }
-    if let Some(numa) = attr("numa_node").filter(|v| !v.starts_with('-')) {
-        n = n.text("numa_node", &numa);
+    if let Some(numa) = read(fs, d, "numa_node").filter(|v| !v.starts_with('-')) {
+        n.push_text("numa_node", &numa);
     }
+    if let Ok(group) = fs.read_link(&format!("{}/iommu_group", d.dir)) {
+        n.push_text("iommu_group", group.rsplit('/').next().unwrap_or_default());
+    }
+}
+
+/// Time awake and suspended under runtime power management.
+fn runtime_power(
+    fs: &dyn KernelFs,
+    d: &Device,
+    n: &mut NodeUpdate,
+    rates: &mut RateTracker<(String, String)>,
+    now: Timestamp,
+) {
     let seconds = |f: &str| {
         fs.read_u64(&format!("{}/power/{f}", d.dir))
             .ok()
@@ -210,16 +255,16 @@ pub fn node(
     if let Some((_, total)) = seconds("runtime_suspended_time") {
         n.push_metric("runtime_suspended_seconds", total);
     }
-    if let Ok(group) = fs.read_link(&format!("{}/iommu_group", d.dir)) {
-        n = n.text("iommu_group", group.rsplit('/').next().unwrap_or_default());
-    }
-    // Advanced Error Reporting counts, kept by the kernel since boot.
+}
+
+/// Advanced Error Reporting counts, kept by the kernel since boot.
+fn pcie_errors(fs: &dyn KernelFs, d: &Device, n: &mut NodeUpdate) {
     for (key, file) in [
         ("pcie_correctable_errors_total", "aer_dev_correctable"),
         ("pcie_nonfatal_errors_total", "aer_dev_nonfatal"),
         ("pcie_fatal_errors_total", "aer_dev_fatal"),
     ] {
-        let total = attr(file).and_then(|text| {
+        let total = read(fs, d, file).and_then(|text| {
             text.lines()
                 .find(|l| l.starts_with("TOTAL_"))?
                 .split_whitespace()
@@ -231,29 +276,28 @@ pub fn node(
             n.push_metric(key, Metric::u64(v));
         }
     }
-    // Reading link state accesses configuration space, which resumes a
-    // suspended device.
-    if attr("power/runtime_status").as_deref() != Some("suspended") {
-        for (key, file) in [
-            ("pcie_link_speed", "current_link_speed"),
-            ("pcie_link_speed_max", "max_link_speed"),
-        ] {
-            if let Some(v) = attr(file).filter(|v| !v.starts_with("Unknown")) {
-                n = n.text(key, &v);
-            }
-        }
-        for (key, file) in [
-            ("pcie_link_width", "current_link_width"),
-            ("pcie_link_width_max", "max_link_width"),
-        ] {
-            // 0 and 255 mean there is no link to speak of (integrated).
-            let width = fs.read_u64(&format!("{}/{file}", d.dir)).ok();
-            if let Some(w) = width.filter(|w| (1..255).contains(w)) {
-                n.push_metric(key, Metric::u64(w));
-            }
+}
+
+/// Link speed and width, current and maximum.
+fn pcie_link(fs: &dyn KernelFs, d: &Device, n: &mut NodeUpdate) {
+    for (key, file) in [
+        ("pcie_link_speed", "current_link_speed"),
+        ("pcie_link_speed_max", "max_link_speed"),
+    ] {
+        if let Some(v) = read(fs, d, file).filter(|v| !v.starts_with("Unknown")) {
+            n.push_text(key, &v);
         }
     }
-    n
+    for (key, file) in [
+        ("pcie_link_width", "current_link_width"),
+        ("pcie_link_width_max", "max_link_width"),
+    ] {
+        // 0 and 255 mean there is no link to speak of (integrated).
+        let width = fs.read_u64(&format!("{}/{file}", d.dir)).ok();
+        if let Some(w) = width.filter(|w| (1..255).contains(w)) {
+            n.push_metric(key, Metric::u64(w));
+        }
+    }
 }
 
 #[cfg(test)]

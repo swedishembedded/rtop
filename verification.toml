@@ -65,11 +65,11 @@ panics = 23
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 8914
+lines = 8947
 decisions = 369
 conditions = 432
-cyclomatic = 1192
-cognitive = 1087
+cyclomatic = 1198
+cognitive = 1083
 duplicate_tokens = 2349
 panics = 100
 unsafe_blocks = 0
@@ -349,15 +349,6 @@ nesting = 2
 statements = 39
 conditions = 1
 params = 2
-
-[[allow.function]]
-id = "rtop_collectors::gpu::pci::node"
-cyclomatic = 22
-cognitive = 29
-nesting = 3
-statements = 47
-conditions = 1
-params = 7
 
 [[allow.function]]
 id = "rtop_collectors::health::<HealthCollector as Collector>::sample"
