@@ -225,9 +225,6 @@ pub fn panel(f: &mut Frame, area: Rect, c: &Ctx<'_>, n: &Node, hits: &mut HitMap
             .max()
             .unwrap_or(0)
             .min(right.saturating_sub(x));
-        if w == 0 {
-            break;
-        }
         let mut lines = Vec::new();
         for &i in &col {
             if !lines.is_empty() {

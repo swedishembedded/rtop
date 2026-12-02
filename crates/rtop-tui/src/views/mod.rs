@@ -212,7 +212,7 @@ fn summary_block(
             ..inner
         },
     );
-    if text_w < inner.width && !graphs.is_empty() {
+    if text_w < inner.width {
         let gx = inner.x + text_w + 1;
         let gw = inner.width - text_w - 1;
         let each = (inner.height / graphs.len() as u16).max(1);

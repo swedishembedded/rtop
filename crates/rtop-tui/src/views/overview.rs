@@ -57,9 +57,6 @@ fn card(f: &mut Frame, area: Rect, c: Card, hits: &mut HitMap) {
     ]);
     let inner = framed(f, area, panel(title, false));
     hits.push(area, Hit::Tab(c.view));
-    if inner.height == 0 {
-        return;
-    }
     let mut y = inner.y;
     let head = Span::styled(
         c.value.clone(),
