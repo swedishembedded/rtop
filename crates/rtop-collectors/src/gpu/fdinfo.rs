@@ -69,7 +69,39 @@ pub struct DrmClient {
     pub memory: BTreeMap<(&'static str, String), u64>,
 }
 
+/// A per-class key: its prefix, how its value reads and where it goes.
+type PerClass<'a> = (
+    &'static str,
+    fn(&str) -> Option<u64>,
+    &'a mut BTreeMap<String, u64>,
+);
+
 impl DrmClient {
+    /// Records a per-class or memory key; the first matching prefix
+    /// decides, so the capacity of an engine is not its busy time.
+    fn record(&mut self, k: &str, v: &str) {
+        let plain = |v: &str| v.parse().ok();
+        let ns = |v: &str| v.strip_suffix(" ns").and_then(|n| n.trim().parse().ok());
+        let per_class: [PerClass<'_>; 5] = [
+            ("drm-engine-capacity-", plain, &mut self.capacity),
+            ("drm-engine-", ns, &mut self.engines),
+            ("drm-cycles-", plain, &mut self.cycles),
+            ("drm-total-cycles-", plain, &mut self.total_cycles),
+            ("drm-maxfreq-", hertz, &mut self.max_hz),
+        ];
+        for (prefix, parse, map) in per_class {
+            if let Some(class) = k.strip_prefix(prefix) {
+                map.extend(parse(v).map(|n| (class.to_owned(), n)));
+                return;
+            }
+        }
+        if let Some((category, region)) = memory_key(k)
+            && let Some(n) = bytes(v)
+        {
+            self.memory.insert((category, region.to_owned()), n);
+        }
+    }
+
     /// Bytes of one category over every region, if the driver reports it.
     pub fn memory_of(&self, category: &str) -> Option<u64> {
         self.memory
@@ -128,37 +160,14 @@ pub fn drm_fdinfo(text: &str) -> Option<DrmClient> {
             continue;
         };
         let v = v.trim();
-        if k == "drm-client-id" {
-            c.client_id = v.parse().ok()?;
-            have_id = true;
-        } else if k == "drm-pdev" {
-            c.pdev = v.to_owned();
-        } else if k == "drm-driver" {
-            c.driver = v.to_owned();
-        } else if let Some(class) = k.strip_prefix("drm-engine-capacity-") {
-            if let Ok(n) = v.parse() {
-                c.capacity.insert(class.to_owned(), n);
+        match k {
+            "drm-client-id" => {
+                c.client_id = v.parse().ok()?;
+                have_id = true;
             }
-        } else if let Some(engine) = k.strip_prefix("drm-engine-") {
-            if let Some(ns) = v.strip_suffix(" ns").and_then(|n| n.trim().parse().ok()) {
-                c.engines.insert(engine.to_owned(), ns);
-            }
-        } else if let Some(class) = k.strip_prefix("drm-cycles-") {
-            if let Ok(n) = v.parse() {
-                c.cycles.insert(class.to_owned(), n);
-            }
-        } else if let Some(class) = k.strip_prefix("drm-total-cycles-") {
-            if let Ok(n) = v.parse() {
-                c.total_cycles.insert(class.to_owned(), n);
-            }
-        } else if let Some(class) = k.strip_prefix("drm-maxfreq-") {
-            if let Some(hz) = hertz(v) {
-                c.max_hz.insert(class.to_owned(), hz);
-            }
-        } else if let Some((category, region)) = memory_key(k)
-            && let Some(n) = bytes(v)
-        {
-            c.memory.insert((category, region.to_owned()), n);
+            "drm-pdev" => c.pdev = v.to_owned(),
+            "drm-driver" => c.driver = v.to_owned(),
+            _ => c.record(k, v),
         }
     }
     have_id.then_some(c)
