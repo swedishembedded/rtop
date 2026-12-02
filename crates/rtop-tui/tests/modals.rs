@@ -291,6 +291,16 @@ fn a_context_menu_opens_at_the_pointer_and_stays_on_screen() {
         y: 0,
     });
     assert_eq!(w.draw(100, 30).hits.modal.unwrap().width, 37 + 4);
+    // Width is in cells: a title of 37 cells with non-ASCII ones too.
+    w.s.modal = Some(Modal::Context {
+        targets: targets(1),
+        title: "a-rather-long-process-name · PID 4242".into(),
+        items: items.clone(),
+        cursor: 0,
+        x: 0,
+        y: 0,
+    });
+    assert_eq!(w.draw(100, 30).hits.modal.unwrap().width, 37 + 4);
     // An empty menu is just a frame and a terminal narrower than the menu clips it.
     w.s.modal = Some(Modal::Context {
         targets: vec![],

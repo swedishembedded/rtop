@@ -115,7 +115,7 @@ panics = 1
 unsafe_blocks = 0
 
 [totals.rtop-tui]
-lines = 5769
+lines = 5770
 decisions = 228
 conditions = 276
 cyclomatic = 802

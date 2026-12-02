@@ -17,3 +17,31 @@ patch = "verification/baseline/determinism.patch"
 [[difference]]
 observation = "sessions/mouse-storage.txt"
 reason = "A unitless value that is not whole (a disk's mean queue depth, a load average) keeps two decimals instead of rounding to a whole count."
+
+[[difference]]
+observation = "sessions/binding-071-rows.txt"
+reason = "Menu labels and hints are measured in cells, not bytes: an entry with \"…\" has its hint flush with the right edge again."
+
+[[difference]]
+observation = "sessions/mouse-overview.txt"
+reason = "Menu labels and hints are measured in cells, not bytes: an entry with \"…\" has its hint flush with the right edge again."
+
+[[difference]]
+observation = "sessions/mouse-processes.txt"
+reason = "Menu labels and hints are measured in cells, not bytes: an entry with \"…\" has its hint flush with the right edge again."
+
+[[difference]]
+observation = "shots/context-menu-120x36.html"
+reason = "Menu labels and hints are measured in cells, not bytes: an entry with \"…\" has its hint flush with the right edge again."
+
+[[difference]]
+observation = "shots/context-menu-160x48.html"
+reason = "Menu labels and hints are measured in cells, not bytes: an entry with \"…\" has its hint flush with the right edge again."
+
+[[difference]]
+observation = "shots/context-menu-50x16.html"
+reason = "Menu labels and hints are measured in cells, not bytes: an entry with \"…\" has its hint flush with the right edge again."
+
+[[difference]]
+observation = "shots/context-menu-80x24.html"
+reason = "Menu labels and hints are measured in cells, not bytes: an entry with \"…\" has its hint flush with the right edge again."

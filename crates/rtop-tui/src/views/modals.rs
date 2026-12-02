@@ -13,6 +13,7 @@ use rtop_app::keymap::{BINDINGS, describe};
 use rtop_app::reducer::filtered_signals;
 use rtop_app::state::Modal;
 use rtop_app::{AppState, Hit};
+use unicode_width::UnicodeWidthStr;
 
 use crate::hits::HitMap;
 use crate::theme;
@@ -246,10 +247,10 @@ pub fn render(f: &mut Frame, area: Rect, s: &AppState, hits: &mut HitMap) {
         } => {
             let w = menu
                 .iter()
-                .map(|i| i.label.len() + i.hint.len() + 6)
+                .map(|i| i.label.width() + i.hint.width() + 6)
                 .max()
                 .unwrap_or(20)
-                .max(title.len() + 4) as u16;
+                .max(title.width() + 4) as u16;
             let h = menu.len() as u16 + 2;
             let x = (*x).min(area.x + area.width.saturating_sub(w));
             let y = (*y).min(area.y + area.height.saturating_sub(h));
@@ -270,8 +271,8 @@ pub fn render(f: &mut Frame, area: Rect, s: &AppState, hits: &mut HitMap) {
                 .enumerate()
                 .map(|(i, it)| {
                     let danger = it.label.contains("kill") || it.label.contains("Terminate");
-                    let gap =
-                        (inner.width as usize).saturating_sub(it.label.len() + it.hint.len() + 2);
+                    let gap = (inner.width as usize)
+                        .saturating_sub(it.label.width() + it.hint.width() + 2);
                     (
                         Line::from(vec![
                             Span::styled(
