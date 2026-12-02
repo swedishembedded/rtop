@@ -286,6 +286,9 @@ pub fn agent(env: &Env) -> Vec<Box<dyn Collector>> {
 /// Read limit for ordinary kernel files.
 pub(crate) const SMALL: usize = 256 * 1024;
 
+/// Read limit for large tables (mountinfo, process status).
+pub(crate) const LARGE: usize = 16 << 20;
+
 /// The process `pid` names now, read through `buf`; `None` once it is gone.
 pub(crate) fn identity_of(
     fs: &dyn KernelFs,
@@ -297,5 +300,3 @@ pub(crate) fn identity_of(
         start_time_ticks: s.starttime,
     })
 }
-/// Read limit for large tables (mountinfo, process status).
-pub(crate) const LARGE: usize = 16 << 20;
