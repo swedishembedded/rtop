@@ -44,7 +44,7 @@ struct Config {
 #[serde(deny_unknown_fields)]
 struct Difference {
     observation: String,
-    #[allow(dead_code)] // read by reviewers; required so every entry has one
+    /// Why the change is intended; printed with the difference.
     reason: String,
 }
 
@@ -229,7 +229,7 @@ pub fn equivalence(root: &Path) -> Result<bool> {
         files(&work.join("baseline"))?,
         files(&work.join("candidate"))?,
     );
-    let approved = |name: &str| cfg.difference.iter().any(|d| d.observation == name);
+    let approved = |name: &str| cfg.difference.iter().find(|d| d.observation == name);
     let (mut differences, mut differing) = (0, Vec::new());
     let names: std::collections::BTreeSet<&String> = then.keys().chain(now.keys()).collect();
     for name in &names {
@@ -240,8 +240,8 @@ pub fn equivalence(root: &Path) -> Result<bool> {
             (None, _) => "new".to_owned(),
         };
         differing.push(name.as_str());
-        if approved(name) {
-            println!("approved difference: {name}: {verdict}");
+        if let Some(d) = approved(name) {
+            println!("approved difference: {name}: {verdict} ({})", d.reason);
         } else {
             differences += 1;
             eprintln!("differs: {name}: {verdict}");

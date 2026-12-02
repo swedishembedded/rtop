@@ -125,7 +125,7 @@ panics = 105
 unsafe_blocks = 2
 
 [totals.xtask]
-lines = 2669
+lines = 2668
 decisions = 127
 conditions = 164
 cyclomatic = 564
