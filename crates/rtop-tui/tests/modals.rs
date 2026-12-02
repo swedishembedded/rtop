@@ -361,3 +361,85 @@ fn help_lists_every_binding_in_two_columns_when_wide_and_one_when_narrow() {
     let r = small.hits.modal.unwrap();
     assert_eq!((r.width, r.height), (36, 8));
 }
+
+#[test]
+fn menu_entries_never_spill_outside_their_dialog_and_buttons_sit_at_fixed_offsets() {
+    let mut w = world_with_processes();
+    // A long list in a short terminal.
+    for height in [8, 12, 20] {
+        w.s.modal = Some(Modal::Signals {
+            targets: targets(1),
+            query: String::new(),
+            cursor: 3,
+        });
+        let shot = w.draw(100, height);
+        let r = shot.hits.modal.unwrap();
+        for (cell, hit) in shot.hits.iter() {
+            if matches!(hit, Hit::MenuItem(_)) {
+                assert!(
+                    cell.y >= r.y && cell.y + cell.height <= r.y + r.height,
+                    "{height}: {cell:?} outside {r:?}"
+                );
+            }
+        }
+        assert!(shot.hits.iter().any(|(_, h)| matches!(h, Hit::MenuItem(_))));
+    }
+    // The buttons of a confirmation: two cells in, and 24 cells in.
+    w.s.modal = Some(Modal::Confirm {
+        targets: targets(1),
+        signal: 15,
+        signal_name: "SIGTERM",
+    });
+    let shot = w.draw(100, 30);
+    let r = shot.hits.modal.unwrap();
+    let (yx, yy) = shot.at(" y ");
+    let (nx, ny) = shot.at(" n ");
+    assert_eq!((yx, nx), (r.x + 1 + 2, r.x + 1 + 24));
+    assert_eq!((yy, ny), (r.y + r.height - 2, r.y + r.height - 2));
+    assert_eq!(shot.hits.at(yx + 19, yy), Some(&Hit::MenuItem(0)));
+    assert_eq!(shot.hits.at(yx + 20, yy), None);
+    assert_eq!(shot.hits.at(nx + 13, ny), Some(&Hit::MenuItem(1)));
+    assert_eq!(shot.hits.at(nx + 14, ny), None);
+}
+
+#[test]
+fn the_picker_is_as_tall_as_its_list_needs_within_the_screen() {
+    let mut w = world_with_processes();
+    for query in ["zzzz", "kill", "sigu", "sigt", "sig", ""] {
+        let n = rtop_app::reducer::filtered_signals(query).len() as u16;
+        for rows in [10u16, 24, 80] {
+            w.s.modal = Some(Modal::Signals {
+                targets: targets(1),
+                query: query.into(),
+                cursor: 0,
+            });
+            let h = w.draw(100, rows).hits.modal.unwrap().height;
+            let want = (n + 4).min(rows - 2).max(6);
+            assert_eq!(h, want, "{query:?} ({n} signals) in {rows} rows");
+        }
+    }
+}
+
+#[test]
+fn context_menu_hints_are_flush_with_the_right_edge() {
+    let mut w = world_with_processes();
+    w.s.modal = Some(Modal::Context {
+        targets: targets(1),
+        title: "job1 - PID 1".into(),
+        items: vec![menu_item("Inspect", "Enter"), menu_item("Copy", "y")],
+        cursor: 0,
+        x: 5,
+        y: 5,
+    });
+    let shot = w.draw(100, 30);
+    let r = shot.hits.modal.unwrap();
+    let line = |i: u16| -> String {
+        shot.line(r.y + 1 + i)
+            .chars()
+            .skip(usize::from(r.x))
+            .take(usize::from(r.width))
+            .collect()
+    };
+    assert_eq!(line(0), "│ Inspect  Enter │");
+    assert_eq!(line(1), "│ Copy         y │");
+}

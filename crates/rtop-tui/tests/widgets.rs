@@ -729,3 +729,74 @@ fn cells_are_padded_aligned_and_truncated_to_their_column() {
     let shot = draw_table_with(&w, 24, 5, &cols, "");
     assert_eq!(shot.line(2), "│abcdefg…   ab ab      │");
 }
+
+#[test]
+fn a_bar_colours_each_cell_by_the_lane_of_its_middle_and_never_leaves_empty_spans() {
+    // Seven cells: the middles are 7 %, 21 %, 36 %, 50 %, 64 %, 79 % and 93 %.
+    let cells: Vec<Color> = bar(Some(100.0), 7, Fill::Lanes)
+        .iter()
+        .flat_map(|s| s.content.chars().map(move |_| s.style.fg.unwrap()))
+        .collect();
+    use rtop_tui::theme::{BAD, GOOD, WARN};
+    assert_eq!(cells, [GOOD, GOOD, GOOD, WARN, WARN, WARN, BAD]);
+    // No run of equal colour is split, and none is empty.
+    for (pct, width) in [
+        (100.0, 4),
+        (100.0, 0),
+        (0.0, 5),
+        (50.0, 10),
+        (53.0, 10),
+        (37.0, 7),
+    ] {
+        let spans = bar(Some(pct), width, Fill::Lanes);
+        assert!(
+            spans.iter().all(|s| !s.content.is_empty()),
+            "{pct} in {width}"
+        );
+    }
+    assert!(bar(Some(100.0), 0, Fill::Lanes).is_empty());
+    let two: Vec<_> = bar(Some(100.0), 4, Fill::Solid(Color::Red));
+    assert_eq!(two.len(), 1);
+}
+
+#[test]
+fn a_table_that_fits_all_its_rows_has_no_position_note() {
+    let w = procs(6);
+    // Six rows in six lines: nothing to scroll.
+    assert!(
+        !draw_table(&w, 40, 9).line(8).contains('/'),
+        "{}",
+        draw_table(&w, 40, 9).line(8)
+    );
+    // One line fewer: the note appears.
+    assert!(
+        draw_table(&w, 40, 8).line(7).contains(" 1-5/6 "),
+        "{}",
+        draw_table(&w, 40, 8).line(7)
+    );
+}
+
+#[test]
+fn sortable_headers_are_targets_exactly_over_their_column_and_not_over_the_gaps() {
+    let w = procs(3);
+    let shot = draw_table(&w, 40, 8);
+    let y = 1;
+    let (nx, _) = shot.at("NAME");
+    let (px, _) = shot.at("PID");
+    let (lx, _) = shot.at("LOW");
+    let name = Hit::Header {
+        panel: Panel::Processes,
+        sort: SortKey::Name,
+    };
+    let pid = Hit::Header {
+        panel: Panel::Processes,
+        sort: SortKey::Pid,
+    };
+    // The name column is flexible: it ends one cell before the next column starts.
+    assert_eq!(shot.hits.at(nx, y), Some(&name));
+    assert_eq!(shot.hits.at(px - 2, y), Some(&name));
+    assert_eq!(shot.hits.at(px - 1, y), None, "the gap between columns");
+    assert_eq!(shot.hits.at(px, y), Some(&pid));
+    assert_eq!(shot.hits.at(lx - 2, y), Some(&pid));
+    assert_eq!(shot.hits.at(lx - 1, y), None);
+}

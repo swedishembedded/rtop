@@ -421,7 +421,7 @@ fn a_summary_block_puts_its_graphs_in_the_right_half_from_70_columns_inside() {
     w.history(
         &host,
         "memory_used_percent",
-        &[Some(100.0), Some(50.0), Some(25.0), Some(100.0)],
+        &[Some(60.0), Some(50.0), Some(25.0), Some(40.0)],
     );
     w.history(
         &host,
@@ -443,38 +443,35 @@ fn a_summary_block_puts_its_graphs_in_the_right_half_from_70_columns_inside() {
     // The second graph starts `each` rows below the first, its label in the same column.
     let (gx2, ly2) = shot.at("memory pressure");
     assert_eq!((gx2, ly2), (gx, ly + each));
-    // The graph is drawn to the right edge of the block, newest sample last: 100 % fills its column.
+    // The graph is drawn to the right edge of the block, newest sample last, on the fixed 0-100 scale
+    // (a series that never exceeds 60 does not fill its height).
     let right = 71 - 1;
-    assert_eq!(shot.line(ly + 1).chars().nth(usize::from(right)), Some('█'));
+    let at = |y: u16, dx: u16| shot.line(y).chars().nth(usize::from(right - dx)).unwrap();
+    let last = ly + each - 1;
     assert_eq!(
-        shot.fg(right, ly + 1),
-        theme::BAD,
-        "100 % is in the red lane"
-    );
-    let bottom_row = ly + each;
-    assert_eq!(
-        shot.line(bottom_row - 1).chars().nth(usize::from(right)),
-        Some('█')
-    );
-    // Earlier samples: 50 % fills the bottom row and half the next, 25 % is six eighths of the bottom row.
-    assert_eq!(
-        shot.line(bottom_row - 1)
-            .chars()
-            .nth(usize::from(right) - 1),
-        Some('▆')
+        [at(last, 3), at(last, 2), at(last, 1), at(last, 0)],
+        ['█', '█', '▆', '█']
     );
     assert_eq!(
-        shot.line(bottom_row - 1)
-            .chars()
-            .nth(usize::from(right) - 2),
-        Some('█')
+        [
+            at(last - 1, 3),
+            at(last - 1, 2),
+            at(last - 1, 1),
+            at(last - 1, 0)
+        ],
+        ['▆', '▄', ' ', '▂']
     );
-    assert_eq!(
-        shot.line(bottom_row - 2)
-            .chars()
-            .nth(usize::from(right) - 2),
-        Some('▄')
-    );
+    assert_eq!(at(last - 2, 3), ' ');
+    assert_eq!(shot.fg(right, last), theme::GOOD);
+    // The text half never reaches into the graph half.
+    for y in top + 1..bottom {
+        assert_eq!(
+            shot.line(y).chars().nth(36),
+            Some(' '),
+            "row {y}: {}",
+            shot.line(y)
+        );
+    }
     // Below 70 columns inside there are no graphs and the text takes the whole width.
     let narrow = w.draw(71, 40);
     assert!(!narrow.has("used %") && !narrow.has("memory pressure"));
@@ -603,4 +600,36 @@ fn summary_heights_are_one_line_per_row_and_the_frame() {
             .y,
         1 + 6
     );
+}
+
+#[test]
+fn the_cpu_scheduler_summary_appears_exactly_when_full_cells_fit_beside_it() {
+    let mut b = Build::new();
+    let mut v = vec![host()];
+    v.extend((0..12).map(|i| cpu(i, Some(10.0), None)));
+    v.push(process(1, "init", 1.0));
+    b.nodes(v);
+    let mut w = world_of(b.g);
+    w.keys("2");
+    // Twelve CPUs in five rows need three columns of 25: 74 cells beside the 46 of the summary.
+    assert!(
+        !w.draw(121, 14).has("Scheduler"),
+        "{}",
+        w.draw(121, 14).text()
+    );
+    assert!(w.draw(122, 14).has("Scheduler"));
+    // The grid takes three rows of text and the frame, the summary at least ten.
+    let shot = w.draw(140, 22);
+    assert_eq!(shot.hits.panel_rect(Panel::Cpus).unwrap().height, 10);
+    let shot = w.draw(121, 14);
+    assert_eq!(shot.hits.panel_rect(Panel::Cpus).unwrap().height, 6);
+}
+
+#[test]
+fn the_storage_summary_is_five_rows_for_its_three_lines() {
+    let mut w = machine(&[]);
+    w.keys("4");
+    let shot = w.draw(120, 40);
+    let (top, bottom) = block_rows(&shot, "╭ Storage");
+    assert_eq!(bottom - top + 1, 5);
 }

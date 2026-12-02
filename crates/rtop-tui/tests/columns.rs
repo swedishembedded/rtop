@@ -1874,3 +1874,26 @@ fn collector_cells_show_health_cost_cadence_and_why() {
     assert_eq!(cell(&cols, "DETAIL", &c("good")).0, "");
     assert_eq!(cell(&cols, "DETAIL", &c("unknown")).0, "");
 }
+
+#[test]
+fn a_load_that_comes_from_a_stale_collector_is_dimmed_not_coloured_by_level() {
+    let mut b = Build::new();
+    b.patch(
+        OLD,
+        vec![
+            nu(EntityKind::Process, "1:1").metric("cpu_usage_percent", Metric::f64(300.0)),
+            nu(EntityKind::LogicalCpu, "0").metric("cpu_usage_percent", Metric::f64(95.0)),
+        ],
+    );
+    b.status(OLD, CollectorState::Stale);
+    let cols = columns::processes(&b.g, 4.0);
+    assert_eq!(
+        cell(&cols, "CPU%", &r(EntityKind::Process, "1:1")),
+        ("300.0%*".into(), theme::dim())
+    );
+    let cols = columns::cpus(&b.g);
+    assert_eq!(
+        cell(&cols, "%", &r(EntityKind::LogicalCpu, "0")),
+        ("95.0%*".into(), theme::dim())
+    );
+}

@@ -210,12 +210,23 @@ fn metrics_with_history_show_a_sparkline_and_those_without_leave_it_blank() {
     let (_, ry) = shot.at("rss_bytes");
     assert!(!shot.line(ry).contains('█') && !shot.line(ry).contains('▄'));
     let _ = x;
-    // One sample is not a history.
+    // One sample is not a history; two are.
     let mut one = inspected();
+    one.clear_history();
     one.history(&pid1(), "threads", &[Some(5.0)]);
     let shot = one.draw(160, 50);
     let (_, ty) = shot.at("threads");
-    assert!(!shot.line(ty).contains('▄'));
+    assert!(
+        !shot
+            .line(ty)
+            .contains(['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█']),
+        "{}",
+        shot.line(ty)
+    );
+    one.history(&pid1(), "threads", &[Some(2.0), Some(5.0)]);
+    let shot = one.draw(160, 50);
+    let (_, ty) = shot.at("threads");
+    assert!(shot.line(ty).contains('█'), "{}", shot.line(ty));
 }
 
 #[test]
@@ -421,4 +432,55 @@ fn an_inspected_accelerator_gets_the_full_detail_below_its_metrics() {
     let p = inspected();
     assert!(!p.draw(160, 20).has("Deep inspection"));
     assert!(p.draw(160, 26).has("Deep inspection"));
+}
+
+#[test]
+fn metrics_are_formatted_by_the_unit_their_key_declares() {
+    let mut b = Build::new();
+    b.nodes(vec![
+        host(),
+        nu(EntityKind::Sensor, "s0")
+            .text("name", "probe")
+            .metric("rx_bytes_per_second", Metric::f64(2048.0))
+            .metric("interrupts_per_second", Metric::f64(5.0))
+            .metric("age_seconds", Metric::f64(3700.0))
+            .metric("read_latency_ms", Metric::f64(1.5))
+            .metric("temperature_celsius", Metric::f64(70.4))
+            .metric("power_w", Metric::f64(75.0))
+            .metric("frequency_mhz", Metric::f64(1500.0))
+            .metric("threads", Metric::f64(4.0))
+            .metric("cpu_usage_percent", Metric::f64(12.5))
+            .metric("rss_bytes", Metric::f64(1048576.0)),
+    ]);
+    let mut w = world_of(b.g);
+    w.s.location = Location::inspecting(View::Sensors, EntityId::new(EntityKind::Sensor, "s0"));
+    let shot = w.draw(160, 50);
+    for (key, want) in [
+        ("rx_bytes_per_second", "2.00 KiB/s"),
+        ("interrupts_per_second", "5.0/s"),
+        ("age_seconds", "1h01m"),
+        ("read_latency_ms", "1.50 ms"),
+        ("temperature_celsius", "70°C"),
+        ("power_w", "75.0 W"),
+        ("frequency_mhz", "1.50 GHz"),
+        ("threads", "4"),
+        ("cpu_usage_percent", "12.5%"),
+        ("rss_bytes", "1.00 MiB"),
+    ] {
+        let (_, y) = shot.at(key);
+        assert!(
+            norm(&shot.line(y)).contains(want),
+            "{key}: {}",
+            shot.line(y)
+        );
+    }
+}
+
+#[test]
+fn the_identity_box_takes_its_lines_and_at_most_a_third_of_a_short_page() {
+    let w = inspected();
+    // Three lines and the frame, then the metrics.
+    assert_eq!(w.draw(160, 50).at("╭ Metrics").1, 6);
+    // On a short page a third of the body: 12 rows give 4.
+    assert_eq!(w.draw(160, 14).at("╭ Metrics").1, 5);
 }

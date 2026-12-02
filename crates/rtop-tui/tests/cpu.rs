@@ -387,3 +387,138 @@ fn the_scheduler_summary_sits_beside_the_grid_while_full_cells_still_fit() {
     model.keys("2");
     assert!(model.draw(140, 40).has("Invented Core 9000"));
 }
+
+#[test]
+fn compact_cells_sit_one_gap_apart_and_each_is_as_wide_as_its_column() {
+    let w = many(40);
+    let shot = w.draw(100, 20);
+    let mut starts: Vec<(u16, u16)> = shot
+        .hits
+        .iter()
+        .filter(|(r, _)| r.y == 2)
+        .map(|(r, _)| (r.x, r.width))
+        .collect();
+    starts.sort();
+    assert_eq!(starts.len(), 5, "five columns of cells");
+    for pair in starts.windows(2) {
+        assert_eq!(
+            pair[1].0,
+            pair[0].0 + pair[0].1 + 1,
+            "one blank cell between columns"
+        );
+    }
+    assert!(starts.iter().all(|(_, width)| *width == 18), "{starts:?}");
+    assert_eq!(starts[0].0, 1);
+}
+
+#[test]
+fn the_clock_is_shown_only_in_cells_wide_enough_for_it() {
+    // 30 CPUs at 80 columns: three columns of 25 cells.
+    let narrow = many(30).draw(80, 24);
+    assert!(narrow.has("cpu0 "), "{}", narrow.text());
+    assert!(!narrow.has("3.00G"), "{}", narrow.text());
+    // Two columns of exactly 31 cells show it; of 30 they do not.
+    let w = many(20);
+    assert!(w.draw(65, 24).has("3.00G"), "{}", w.draw(65, 24).text());
+    assert!(!w.draw(64, 24).has("3.00G"), "{}", w.draw(64, 24).text());
+}
+
+#[test]
+fn the_strip_keeps_the_cursor_on_screen_and_pages_by_what_is_visible() {
+    let mut w = many(3000);
+    let rows = w.s.panel_rows(0).ids.clone();
+    // A cursor in the middle of the list, far from where the view starts.
+    w.s.location.table_mut().selected = Some(rows[1500].clone());
+    let shot = w.draw(60, 14);
+    let marked: Vec<_> = shot
+        .hits
+        .iter()
+        .filter(|(r, _)| shot.bg(r.x, r.y) == theme::SELECT_BG)
+        .map(|(_, h)| h.clone())
+        .collect();
+    assert_eq!(
+        marked,
+        [Hit::Row {
+            panel: Panel::Cpus,
+            row: rows[1500].clone()
+        }],
+        "{}",
+        shot.text()
+    );
+    // The viewport is the cells of the rows on show; every one of those rows shows all its cells.
+    let mut by_row = std::collections::BTreeMap::<u16, usize>::new();
+    for (r, h) in shot.hits.iter() {
+        if matches!(
+            h,
+            Hit::Row {
+                panel: Panel::Cpus,
+                ..
+            }
+        ) {
+            *by_row.entry(r.y).or_default() += 1;
+        }
+    }
+    let per_row = *by_row.values().next().unwrap();
+    assert!(by_row.values().all(|n| *n == per_row), "{by_row:?}");
+    assert_eq!(w.s.location.table().viewport.get(), per_row * by_row.len());
+}
+
+#[test]
+fn the_idle_threshold_of_the_strip_is_two_percent() {
+    let mut b = Build::new();
+    let mut v = vec![host()];
+    for (i, u) in [(0, 1.99), (1, 2.0), (2, 99.0)] {
+        v.push(cpu(i, Some(u), None));
+    }
+    for i in 3..60 {
+        v.push(cpu(i, Some(50.0), None));
+    }
+    b.nodes(v);
+    let mut w = world_of(b.g);
+    w.keys("2");
+    let shot = w.draw(60, 14);
+    let l = shot.line(2);
+    let cell = |i: usize| l.chars().nth(4 + 2 * i).unwrap();
+    assert_eq!((cell(0), cell(1), cell(2)), ('·', '▁', '█'), "{l}");
+}
+
+#[test]
+fn a_strip_too_narrow_for_even_one_cell_beyond_its_labels_shows_what_fits() {
+    let mut b = Build::new();
+    let v: Vec<_> = std::iter::once(host())
+        .chain((0..4096).map(|i| cpu(i, Some(10.0), None)))
+        .collect();
+    b.nodes(v);
+    let mut w = world_of(b.g);
+    w.keys("2");
+    let shot = draw_with(8, 6, |f, hits| {
+        cpugrid::render(f, Rect::new(0, 0, 8, 6), &Ctx::new(&w.s, &w.g), 0, hits);
+    });
+    // Inside: 6 cells; the 5-cell labels leave one for a cell.
+    let cells: Vec<_> = shot.hits.iter().map(|(r, _)| *r).collect();
+    assert!(!cells.is_empty());
+    assert!(cells.iter().all(|r| r.x == 6 && r.width == 1), "{cells:?}");
+}
+
+#[test]
+fn the_hottest_cpu_is_a_measured_one() {
+    let mut b = Build::new();
+    let mut v = vec![host()];
+    for i in 0..60 {
+        v.push(if i % 3 == 0 {
+            cpu(i, None, None)
+        } else {
+            cpu(i, Some(0.2), None)
+        });
+    }
+    b.nodes(v);
+    let mut w = world_of(b.g);
+    w.keys("2");
+    let shot = w.draw(60, 14);
+    let note = shot
+        .lines()
+        .into_iter()
+        .find(|l| l.contains("max cpu"))
+        .unwrap();
+    assert!(note.contains("0% ") && !note.contains('…'), "{note}");
+}

@@ -17,6 +17,7 @@ mod common;
 use common::*;
 use ratatui::layout::Rect;
 use rtop_app::{Hit, View};
+use rtop_core::EntityId;
 use rtop_tui::theme;
 
 fn card(shot: &Shot, view: View) -> Rect {
@@ -319,4 +320,52 @@ fn emergency_mode_shows_a_minimal_summary_and_the_process_table() {
             .line(2)
             .contains("psi cpu/mem/io N/A / N/A / N/A")
     );
+}
+
+#[test]
+fn card_graphs_follow_their_history_and_cards_without_one_start_their_lines_under_the_headline() {
+    let mut w = machine(&[]);
+    w.clear_history();
+    let host = EntityId::host();
+    w.history(
+        &host,
+        "cpu_usage_percent",
+        &[Some(10.0), Some(100.0), Some(100.0)],
+    );
+    let shot = w.draw(200, 50);
+    let cpu = card(&shot, View::Cpu);
+    let rows: Vec<String> = (cpu.y + 1..cpu.y + cpu.height - 1)
+        .map(|y| {
+            shot.line(y)
+                .chars()
+                .skip(usize::from(cpu.x) + 1)
+                .take(usize::from(cpu.width) - 2)
+                .collect()
+        })
+        .collect();
+    // Headline, then the graph filling the space the lines leave, newest sample at the right.
+    assert!(rows[0].starts_with("40.0%"));
+    assert!(
+        rows[1..rows.len() - 1].iter().any(|r| r.ends_with('█')),
+        "{rows:#?}"
+    );
+    assert!(rows.last().unwrap().starts_with("load 1.50"));
+    let top = rows.iter().position(|r| r.ends_with('█')).unwrap();
+    assert_eq!(
+        shot.fg(cpu.x + cpu.width - 2, cpu.y + 1 + top as u16),
+        theme::BAD
+    );
+    // Cards with no history put their lines directly under the headline.
+    for (view, head, next) in [
+        (View::Containers, "2 running", "top web"),
+        (View::Security, "4 events/min", "conntrack 100"),
+    ] {
+        let c = card(&shot, view);
+        assert!(shot.line(c.y + 1).contains(head), "{view:?}");
+        assert!(
+            shot.line(c.y + 2).contains(next),
+            "{view:?}: {}",
+            shot.line(c.y + 2)
+        );
+    }
 }
