@@ -626,6 +626,42 @@ unsafe fn processes(
     }
 }
 
+/// One value through a query the device still answers.
+///
+/// # Safety
+/// `d` is a valid device handle.
+unsafe fn read<T: Default>(query: &mut Option<Fn0<T>>, d: Device) -> Option<T> {
+    let g = (*query)?;
+    let mut v = T::default();
+    // SAFETY: `d` is valid and `v` a sized out-pointer.
+    let r = unsafe { g(d, &mut v) };
+    keep(query, r, v)
+}
+
+/// [`read`] for a query that takes an argument (a clock or sensor).
+///
+/// # Safety
+/// `d` is a valid device handle.
+unsafe fn read_arg(query: &mut Option<FnArg<c_uint>>, d: Device, arg: c_int) -> Option<c_uint> {
+    let g = (*query)?;
+    let mut v = 0;
+    // SAFETY: `d` is valid and `v` a sized out-pointer.
+    let r = unsafe { g(d, arg, &mut v) };
+    keep(query, r, v)
+}
+
+/// [`read`] for a query that answers two values.
+///
+/// # Safety
+/// `d` is a valid device handle.
+unsafe fn read2(query: &mut Option<Fn2<c_uint, c_uint>>, d: Device) -> Option<(c_uint, c_uint)> {
+    let g = (*query)?;
+    let (mut a, mut b) = (0, 0);
+    // SAFETY: `d` is valid and both out-pointers sized.
+    let r = unsafe { g(d, &mut a, &mut b) };
+    keep(query, r, (a, b))
+}
+
 fn live(dev: &mut DeviceState) -> NvidiaDevice {
     let d = dev.handle;
     let c = &mut dev.caps;
@@ -676,53 +712,24 @@ fn live(dev: &mut DeviceState) -> NvidiaDevice {
                 out.vram_used_bytes = Some(m.used);
             }
         }
-        let mut v: c_uint = 0;
-        if let Some(g) = c.temperature {
-            out.temperature_celsius = keep(&mut c.temperature, g(d, 0, &mut v), v).map(f64::from);
-        }
-        if let Some(g) = c.power {
-            out.power_w = keep(&mut c.power, g(d, &mut v), v).map(mw_to_w);
-        }
-        if let Some(g) = c.power_limit {
-            out.power_limit_w = keep(&mut c.power_limit, g(d, &mut v), v).map(mw_to_w);
-        }
-        if let Some(g) = c.fan {
-            out.fan_speed_percent = keep(&mut c.fan, g(d, &mut v), v).map(f64::from);
-        }
-        let mut clock = |i: usize, kind: c_int| {
-            let g = c.clocks[i]?;
-            let mut v: c_uint = 0;
-            keep(&mut c.clocks[i], g(d, kind, &mut v), v)
-        };
-        out.graphics_clock_mhz = clock(0, CLOCK_GRAPHICS);
-        out.sm_clock_mhz = clock(1, CLOCK_SM);
-        out.memory_clock_mhz = clock(2, CLOCK_MEM);
-        out.video_clock_mhz = clock(3, CLOCK_VIDEO);
-        if let Some(g) = c.pstate {
-            let mut p: c_int = 0;
-            out.performance_state = keep(&mut c.pstate, g(d, &mut p), p)
-                .and_then(|p| u32::try_from(p).ok())
-                .filter(|p| *p <= 15);
-        }
-        if let Some(g) = c.clock_events {
-            let mut bits = 0u64;
-            out.clock_event_reasons = keep(&mut c.clock_events, g(d, &mut bits), bits);
-        }
-        let mut period: c_uint = 0;
-        if let Some(g) = c.encoder {
-            out.encoder_usage_percent =
-                keep(&mut c.encoder, g(d, &mut v, &mut period), v).map(f64::from);
-        }
-        if let Some(g) = c.decoder {
-            out.decoder_usage_percent =
-                keep(&mut c.decoder, g(d, &mut v, &mut period), v).map(f64::from);
-        }
-        if let Some(g) = c.pcie_gen {
-            out.pcie_generation = keep(&mut c.pcie_gen, g(d, &mut v), v);
-        }
-        if let Some(g) = c.pcie_width {
-            out.pcie_width = keep(&mut c.pcie_width, g(d, &mut v), v);
-        }
+        out.temperature_celsius = read_arg(&mut c.temperature, d, 0).map(f64::from);
+        out.power_w = read(&mut c.power, d).map(mw_to_w);
+        out.power_limit_w = read(&mut c.power_limit, d).map(mw_to_w);
+        out.fan_speed_percent = read(&mut c.fan, d).map(f64::from);
+        let [graphics, sm, memory, video] = &mut c.clocks;
+        out.graphics_clock_mhz = read_arg(graphics, d, CLOCK_GRAPHICS);
+        out.sm_clock_mhz = read_arg(sm, d, CLOCK_SM);
+        out.memory_clock_mhz = read_arg(memory, d, CLOCK_MEM);
+        out.video_clock_mhz = read_arg(video, d, CLOCK_VIDEO);
+        out.performance_state = read(&mut c.pstate, d)
+            .and_then(|p| u32::try_from(p).ok())
+            .filter(|p| *p <= 15);
+        out.clock_event_reasons = read(&mut c.clock_events, d);
+        // Utilisation and its sampling period; only the first is shown.
+        out.encoder_usage_percent = read2(&mut c.encoder, d).map(|(v, _)| f64::from(v));
+        out.decoder_usage_percent = read2(&mut c.decoder, d).map(|(v, _)| f64::from(v));
+        out.pcie_generation = read(&mut c.pcie_gen, d);
+        out.pcie_width = read(&mut c.pcie_width, d);
         if let Some(g) = c.memory_temperature {
             let mut fv = FieldValue::new(FI_MEMORY_TEMP);
             let r = g(d, 1, &mut fv);

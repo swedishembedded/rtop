@@ -95,14 +95,14 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-linux]
-lines = 3679
-decisions = 135
-conditions = 160
-cyclomatic = 748
-cognitive = 347
+lines = 3667
+decisions = 125
+conditions = 150
+cyclomatic = 743
+cognitive = 337
 duplicate_tokens = 1384
-panics = 128
-unsafe_blocks = 47
+panics = 126
+unsafe_blocks = 50
 
 [totals.rtop-runtime]
 lines = 303
@@ -442,10 +442,10 @@ params = 2
 
 [[allow.function]]
 id = "rtop_linux::nvml::ffi::live"
-cyclomatic = 24
-cognitive = 29
+cyclomatic = 13
+cognitive = 19
 nesting = 2
-statements = 69
+statements = 52
 conditions = 2
 params = 1
 
