@@ -518,6 +518,23 @@ fn nvlink_traffic(dev: &mut DeviceState, out: &mut NvidiaDevice) {
 
 /// Compute and graphics processes with their SM utilisation; a PID in
 /// both lists is reported once, as compute, with memory summed.
+/// Lists each process once: a graphics entry after the first `computing`
+/// ones whose process also computes is folded into its compute entry,
+/// their memory added.
+fn merge_graphics(out: &mut Vec<NvidiaProcess>, computing: usize) {
+    for p in out.split_off(computing) {
+        match out[..computing].iter_mut().find(|c| c.pid == p.pid) {
+            Some(c) => {
+                c.used_memory_bytes = match (c.used_memory_bytes, p.used_memory_bytes) {
+                    (Some(a), Some(b)) => Some(a.saturating_add(b)),
+                    (a, b) => a.or(b),
+                }
+            }
+            None => out.push(p),
+        }
+    }
+}
+
 fn list_processes(dev: &mut DeviceState, out: &mut Vec<NvidiaProcess>) {
     let d = dev.handle;
     let c = &mut dev.caps;
@@ -528,21 +545,9 @@ fn list_processes(dev: &mut DeviceState, out: &mut Vec<NvidiaProcess>) {
             processes(g, d, &mut dev.procs, &mut c.compute_procs, false, out);
         }
         if let Some(g) = c.graphics_procs {
-            let first_graphics = out.len();
+            let computing = out.len();
             processes(g, d, &mut dev.procs, &mut c.graphics_procs, true, out);
-            let mut i = first_graphics;
-            while i < out.len() {
-                let p = out[i];
-                if let Some(c) = out[..first_graphics].iter_mut().find(|c| c.pid == p.pid) {
-                    c.used_memory_bytes = match (c.used_memory_bytes, p.used_memory_bytes) {
-                        (Some(a), Some(b)) => Some(a.saturating_add(b)),
-                        (a, b) => a.or(b),
-                    };
-                    out.swap_remove(i);
-                } else {
-                    i += 1;
-                }
-            }
+            merge_graphics(out, computing);
         }
         let Some(g) = c.process_util.filter(|_| !out.is_empty()) else {
             return;
