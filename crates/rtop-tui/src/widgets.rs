@@ -317,27 +317,14 @@ pub fn table(
         let row = &rows.ids[i];
         let selected = i == cursor;
         let marked = s.selection.contains(row) || range.is_some_and(|(a, b)| (a..=b).contains(&i));
-        let bg = match (selected && focused, marked) {
-            (true, _) => theme::SELECT_BG,
-            (false, true) => theme::MARK_BG,
-            (false, false) => theme::PANEL,
-        };
+        let bg = row_background(selected && focused, marked);
         let depth = rows.depth.get(i).copied().unwrap_or(0) as usize;
-        let mut spans = Vec::new();
-        for &(ci, w) in &layout {
-            let (text, style) = (cols[ci].cell)(row, depth, w as usize);
-            spans.push(Span::styled(
-                pad(&text, w as usize, cols[ci].right),
-                style.bg(bg),
-            ));
-            spans.push(Span::styled(" ", Style::default().bg(bg)));
-        }
         let r = Rect {
             y: body.y + line as u16,
             height: 1,
             ..body
         };
-        let mut l = Line::from(spans);
+        let mut l = Line::from(row_cells(cols, &layout, row, depth, bg));
         if selected && !focused {
             l = l.style(Style::default().add_modifier(Modifier::UNDERLINED));
         }
@@ -426,6 +413,35 @@ fn position(selected: Option<usize>, offset: usize, visible: usize, len: usize) 
         Some(c) => format!(" {}/{len} ", c + 1),
         None => format!(" {}-{}/{len} ", offset + 1, (offset + visible).min(len)),
     }
+}
+
+/// The background of a row: the cursor's, a marked row's, or the panel's.
+fn row_background(cursor: bool, marked: bool) -> Color {
+    match (cursor, marked) {
+        (true, _) => theme::SELECT_BG,
+        (false, true) => theme::MARK_BG,
+        (false, false) => theme::PANEL,
+    }
+}
+
+/// The cells of `row` in the fitted columns, each padded to its width.
+fn row_cells(
+    cols: &[Column<'_>],
+    layout: &[(usize, u16)],
+    row: &RowId,
+    depth: usize,
+    bg: Color,
+) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    for &(ci, w) in layout {
+        let (text, style) = (cols[ci].cell)(row, depth, w as usize);
+        spans.push(Span::styled(
+            pad(&text, w as usize, cols[ci].right),
+            style.bg(bg),
+        ));
+        spans.push(Span::styled(" ", Style::default().bg(bg)));
+    }
+    spans
 }
 
 /// Dim `text` in the right end of `area`'s bottom border, at most `max`
