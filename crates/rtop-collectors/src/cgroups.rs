@@ -87,78 +87,14 @@ impl CgroupCollector {
         let fs = self.env.fs.clone();
         let dir = format!("{ROOT}{}", path.trim_end_matches('/'));
         let read = |f: &str| fs.read_string(&format!("{dir}/{f}"), SMALL).ok();
-        let read_u64 = |f: &str| read(f).and_then(|s| s.trim().parse::<u64>().ok());
         let mut rate = |k: &'static str, v: u64, scale: f64| {
             self.rates
                 .scaled((path.to_owned(), k), v, now, CounterWidth::Bits64, scale)
         };
-        let mut metrics: Vec<(&'static str, Metric)> = Vec::new();
-        if let Some(cpu) = read("cpu.stat") {
-            for (key, metric, scale) in CPU_COUNTERS {
-                if let Some(v) = find_key(&cpu, key) {
-                    metrics.push((metric, rate(metric, v, scale)));
-                    if key == "usage_usec" {
-                        metrics.push(("cpu_time_seconds", Metric::f64(v as f64 / 1e6)));
-                    }
-                }
-            }
-        }
-        if let Some(max) = read("cpu.max").and_then(|s| cgroup::cpu_max(&s)) {
-            metrics.push((
-                "cpu_quota_cpus",
-                max.map_or(Metric::unavailable(Unavailable::NotMeasurable), Metric::f64),
-            ));
-        }
-        if let Some(cur) = read_u64("memory.current") {
-            metrics.push(("memory_current_bytes", Metric::u64(cur)));
-            if let Some(stat) = read("memory.stat") {
-                let g = |k| find_key(&stat, k);
-                for (k, f) in [
-                    ("memory_anon_bytes", "anon"),
-                    ("memory_file_bytes", "file"),
-                    ("memory_kernel_bytes", "kernel"),
-                    ("memory_shmem_bytes", "shmem"),
-                ] {
-                    metrics.extend(g(f).map(|v| (k, Metric::u64(v))));
-                }
-                if let Some(inactive) = g("inactive_file") {
-                    metrics.push((
-                        "memory_working_set_bytes",
-                        Metric::Estimated(Value::U64(cur.saturating_sub(inactive))),
-                    ));
-                }
-            }
-        }
-        for (k, f) in [
-            ("memory_peak_bytes", "memory.peak"),
-            ("swap_current_bytes", "memory.swap.current"),
-            ("pids_current", "pids.current"),
-        ] {
-            metrics.extend(read_u64(f).map(|v| (k, Metric::u64(v))));
-        }
-        if let Some(l) = read("memory.max").and_then(|s| cgroup::limit(&s)) {
-            metrics.push((
-                "memory_limit_bytes",
-                match l {
-                    cgroup::Limit::Bytes(b) => Metric::u64(b),
-                    cgroup::Limit::Unlimited => Metric::unavailable(Unavailable::NotMeasurable),
-                },
-            ));
-        }
-        if let Some(v) = read("memory.events").and_then(|ev| find_key(&ev, "oom_kill")) {
-            metrics.push(("oom_kills_total", Metric::u64(v)));
-        }
-        if let Some(io) = read("io.stat") {
-            let (r, w) = cgroup::io_stat(&io).iter().fold((0u64, 0u64), |(r, w), s| {
-                (r.saturating_add(s.rbytes), w.saturating_add(s.wbytes))
-            });
-            for (k, v) in [
-                ("io_read_bytes_per_second", r),
-                ("io_write_bytes_per_second", w),
-            ] {
-                metrics.push((k, rate(k, v, 1.0)));
-            }
-        }
+        let mut metrics = Vec::new();
+        cpu(&read, &mut rate, &mut metrics);
+        memory(&read, &mut metrics);
+        io(&read, &mut rate, &mut metrics);
         for (k, f) in [
             ("psi_cpu_some_avg10", "cpu.pressure"),
             ("psi_memory_some_avg10", "memory.pressure"),
@@ -173,6 +109,92 @@ impl CgroupCollector {
             metrics.push(("processes", Metric::u64(n as u64)));
         }
         metrics
+    }
+}
+
+/// Reads an interface file of the group being accounted.
+type Read<'a> = dyn Fn(&str) -> Option<String> + 'a;
+/// The rate of a counter of the group being accounted, scaled.
+type Rate<'a> = dyn FnMut(&'static str, u64, f64) -> Metric + 'a;
+type Metrics = Vec<(&'static str, Metric)>;
+
+/// CPU time, throttling and quota.
+fn cpu(read: &Read<'_>, rate: &mut Rate<'_>, out: &mut Metrics) {
+    if let Some(cpu) = read("cpu.stat") {
+        for (key, metric, scale) in CPU_COUNTERS {
+            if let Some(v) = find_key(&cpu, key) {
+                out.push((metric, rate(metric, v, scale)));
+                if key == "usage_usec" {
+                    out.push(("cpu_time_seconds", Metric::f64(v as f64 / 1e6)));
+                }
+            }
+        }
+    }
+    if let Some(max) = read("cpu.max").and_then(|s| cgroup::cpu_max(&s)) {
+        out.push((
+            "cpu_quota_cpus",
+            max.map_or(Metric::unavailable(Unavailable::NotMeasurable), Metric::f64),
+        ));
+    }
+}
+
+/// Memory use by kind, working set, peak, swap, process count, limit and
+/// OOM kills.
+fn memory(read: &Read<'_>, out: &mut Metrics) {
+    let read_u64 = |f: &str| read(f).and_then(|s| s.trim().parse::<u64>().ok());
+    if let Some(cur) = read_u64("memory.current") {
+        out.push(("memory_current_bytes", Metric::u64(cur)));
+        if let Some(stat) = read("memory.stat") {
+            let g = |k| find_key(&stat, k);
+            for (k, f) in [
+                ("memory_anon_bytes", "anon"),
+                ("memory_file_bytes", "file"),
+                ("memory_kernel_bytes", "kernel"),
+                ("memory_shmem_bytes", "shmem"),
+            ] {
+                out.extend(g(f).map(|v| (k, Metric::u64(v))));
+            }
+            if let Some(inactive) = g("inactive_file") {
+                out.push((
+                    "memory_working_set_bytes",
+                    Metric::Estimated(Value::U64(cur.saturating_sub(inactive))),
+                ));
+            }
+        }
+    }
+    for (k, f) in [
+        ("memory_peak_bytes", "memory.peak"),
+        ("swap_current_bytes", "memory.swap.current"),
+        ("pids_current", "pids.current"),
+    ] {
+        out.extend(read_u64(f).map(|v| (k, Metric::u64(v))));
+    }
+    if let Some(l) = read("memory.max").and_then(|s| cgroup::limit(&s)) {
+        out.push((
+            "memory_limit_bytes",
+            match l {
+                cgroup::Limit::Bytes(b) => Metric::u64(b),
+                cgroup::Limit::Unlimited => Metric::unavailable(Unavailable::NotMeasurable),
+            },
+        ));
+    }
+    if let Some(v) = read("memory.events").and_then(|ev| find_key(&ev, "oom_kill")) {
+        out.push(("oom_kills_total", Metric::u64(v)));
+    }
+}
+
+/// Bytes read and written per second over all devices.
+fn io(read: &Read<'_>, rate: &mut Rate<'_>, out: &mut Metrics) {
+    if let Some(io) = read("io.stat") {
+        let (r, w) = cgroup::io_stat(&io).iter().fold((0u64, 0u64), |(r, w), s| {
+            (r.saturating_add(s.rbytes), w.saturating_add(s.wbytes))
+        });
+        for (k, v) in [
+            ("io_read_bytes_per_second", r),
+            ("io_write_bytes_per_second", w),
+        ] {
+            out.push((k, rate(k, v, 1.0)));
+        }
     }
 }
 

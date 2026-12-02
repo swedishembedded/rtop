@@ -65,10 +65,10 @@ panics = 23
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 8952
+lines = 8964
 decisions = 368
 conditions = 430
-cyclomatic = 1196
+cyclomatic = 1199
 cognitive = 1070
 duplicate_tokens = 2224
 panics = 100
@@ -241,15 +241,6 @@ nesting = 1
 statements = 1
 conditions = 0
 params = 0
-
-[[allow.function]]
-id = "rtop_collectors::cgroups::CgroupCollector::account"
-cyclomatic = 19
-cognitive = 32
-nesting = 4
-statements = 41
-conditions = 1
-params = 2
 
 [[allow.function]]
 id = "rtop_collectors::cluster::add_report"
