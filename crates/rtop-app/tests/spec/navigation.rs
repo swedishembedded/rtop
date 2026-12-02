@@ -632,6 +632,14 @@ fn history_samples_once_a_second_and_forgets_what_is_no_longer_watched() {
         );
     });
     assert_eq!(series(&t, &host, "cpu_usage_percent"), Some(12.0));
+    // A disk that disappears takes its series with it; the others stay.
+    t.advance(std::time::Duration::from_secs(1));
+    t.patch(|p| {
+        p.complete
+            .push(rtop_core::graph::Scope::Nodes(EntityKind::BlockDevice));
+    });
+    assert_eq!(series(&t, &disk, "write_bytes_per_second"), None);
+    assert_eq!(series(&t, &cpu, "cpu_usage_percent"), Some(33.0));
 }
 
 #[test]

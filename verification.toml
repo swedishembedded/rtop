@@ -55,13 +55,13 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 2920
-decisions = 147
-conditions = 201
+lines = 2910
+decisions = 148
+conditions = 203
 cyclomatic = 667
 cognitive = 391
 duplicate_tokens = 394
-panics = 22
+panics = 20
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
@@ -211,7 +211,7 @@ id = "rtop_app::reducer::record_history"
 cyclomatic = 15
 cognitive = 23
 nesting = 4
-statements = 23
+statements = 21
 conditions = 2
 params = 2
 

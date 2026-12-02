@@ -1291,6 +1291,21 @@ pub const GPU_SERIES: &[&str] = &[
     "gfx_usage_percent",
 ];
 
+/// Entities whose graphed series are kept while they exist, with the keys
+/// recorded for each, for the metrics an entity has.
+const RECORDED: [(EntityKind, &[&str]); 4] = [
+    (EntityKind::LogicalCpu, &["cpu_usage_percent"]),
+    (EntityKind::Gpu, GPU_SERIES),
+    (
+        EntityKind::Interface,
+        &["rx_bytes_per_second", "tx_bytes_per_second"],
+    ),
+    (
+        EntityKind::BlockDevice,
+        &["read_bytes_per_second", "write_bytes_per_second"],
+    ),
+];
+
 fn record_history(s: &mut AppState, g: &SystemGraph) {
     let now = s.now;
     // One history sample per second, however often the graph changes.
@@ -1306,24 +1321,7 @@ fn record_history(s: &mut AppState, g: &SystemGraph) {
             s.history.push((host.clone(), k), h.f64(k), now);
         }
     }
-    for c in g.nodes_of(EntityKind::LogicalCpu) {
-        s.history.push(
-            (c.id.clone(), "cpu_usage_percent"),
-            c.f64("cpu_usage_percent"),
-            now,
-        );
-    }
-    for (kind, keys) in [
-        (EntityKind::Gpu, GPU_SERIES),
-        (
-            EntityKind::Interface,
-            &["rx_bytes_per_second", "tx_bytes_per_second"][..],
-        ),
-        (
-            EntityKind::BlockDevice,
-            &["read_bytes_per_second", "write_bytes_per_second"][..],
-        ),
-    ] {
+    for (kind, keys) in RECORDED {
         for n in g.nodes_of(kind) {
             for &k in keys {
                 if n.metrics.contains_key(k) {
@@ -1349,13 +1347,8 @@ fn record_history(s: &mut AppState, g: &SystemGraph) {
         }
         match id.kind() {
             Some(EntityKind::Host) => HOST_SERIES.contains(key),
-            Some(
-                EntityKind::LogicalCpu
-                | EntityKind::Gpu
-                | EntityKind::Interface
-                | EntityKind::BlockDevice,
-            ) => g.node(id).is_some(),
-            _ => false,
+            Some(kind) => RECORDED.iter().any(|(k, _)| *k == kind) && g.node(id).is_some(),
+            None => false,
         }
     });
 }
