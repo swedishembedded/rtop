@@ -438,6 +438,10 @@ mod tests {
         fs.file(&format!("{other}/cpu.stat"), "nr_periods 0\n");
         fs.file(&format!("{other}/memory.current"), "5\n");
         fs.file(&format!("{other}/memory.events"), "low 0\n");
+        // A stat file without inactive_file leaves the working set unknown.
+        let no_inactive = format!("{ROOT}/c");
+        fs.file(&format!("{no_inactive}/memory.current"), "9\n");
+        fs.file(&format!("{no_inactive}/memory.stat"), "anon 4\n");
         let mut c = collector(fs);
         let (graph, _) = sample(&mut c, 1).unwrap();
         let path = format!("/system.slice/docker-{id}.scope");
@@ -484,6 +488,14 @@ mod tests {
         assert_eq!(
             (b.f64("memory_anon_bytes"), b.f64("memory_current_bytes")),
             (None, Some(5.0))
+        );
+        let c_node = graph.node(&cgroup_id("/c")).unwrap();
+        assert_eq!(
+            (
+                c_node.f64("memory_anon_bytes"),
+                c_node.metric("memory_working_set_bytes")
+            ),
+            (Some(4.0), None)
         );
         let (graph, _) = sample(&mut c, 3).unwrap();
         let n = graph.node(&cgroup_id(path)).unwrap();
