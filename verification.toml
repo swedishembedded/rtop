@@ -45,10 +45,10 @@ panics = 0
 unsafe_blocks = 1
 
 [totals.rtop-actions]
-lines = 120
+lines = 119
 decisions = 5
 conditions = 6
-cyclomatic = 34
+cyclomatic = 33
 cognitive = 10
 duplicate_tokens = 0
 panics = 0
@@ -65,12 +65,12 @@ panics = 23
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 8888
-decisions = 371
-conditions = 436
-cyclomatic = 1184
-cognitive = 1092
-duplicate_tokens = 2416
+lines = 8867
+decisions = 369
+conditions = 432
+cyclomatic = 1179
+cognitive = 1087
+duplicate_tokens = 2349
 panics = 100
 unsafe_blocks = 0
 
@@ -95,10 +95,10 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-linux]
-lines = 3671
+lines = 3679
 decisions = 135
 conditions = 160
-cyclomatic = 746
+cyclomatic = 748
 cognitive = 347
 duplicate_tokens = 1384
 panics = 128
@@ -391,7 +391,7 @@ id = "rtop_collectors::inspect::inspect"
 cyclomatic = 23
 cognitive = 18
 nesting = 3
-statements = 44
+statements = 41
 conditions = 2
 params = 3
 
@@ -433,10 +433,10 @@ params = 1
 
 [[allow.function]]
 id = "rtop_collectors::sockets::SocketCollector::scan_owners"
-cyclomatic = 15
-cognitive = 18
+cyclomatic = 14
+cognitive = 16
 nesting = 3
-statements = 29
+statements = 27
 conditions = 4
 params = 2
 

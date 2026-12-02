@@ -406,13 +406,7 @@ impl Collector for ProcessCollector {
             }
             // A process may exit at any point during the pass: every read
             // failure simply drops it from this pass.
-            if fs
-                .read(&format!("/proc/{name}/stat"), &mut self.buf, SMALL)
-                .is_err()
-            {
-                continue;
-            }
-            let Some(st) = pid::stat(&self.buf) else {
+            let Ok(st) = fs.pid_stat(pid_num, &mut self.buf) else {
                 continue;
             };
             let ident = ProcessIdentity {

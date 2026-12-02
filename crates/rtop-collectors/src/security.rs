@@ -15,13 +15,14 @@ use std::time::Duration;
 
 use rtop_core::counter::{CounterWidth, RateTracker};
 use rtop_core::{
-    CollectorId, EntityId, EntityKind, EventCategory, Metric, NodeUpdate, ProcessIdentity,
-    Severity, TelemetryEvent, Timestamp, Unavailable,
+    CollectorId, EntityId, EntityKind, EventCategory, Metric, NodeUpdate, Severity, TelemetryEvent,
+    Timestamp, Unavailable,
 };
 use rtop_linux::fs::KernelFsExt;
 use rtop_linux::kmsg::Kmsg;
-use rtop_linux::parse::{kmsg, pid, system};
+use rtop_linux::parse::{kmsg, system};
 
+use crate::identity_of;
 use crate::{Collector, CollectorError, Descriptor, Env, Isolation, SMALL, Sample, SampleContext};
 
 pub const ID: CollectorId = CollectorId("security");
@@ -121,19 +122,9 @@ impl SecurityCollector {
         ev.wall_time = self
             .boot_time
             .map(|b| b as f64 + rec.timestamp_us as f64 / 1e6);
-        let mut buf = Vec::new();
-        if let Some(p) = kmsg::subject_pid(&rec.message)
-            && self
-                .env
-                .fs
-                .read(&format!("/proc/{p}/stat"), &mut buf, SMALL)
-                .is_ok()
-            && let Some(st) = pid::stat(&buf)
+        if let Some(subject) = kmsg::subject_pid(&rec.message)
+            .and_then(|p| identity_of(self.env.fs.as_ref(), p, &mut Vec::new()))
         {
-            let subject = ProcessIdentity {
-                pid: p,
-                start_time_ticks: st.starttime,
-            };
             ev.subjects.push(subject.entity_id());
         }
         ev
@@ -260,7 +251,7 @@ impl Collector for SecurityCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rtop_core::{Node, SystemGraph};
+    use rtop_core::{Node, ProcessIdentity, SystemGraph};
     use rtop_linux::MemoryKernelFs;
     use std::sync::Arc;
 

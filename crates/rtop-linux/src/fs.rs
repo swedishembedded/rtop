@@ -115,6 +115,17 @@ pub trait KernelFsExt: KernelFs {
             .map_err(|_| KernelError::Invalid("integer"))
     }
 
+    /// `/proc/<pid>/stat`, read through `buf` (reusable between calls).
+    fn pid_stat(
+        &self,
+        pid: u32,
+        buf: &mut Vec<u8>,
+    ) -> Result<crate::parse::pid::PidStat, KernelError> {
+        // A stat line is well under 1 KiB: 52 numbers and a short name.
+        self.read(&format!("/proc/{pid}/stat"), buf, 4096)?;
+        crate::parse::pid::stat(buf).ok_or(KernelError::Invalid("/proc/<pid>/stat"))
+    }
+
     fn read_i64(&self, path: &str) -> Result<i64, KernelError> {
         self.read_attr(path)?
             .trim()

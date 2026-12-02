@@ -272,6 +272,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_process_stat_is_read_parsed_or_refused() {
+        use crate::fs::KernelFsExt;
+        let fs = MemoryKernelFs::new();
+        fs.file(
+            "/proc/42/stat",
+            "42 (a b) S 1 42 42 0 -1 0 0 0 0 0 7 3 0 0 20 0 1 0 900 0 5\n",
+        );
+        let mut buf = Vec::new();
+        let st = fs.pid_stat(42, &mut buf).unwrap();
+        assert_eq!(
+            (st.comm.as_slice(), st.starttime, st.utime),
+            (&b"a b"[..], 900, 7)
+        );
+        fs.file("/proc/43/stat", "garbage");
+        assert_eq!(
+            fs.pid_stat(43, &mut buf),
+            Err(KernelError::Invalid("/proc/<pid>/stat"))
+        );
+        assert_eq!(fs.pid_stat(44, &mut buf), Err(KernelError::NotFound));
+        fs.fail("/proc/45/stat", KernelError::PermissionDenied);
+        assert_eq!(
+            fs.pid_stat(45, &mut buf),
+            Err(KernelError::PermissionDenied)
+        );
+        // Nothing near a stat line's size is accepted beyond a page.
+        fs.file("/proc/46/stat", "x".repeat(4097));
+        assert_eq!(
+            fs.pid_stat(46, &mut buf),
+            Err(KernelError::TooLarge { limit: 4096 })
+        );
+    }
+
+    #[test]
     fn directories_are_implied_and_removal_is_recursive() {
         let fs = MemoryKernelFs::new();
         fs.file("/proc/1/stat", "x")

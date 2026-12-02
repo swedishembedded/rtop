@@ -25,12 +25,12 @@ use std::time::Duration;
 use rtop_core::counter::{CounterWidth, RateTracker};
 use rtop_core::{
     CollectorId, EdgeKind, EdgeUpdate, EntityId, EntityKind, Evidence, GraphPatch, Metric,
-    NodeUpdate, ProcessIdentity, Scope, Timestamp, Unavailable,
+    NodeUpdate, Scope, Timestamp, Unavailable,
 };
 use rtop_linux::fs::{KernelFs, KernelFsExt};
 use rtop_linux::nvml::NvidiaSession;
-use rtop_linux::parse::pid;
 
+use crate::identity_of;
 use crate::{
     Collector, CollectorError, Descriptor, Env, Isolation, SMALL, Sample, SampleContext,
     Subscriptions,
@@ -229,7 +229,7 @@ impl GpuCollector {
             }
             patch.node(n);
             for p in &d.processes {
-                let Some(ident) = identity_of(fs.as_ref(), p.pid) else {
+                let Some(ident) = identity_of(fs.as_ref(), p.pid, &mut Vec::new()) else {
                     continue;
                 };
                 let unsupported = Metric::unavailable(Unavailable::Unsupported);
@@ -380,15 +380,6 @@ impl GpuCollector {
             engines,
         }
     }
-}
-
-fn identity_of(fs: &dyn KernelFs, p: u32) -> Option<ProcessIdentity> {
-    let mut buf = Vec::new();
-    fs.read(&format!("/proc/{p}/stat"), &mut buf, SMALL).ok()?;
-    pid::stat(&buf).map(|s| ProcessIdentity {
-        pid: p,
-        start_time_ticks: s.starttime,
-    })
 }
 
 /// A device found in sysfs, before it is read.

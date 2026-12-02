@@ -16,8 +16,9 @@ use rtop_core::{
 use rtop_linux::KernelError;
 use rtop_linux::fs::{KernelFs, KernelFsExt};
 
-use super::{gpu_id, identity_of};
+use super::gpu_id;
 use crate::SMALL;
+use crate::identity_of;
 
 /// Buffer accounting categories and the device metric of each.
 const MEMORY: [(&str, &str); 5] = [
@@ -302,7 +303,7 @@ pub fn scan(
             if skip.contains(&c.pdev) {
                 continue;
             }
-            let Some(id) = identity.or_else(|| identity_of(fs, pid)) else {
+            let Some(id) = identity.or_else(|| identity_of(fs, pid, &mut Vec::new())) else {
                 break;
             };
             identity = Some(id);

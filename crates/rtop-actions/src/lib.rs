@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use rtop_core::ProcessIdentity;
 use rtop_linux::KernelError;
-use rtop_linux::fs::KernelFs;
+use rtop_linux::fs::{KernelFs, KernelFsExt};
 use rtop_linux::parse::pid;
 use rtop_linux::sys::PidFd;
 
@@ -97,10 +97,9 @@ impl<F: KernelFs> PidfdController<F> {
 
 /// Start time and state of the process `p` names now.
 fn stat_of(fs: &dyn KernelFs, p: u32) -> Option<(u64, u8)> {
-    let mut buf = Vec::new();
-    fs.read(&format!("/proc/{p}/stat"), &mut buf, 64 * 1024)
-        .ok()?;
-    pid::stat(&buf).map(|s| (s.starttime, s.state))
+    fs.pid_stat(p, &mut Vec::new())
+        .ok()
+        .map(|s| (s.starttime, s.state))
 }
 
 /// A kernel refusal of `pidfd_open` or `pidfd_send_signal`.

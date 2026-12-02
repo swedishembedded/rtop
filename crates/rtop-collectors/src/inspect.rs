@@ -62,13 +62,12 @@ pub fn inspect(
     clock_ticks: u64,
 ) -> Result<ProcessDetail, KernelError> {
     let base = format!("/proc/{}", identity.pid);
-    let verify = |fs: &dyn KernelFs| -> Result<(), KernelError> {
-        let mut buf = Vec::new();
-        fs.read(&format!("{base}/stat"), &mut buf, SMALL)?;
-        match pid::stat(&buf) {
-            Some(s) if s.starttime == identity.start_time_ticks => Ok(()),
-            _ => Err(KernelError::NotFound),
-        }
+    // A pid that names another process, or no parsable one, is not found;
+    // a refused read says so.
+    let verify = |fs: &dyn KernelFs| match fs.pid_stat(identity.pid, &mut Vec::new()) {
+        Ok(s) if s.starttime == identity.start_time_ticks => Ok(()),
+        Ok(_) | Err(KernelError::Invalid(_)) => Err(KernelError::NotFound),
+        Err(e) => Err(e),
     };
     verify(fs)?;
     let ticks = clock_ticks.max(1) as f64;
