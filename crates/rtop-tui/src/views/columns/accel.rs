@@ -153,15 +153,25 @@ fn node_value(g: &SystemGraph, n: &Node, key: &str) -> Option<f64> {
     }
 }
 
+/// A node value, styled by `style` of it.
 fn nv<'g>(
     g: &'g SystemGraph,
     key: &'static str,
     f: Fmt,
+    style: fn(f64) -> Style,
 ) -> impl Fn(&RowId, usize, usize) -> (String, Style) + 'g {
     move |r, _, _| match node(g, r).and_then(|n| node_value(g, n, key)) {
-        Some(v) => (fmt::value(v, f), Style::default()),
+        Some(v) => (fmt::value(v, f), style(v)),
         None => ("N/A".into(), theme::faint()),
     }
+}
+
+fn plain(_: f64) -> Style {
+    Style::default()
+}
+
+fn by_level(percent: f64) -> Style {
+    Style::default().fg(theme::level(percent))
 }
 
 pub fn cluster_nodes(g: &SystemGraph) -> Vec<Column<'_>> {
@@ -192,18 +202,14 @@ pub fn cluster_nodes(g: &SystemGraph) -> Vec<Column<'_>> {
             (a.to_owned(), st)
         })
         .prio(3),
-        Column::new("CPU%", 6, move |r, _, _| {
-            match node(g, r).and_then(|n| node_value(g, n, "cpu_usage_percent")) {
-                Some(v) => (
-                    fmt::value(v, Fmt::Percent),
-                    Style::default().fg(theme::level(v)),
-                ),
-                None => ("N/A".into(), theme::faint()),
-            }
-        })
+        Column::new(
+            "CPU%",
+            6,
+            nv(g, "cpu_usage_percent", Fmt::Percent, by_level),
+        )
         .right()
         .sort(SortKey::Cpu),
-        Column::new("LOAD", 6, nv(g, "load_1", Fmt::Float1))
+        Column::new("LOAD", 6, nv(g, "load_1", Fmt::Float1, plain))
             .right()
             .prio(1),
         Column::new("MEMORY", 19, move |r, _, _| {
@@ -225,7 +231,7 @@ pub fn cluster_nodes(g: &SystemGraph) -> Vec<Column<'_>> {
         .right()
         .sort(SortKey::Mem)
         .prio(2),
-        Column::new("GPUS", 4, nv(g, "gpus", Fmt::Count)).right(),
+        Column::new("GPUS", 4, nv(g, "gpus", Fmt::Count, plain)).right(),
         Column::new("GPU UTIL", 10, move |r, _, w| {
             let v = node(g, r).and_then(|n| node_value(g, n, "gpu_usage_percent"));
             (
@@ -234,31 +240,27 @@ pub fn cluster_nodes(g: &SystemGraph) -> Vec<Column<'_>> {
             )
         })
         .prio(3),
-        Column::new("GPU%", 6, move |r, _, _| {
-            match node(g, r).and_then(|n| node_value(g, n, "gpu_usage_percent")) {
-                Some(v) => (
-                    fmt::value(v, Fmt::Percent),
-                    Style::default().fg(theme::level(v)),
-                ),
-                None => ("N/A".into(), theme::faint()),
-            }
-        })
+        Column::new(
+            "GPU%",
+            6,
+            nv(g, "gpu_usage_percent", Fmt::Percent, by_level),
+        )
         .right()
         .sort(SortKey::Gpu),
-        Column::new("GPU POWER", 9, nv(g, "gpu_power_w", Fmt::Watts))
+        Column::new("GPU POWER", 9, nv(g, "gpu_power_w", Fmt::Watts, plain))
             .right()
             .prio(2),
         Column::new(
             "FABRIC ↓",
             10,
-            nv(g, "fabric_rx_bytes_per_second", Fmt::Rate),
+            nv(g, "fabric_rx_bytes_per_second", Fmt::Rate, plain),
         )
         .right()
         .prio(2),
         Column::new(
             "FABRIC ↑",
             10,
-            nv(g, "fabric_tx_bytes_per_second", Fmt::Rate),
+            nv(g, "fabric_tx_bytes_per_second", Fmt::Rate, plain),
         )
         .right()
         .prio(2),
