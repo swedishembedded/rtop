@@ -375,6 +375,28 @@ mod tests {
     }
 
     #[test]
+    fn a_kernel_log_that_failed_to_open_is_not_reopened_every_sample() {
+        let mut c = SecurityCollector::new(Env::simulated(
+            Arc::new(MemoryKernelFs::new()),
+            Arc::default(),
+        ));
+        c.source = Source::Live(None);
+        c.kmsg_error = Some(Unavailable::PermissionDenied);
+        for secs in 1..=2 {
+            let (g, degraded) = sample(&mut c, secs);
+            assert_eq!(
+                host(&g).metric("security_events_total").copied(),
+                Some(Metric::unavailable(Unavailable::PermissionDenied))
+            );
+            assert!(
+                degraded
+                    .unwrap()
+                    .starts_with("kernel log unavailable (permission_denied)")
+            );
+        }
+    }
+
+    #[test]
     fn conntrack_usage_and_per_cpu_statistics_become_metrics() {
         let fs = Arc::new(MemoryKernelFs::new());
         fs.file("/dev/kmsg", "");
