@@ -38,6 +38,8 @@ interfaces covered by semantic versioning are the command-line options, the
 - A summary block whose lines wrapped (memory, storage, network and
   security views on narrower terminals) was sized by its line count, so its
   last rows were cut off; it is as tall as its wrapped text.
+- A GPU collector warning whose words wrapped onto more rows than its
+  length suggested lost its end; the GPU detail sizes it as drawn.
 - The overview's GPU card took its headline from the busiest accelerator of
   any cluster node while listing only this machine's; both are this
   machine's.

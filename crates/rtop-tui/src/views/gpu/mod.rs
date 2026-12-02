@@ -119,13 +119,15 @@ fn status_lines(c: &Ctx<'_>, empty: bool) -> Vec<Line<'static>> {
     }
 }
 
-/// Rows of wrapped text `lines` take at `width`.
-fn wrapped_rows(lines: &[Line<'_>], width: u16) -> u16 {
-    let w = usize::from(width.max(1));
-    lines
-        .iter()
-        .map(|l| l.width().max(1).div_ceil(w) as u16)
-        .sum()
+fn status_text(lines: Vec<Line<'static>>) -> Paragraph<'static> {
+    Paragraph::new(lines).wrap(Wrap { trim: false })
+}
+
+/// Rows the status `lines` take, wrapped as drawn, at `width`.
+fn wrapped_rows(lines: &[Line<'static>], width: u16) -> u16 {
+    status_text(lines.to_vec())
+        .line_count(width)
+        .min(usize::from(u16::MAX)) as u16
 }
 
 /// Whether GPU `n` has history worth a graph pane.
@@ -208,10 +210,7 @@ pub fn panel(f: &mut Frame, area: Rect, c: &Ctx<'_>, n: &Node, hits: &mut HitMap
     }
     if !status.is_empty() {
         let h = wrapped_rows(&status, inner.width).min(inner.height);
-        f.render_widget(
-            Paragraph::new(status).wrap(Wrap { trim: false }),
-            Rect { height: h, ..inner },
-        );
+        f.render_widget(status_text(status), Rect { height: h, ..inner });
         inner.y += h;
         inner.height -= h;
     }

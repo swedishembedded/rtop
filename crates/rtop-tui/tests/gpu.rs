@@ -933,6 +933,14 @@ fn a_long_explanation_wraps_in_full_and_pushes_the_sections_down() {
     let (_, ly) = shot.at("Load");
     assert!(ey > wy, "the warning wraps onto several rows");
     assert!(ly > ey, "and the sections start below it");
+    // Words wrap whole: five words of 50 cells take five rows of 98, not three.
+    let words: Vec<String> = (0..5).map(|i| format!("{i}{}", "w".repeat(49))).collect();
+    status(&mut w, CollectorState::Degraded, Some(&words.join(" ")));
+    let shot = w.draw(100, 120);
+    assert!(shot.has(&words[4]), "{}", shot.text());
+    let mut w = view(rich());
+    status(&mut w, CollectorState::Degraded, Some(long));
+    let shot = w.draw(100, 120);
     // The detail is as tall as the sections and the wrapped warning need.
     let tall = shot
         .hits
