@@ -146,6 +146,7 @@ fn a_view_remembers_its_sort_and_filter_and_its_own_key_does_nothing() {
 #[test]
 fn leaving_an_inspection_for_a_view_goes_to_the_view_as_it_was() {
     let mut t = three();
+    t.keys("sm");
     t.select(11);
     t.code(KeyCode::Enter);
     assert!(t.s.location.inspect.is_some());
@@ -155,6 +156,8 @@ fn leaving_an_inspection_for_a_view_goes_to_the_view_as_it_was() {
     assert_eq!(t.s.location.inspect, None);
     assert_eq!(t.s.location.view, View::Processes);
     assert_eq!(t.s.location.table().panel, Panel::Processes);
+    assert_eq!(t.s.location.table().sort, SortKey::Mem, "as it was");
+    assert_eq!(t.selected(), Some(row(11)));
     assert_eq!(t.s.back.len(), moves + 1);
 }
 

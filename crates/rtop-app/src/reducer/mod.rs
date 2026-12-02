@@ -231,8 +231,18 @@ fn select_row(s: &mut AppState, panel: Panel, row: &RowId) -> bool {
 
 // ----- navigation --------------------------------------------------------
 
-fn navigate(s: &mut AppState, g: &SystemGraph, to: Location, fx: &mut Vec<Effect>) {
+/// Moves to `to` and returns the location left; a view (not an
+/// inspection) is remembered as it was, for its key to return to.
+fn leave(s: &mut AppState, to: Location) -> Location {
     let from = std::mem::replace(&mut s.location, to);
+    if from.inspect.is_none() {
+        s.views.insert(from.view, from.clone());
+    }
+    from
+}
+
+fn navigate(s: &mut AppState, g: &SystemGraph, to: Location, fx: &mut Vec<Effect>) {
+    let from = leave(s, to);
     s.back.push(from);
     if s.back.len() > 100 {
         s.back.remove(0);
@@ -264,9 +274,6 @@ fn switch_view(s: &mut AppState, g: &SystemGraph, v: View, fx: &mut Vec<Effect>)
     if s.location.view == v && s.location.inspect.is_none() {
         return;
     }
-    if s.location.inspect.is_none() {
-        s.views.insert(s.location.view, s.location.clone());
-    }
     let to = s
         .views
         .get(&v)
@@ -279,7 +286,7 @@ fn back(s: &mut AppState, g: &SystemGraph, fx: &mut Vec<Effect>) -> bool {
     let Some(prev) = s.back.pop() else {
         return false;
     };
-    let cur = std::mem::replace(&mut s.location, prev);
+    let cur = leave(s, prev);
     s.forward.push(cur);
     entered(s, g, fx);
     true
@@ -287,7 +294,7 @@ fn back(s: &mut AppState, g: &SystemGraph, fx: &mut Vec<Effect>) -> bool {
 
 fn forward(s: &mut AppState, g: &SystemGraph, fx: &mut Vec<Effect>) {
     if let Some(next) = s.forward.pop() {
-        let cur = std::mem::replace(&mut s.location, next);
+        let cur = leave(s, next);
         s.back.push(cur);
         entered(s, g, fx);
     }
