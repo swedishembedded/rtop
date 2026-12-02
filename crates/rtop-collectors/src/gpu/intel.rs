@@ -71,22 +71,11 @@ pub fn sample(
     now: Timestamp,
 ) -> Engines {
     let base = format!("/sys/class/drm/{card}");
-    for (key, file) in [
-        ("frequency_mhz", "gt_act_freq_mhz"),
-        ("frequency_requested_mhz", "gt_cur_freq_mhz"),
-        ("frequency_min_mhz", "gt_min_freq_mhz"),
-        ("frequency_max_mhz", "gt_max_freq_mhz"),
-        ("frequency_boost_mhz", "gt_boost_freq_mhz"),
-    ] {
-        if let Ok(v) = fs.read_u64(&format!("{base}/{file}")) {
-            n.push_metric(key, Metric::f64(v as f64));
-        }
-    }
-
+    clocks(fs, n, &base, &CARD_CLOCKS);
     let mut busiest: Option<f64> = None;
     let mut pending = false;
-    let mut reasons = Vec::new();
-    let mut throttle_seen = false;
+    // None until a GT reports throttle reasons at all.
+    let mut reasons: Option<Vec<String>> = None;
     for gt in &GTS {
         let dir = format!("{base}/gt/{}", gt.dir);
         let Ok(mut files) = fs.read_dir(&dir) else {
@@ -109,42 +98,24 @@ pub fn sample(
             };
             n.push_metric(gt.awake, awake);
         }
-        for (key, file) in gt.clocks {
-            if let Ok(v) = fs.read_u64(&format!("{dir}/{file}")) {
-                n.push_metric(key, Metric::f64(v as f64));
-            }
-        }
-        for file in &files {
-            let Some(reason) = file.strip_prefix("throttle_reason_") else {
-                continue;
-            };
-            throttle_seen = true;
-            // `status` only says that some other reason is set.
-            if reason != "status" && fs.read_u64(&format!("{dir}/{file}")) == Ok(1) {
-                reasons.push(format!("{}_{reason}", gt.dir));
-            }
+        clocks(fs, n, &dir, &gt.clocks);
+        if let Some(set) = throttle_reasons(fs, &dir, gt.dir, &files) {
+            reasons.get_or_insert_default().extend(set);
         }
     }
-    n.push_metric(
-        "gpu_usage_percent",
-        match busiest {
-            Some(b) => Metric::Estimated(Value::F64(b)),
-            None => Metric::unavailable(if pending {
-                Unavailable::Pending
-            } else {
-                Unavailable::NotMeasurable
-            }),
-        },
-    );
-    if throttle_seen {
-        n.push_attr(
-            "clock_event_reasons",
-            if reasons.is_empty() {
-                "none".to_owned()
-            } else {
-                reasons.join(",")
-            },
-        );
+    let usage = match busiest {
+        Some(b) => Metric::Estimated(Value::F64(b)),
+        None if pending => Metric::unavailable(Unavailable::Pending),
+        None => Metric::unavailable(Unavailable::NotMeasurable),
+    };
+    n.push_metric("gpu_usage_percent", usage);
+    if let Some(reasons) = reasons {
+        let text = if reasons.is_empty() {
+            "none".to_owned()
+        } else {
+            reasons.join(",")
+        };
+        n.push_attr("clock_event_reasons", text);
     }
     let engines = engines(fs, n, &base);
     if d.integrated() {
@@ -156,6 +127,46 @@ pub fn sample(
         }
     }
     engines
+}
+
+/// Card-wide clocks: `(metric, sysfs file)`.
+const CARD_CLOCKS: [(&str, &str); 5] = [
+    ("frequency_mhz", "gt_act_freq_mhz"),
+    ("frequency_requested_mhz", "gt_cur_freq_mhz"),
+    ("frequency_min_mhz", "gt_min_freq_mhz"),
+    ("frequency_max_mhz", "gt_max_freq_mhz"),
+    ("frequency_boost_mhz", "gt_boost_freq_mhz"),
+];
+
+/// The clocks of `table` that `dir` has, in MHz.
+fn clocks(fs: &dyn KernelFs, n: &mut NodeUpdate, dir: &str, table: &[(&'static str, &str)]) {
+    for (key, file) in table {
+        if let Ok(v) = fs.read_u64(&format!("{dir}/{file}")) {
+            n.push_metric(key, Metric::f64(v as f64));
+        }
+    }
+}
+
+/// The throttle reasons set on GT `gt` (`<gt>_<reason>`), or `None` when
+/// it reports none at all; `status` only says that another one is set.
+fn throttle_reasons(
+    fs: &dyn KernelFs,
+    dir: &str,
+    gt: &str,
+    files: &[String],
+) -> Option<Vec<String>> {
+    let reasons: Vec<&str> = files
+        .iter()
+        .filter_map(|f| f.strip_prefix("throttle_reason_"))
+        .collect();
+    (!reasons.is_empty()).then(|| {
+        reasons
+            .into_iter()
+            .filter(|r| *r != "status")
+            .filter(|r| fs.read_u64(&format!("{dir}/throttle_reason_{r}")) == Ok(1))
+            .map(|r| format!("{gt}_{r}"))
+            .collect()
+    })
 }
 
 /// The engine list and capabilities of `…/cardN/engine`.
