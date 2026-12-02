@@ -198,11 +198,11 @@ fn move_cursor(s: &mut AppState, panel_idx: usize, delta: i64) {
     }
     let t = &s.location.tables[panel_idx];
     let detailed = t.panel == Panel::Gpus;
+    // select_index keeps the row within the table.
     let next = match t.selected.as_ref().and_then(|r| rows.position(r)) {
-        // select_index keeps it within the rows.
         Some(cur) => (cur as i64 + delta).max(0) as usize,
         // Nothing selected: the first motion selects the top visible row.
-        None => t.offset.get().min(rows.len() - 1),
+        None => t.offset.get(),
     };
     // The detail panel follows the accelerator cursor and starts at its top.
     if detailed {
