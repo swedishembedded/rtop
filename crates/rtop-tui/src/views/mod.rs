@@ -182,6 +182,28 @@ pub fn resizable(
     e.windows(2).map(|w| cut(w[0], w[1])).collect()
 }
 
+/// Columns a summary's text gets in a frame `inner_w` wide: half of them
+/// when graphs sit beside it.
+fn summary_text_width(inner_w: u16, has_graphs: bool) -> u16 {
+    if has_graphs && inner_w >= 70 {
+        inner_w / 2
+    } else {
+        inner_w
+    }
+}
+
+fn summary_text(lines: Vec<Line<'static>>) -> Paragraph<'static> {
+    Paragraph::new(lines).wrap(Wrap { trim: true })
+}
+
+/// Rows a summary block needs in an area `width` wide: its lines as
+/// `summary_block` wraps them, and the frame.
+fn summary_rows(lines: &[Line<'static>], has_graphs: bool, width: u16) -> u16 {
+    let text_w = summary_text_width(width.saturating_sub(2), has_graphs);
+    let rows = summary_text(lines.to_vec()).line_count(text_w);
+    (rows.min(usize::from(u16::MAX - 2)) as u16) + 2
+}
+
 fn summary_block(
     f: &mut Frame,
     area: Rect,
@@ -200,13 +222,9 @@ fn summary_block(
     if inner.height == 0 {
         return;
     }
-    let text_w = if graphs.is_empty() || inner.width < 70 {
-        inner.width
-    } else {
-        inner.width / 2
-    };
+    let text_w = summary_text_width(inner.width, !graphs.is_empty());
     f.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: true }),
+        summary_text(lines),
         Rect {
             width: text_w,
             ..inner
@@ -440,7 +458,9 @@ pub fn memory(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
             .iter()
             .any(|s| s.content.contains("wap") || s.content.contains("memory"))
     }));
-    let top_h = (lines.len() as u16 + 2).min(area.height / 2).max(5);
+    let top_h = summary_rows(&lines, true, area.width)
+        .min(area.height / 2)
+        .max(5);
     let r = resizable(
         Axis::Vertical,
         area,
@@ -492,7 +512,9 @@ pub fn two_tables(
     let mut ids = Vec::new();
     let sum_h = summary
         .as_ref()
-        .map_or(0, |(_, l, _)| (l.len() as u16 + 2).max(5))
+        .map_or(0, |(_, l, g)| {
+            summary_rows(l, !g.is_empty(), area.width).max(5)
+        })
         .min(area.height / 3);
     if summary.is_some() && area.height >= 24 {
         cons.push(Constraint::Length(sum_h));
@@ -587,7 +609,7 @@ pub fn network(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
         ]),
     ]);
     let sum_h = if area.height >= 26 {
-        lines.len() as u16 + 2
+        summary_rows(&lines, true, area.width).min(area.height / 2)
     } else {
         0
     };
@@ -710,7 +732,11 @@ pub fn security(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
             theme::faint(),
         )),
     ];
-    let sum_h = if area.height >= 28 { 7 } else { 0 };
+    let sum_h = if area.height >= 28 {
+        summary_rows(&lines, false, area.width).min(area.height / 2)
+    } else {
+        0
+    };
     let r = resizable(
         Axis::Vertical,
         area,

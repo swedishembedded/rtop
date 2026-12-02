@@ -448,20 +448,17 @@ fn a_summary_block_puts_its_graphs_in_the_right_half_from_70_columns_inside() {
     let right = 71 - 1;
     let at = |y: u16, dx: u16| shot.line(y).chars().nth(usize::from(right - dx)).unwrap();
     let last = ly + each - 1;
+    // Seven rows are 56 eighths: 60% fills four rows and a sixth of the fifth.
+    let rows = |y: u16| [at(y, 3), at(y, 2), at(y, 1), at(y, 0)];
+    assert_eq!(rows(last), ['█', '█', '█', '█']);
+    assert_eq!(rows(last - 1), ['█', '█', '▆', '█']);
+    assert_eq!(rows(last - 2), ['█', '█', ' ', '▆']);
+    assert_eq!(rows(last - 4), ['▂', ' ', ' ', ' ']);
     assert_eq!(
-        [at(last, 3), at(last, 2), at(last, 1), at(last, 0)],
-        ['█', '█', '▆', '█']
+        at(ly + 1, 3),
+        ' ',
+        "a series below 100% leaves the top empty"
     );
-    assert_eq!(
-        [
-            at(last - 1, 3),
-            at(last - 1, 2),
-            at(last - 1, 1),
-            at(last - 1, 0)
-        ],
-        ['▆', '▄', ' ', '▂']
-    );
-    assert_eq!(at(last - 2, 3), ' ');
     assert_eq!(shot.fg(right, last), theme::GOOD);
     // The text half never reaches into the graph half.
     for y in top + 1..bottom {
@@ -562,7 +559,16 @@ fn borders_are_two_cells_thick_and_sit_on_the_boundary_of_their_panes() {
 }
 
 #[test]
-fn summary_heights_are_one_line_per_row_and_the_frame() {
+fn summary_heights_are_their_wrapped_rows_and_the_frame() {
+    // Narrow summaries wrap their lines and grow to keep the last one whole.
+    let mut n = machine(&[]);
+    n.keys("5");
+    let shot = n.draw(100, 40);
+    assert!(shot.has("udp errors"), "{}", shot.text());
+    let mut s = machine(&[]);
+    s.keys("8");
+    let shot = s.draw(64, 40);
+    assert!(shot.has("firewall configuration."), "{}", shot.text());
     // Memory: eight lines plus the frame, and no more than half the view.
     let mut w = machine(&[]);
     w.keys("3");
@@ -626,10 +632,15 @@ fn the_cpu_scheduler_summary_appears_exactly_when_full_cells_fit_beside_it() {
 }
 
 #[test]
-fn the_storage_summary_is_five_rows_for_its_three_lines() {
+fn the_storage_summary_is_its_three_lines_and_the_frame_and_grows_when_one_wraps() {
     let mut w = machine(&[]);
     w.keys("4");
-    let shot = w.draw(120, 40);
+    let shot = w.draw(200, 40);
     let (top, bottom) = block_rows(&shot, "╭ Storage");
     assert_eq!(bottom - top + 1, 5);
+    // Beside graphs at 120 columns the accounting note takes two rows.
+    let shot = w.draw(120, 40);
+    let (top, bottom) = block_rows(&shot, "╭ Storage");
+    assert_eq!(bottom - top + 1, 6);
+    assert!(shot.has("application-observed latency."), "{}", shot.text());
 }

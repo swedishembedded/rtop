@@ -12,7 +12,8 @@ rtop-core.workspace = true
 rtop-app.workspace = true
 rtop-collectors.workspace = true
 rtop-linux.workspace = true
-ratatui.workspace = true
+# `Paragraph::line_count`: summary blocks size themselves by wrapped rows.
+ratatui = { workspace = true, features = ["unstable-rendered-line-info"] }
 crossterm.workspace = true
 unicode-width.workspace = true
 crossbeam-channel.workspace = true

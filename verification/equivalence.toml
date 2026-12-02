@@ -369,3 +369,43 @@ reason = "The overview GPU card headline is the busiest of this machine's accele
 [[difference]]
 observation = "shots/overview-160x48.html"
 reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+
+[[difference]]
+observation = "sessions/binding-003-overview.txt"
+reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom."
+
+[[difference]]
+observation = "sessions/binding-003-rows.txt"
+reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom."
+
+[[difference]]
+observation = "sessions/binding-004-overview.txt"
+reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom."
+
+[[difference]]
+observation = "sessions/binding-004-rows.txt"
+reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom."
+
+[[difference]]
+observation = "sessions/history.txt"
+reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom."
+
+[[difference]]
+observation = "sessions/panels.txt"
+reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom."
+
+[[difference]]
+observation = "shots/memory-120x36.html"
+reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom."
+
+[[difference]]
+observation = "shots/memory-160x48.html"
+reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom."
+
+[[difference]]
+observation = "shots/storage-120x36.html"
+reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom."
+
+[[difference]]
+observation = "shots/storage-160x48.html"
+reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom."

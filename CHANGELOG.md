@@ -35,6 +35,19 @@ interfaces covered by semantic versioning are the command-line options, the
 - A backward search whose only match was the selected row did not say it
   had wrapped, as a forward one does.
 - `:view` without a name opened the overview; it now shows its usage.
+- A summary block whose lines wrapped (memory, storage, network and
+  security views on narrower terminals) was sized by its line count, so its
+  last rows were cut off; it is as tall as its wrapped text.
+- The overview's GPU card took its headline from the busiest accelerator of
+  any cluster node while listing only this machine's; both are this
+  machine's.
+- A battery of unknown charge read "N/A%" on the overview; it reads "N/A".
+- A context menu with a non-ASCII title or an ellipsis in an entry was
+  measured in bytes, which widened the menu and misplaced its hints.
+- A unitless value that is not whole (a load average, a disk's mean queue
+  depth) was rounded to a whole count; it keeps two decimals.
+- Text containing a variation selector could draw one cell wider than the
+  room it was truncated to.
 
 ### Changed
 
