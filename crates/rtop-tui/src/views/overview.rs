@@ -118,11 +118,15 @@ fn card(f: &mut Frame, area: Rect, c: Card, hits: &mut HitMap) {
 }
 
 /// One line per accelerator of this machine: name, load and memory in use.
-fn accelerator_lines(g: &SystemGraph) -> Vec<Line<'static>> {
-    let lines: Vec<Line<'static>> = g
-        .nodes_of(EntityKind::Gpu)
-        // Accelerators of other Slurm nodes belong to the Nodes view.
+/// This machine's accelerators: those of other Slurm nodes belong to the
+/// Nodes view.
+fn local_accelerators(g: &SystemGraph) -> impl Iterator<Item = &Node> {
+    g.nodes_of(EntityKind::Gpu)
         .filter(|n| n.attr("node").is_none())
+}
+
+fn accelerator_lines(g: &SystemGraph) -> Vec<Line<'static>> {
+    let lines: Vec<Line<'static>> = local_accelerators(g)
         .map(|n| {
             let load = n.f64("gpu_usage_percent");
             let memory = [
@@ -181,7 +185,7 @@ fn cards(c: &Ctx<'_>) -> Vec<Card> {
         "utilization_percent",
     );
     let root = g.node(&EntityId::new(EntityKind::Mount, "/"));
-    let gpu = busiest(g.nodes_of(EntityKind::Gpu), "gpu_usage_percent");
+    let gpu = busiest(local_accelerators(g), "gpu_usage_percent");
     let containers: Vec<&Node> = g.nodes_of(EntityKind::Container).collect();
     let top_container = busiest(containers.iter().copied(), "cpu_usage_percent");
     let battery = g.nodes_of(EntityKind::Battery).next();

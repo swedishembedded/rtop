@@ -139,6 +139,25 @@ fn a_battery_whose_charge_is_unknown_says_so_without_a_percent_sign() {
 }
 
 #[test]
+fn the_gpu_card_headline_is_this_machines_busiest_accelerator() {
+    let mut b = Build::new();
+    b.nodes(vec![
+        host(),
+        process(1, "init", 1.0),
+        nu(EntityKind::Gpu, "local")
+            .text("name", "Local Card")
+            .metric("gpu_usage_percent", Metric::f64(12.0)),
+        nu(EntityKind::Gpu, "n2/0")
+            .text("name", "Remote Card")
+            .attr("node", "n2")
+            .metric("gpu_usage_percent", Metric::f64(97.0)),
+    ]);
+    let shot = world_of(b.g).draw(200, 50);
+    assert!(shot.has("12.0%"), "{}", shot.text());
+    assert!(!shot.has("97.0%"), "{}", shot.text());
+}
+
+#[test]
 fn cards_for_what_a_machine_lacks_say_so() {
     let mut b = Build::new();
     b.nodes(vec![host(), process(1, "init", 1.0)]);
