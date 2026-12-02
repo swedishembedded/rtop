@@ -67,59 +67,71 @@ fn discover_hwmon(fs: &dyn KernelFs) -> Vec<SensorSpec> {
         };
         *seq += 1;
         let attrs = sorted_dir(fs, &base);
-        for attr in &attrs {
-            let Some(stem) = attr.strip_suffix("_input") else {
-                continue;
-            };
+        for stem in attrs.iter().filter_map(|a| a.strip_suffix("_input")) {
             if out.len() >= MAX_SENSORS {
                 return out;
             }
-            let class = stem.trim_end_matches(|c: char| c.is_ascii_digit());
-            let (kind, unit, scale) = match class {
-                "temp" => ("temperature", "celsius", 1e-3),
-                "fan" => ("fan", "rpm", 1.0),
-                "in" => ("voltage", "volts", 1e-3),
-                "curr" => ("current", "amperes", 1e-3),
-                "power" => ("power", "watts", 1e-6),
-                "humidity" => ("humidity", "percent", 1e-3),
-                "freq" => ("frequency", "hertz", 1.0),
-                _ => continue,
-            };
-            let has = |suffix: &str| attrs.iter().any(|a| a == &format!("{stem}_{suffix}"));
-            let threshold = |suffix: &str| {
-                has(suffix)
-                    .then(|| {
-                        fs.read_i64(&format!("{base}/{stem}_{suffix}"))
-                            .ok()
-                            .map(|v| v as f64 * scale)
-                    })
-                    .flatten()
-            };
-            out.push(SensorSpec {
-                id: EntityId::new(EntityKind::Sensor, format_args!("{chip_key}/{stem}")),
-                input: format!("{base}/{attr}"),
-                alarm: has("alarm").then(|| format!("{base}/{stem}_alarm")),
-                label: if has("label") {
-                    fs.read_attr(&format!("{base}/{stem}_label"))
-                        .unwrap_or_else(|_| stem.to_owned())
-                } else {
-                    stem.to_owned()
-                },
-                chip_key: chip_key.clone(),
-                kind,
-                unit,
-                scale,
-                max: threshold("max"),
-                crit: threshold("crit"),
-                min: threshold("min"),
-                slow: false,
-                last: None,
-            });
+            out.extend(sensor(fs, &base, &chip_key, &attrs, stem));
         }
     }
     out
 }
 const MAX_SENSORS: usize = 4096;
+
+/// What an hwmon input class measures: kind, unit and the scale of its
+/// raw value.
+const CLASSES: [(&str, &str, &str, f64); 7] = [
+    ("temp", "temperature", "celsius", 1e-3),
+    ("fan", "fan", "rpm", 1.0),
+    ("in", "voltage", "volts", 1e-3),
+    ("curr", "current", "amperes", 1e-3),
+    ("power", "power", "watts", 1e-6),
+    ("humidity", "humidity", "percent", 1e-3),
+    ("freq", "frequency", "hertz", 1.0),
+];
+
+/// The sensor whose input is `<stem>_input` in the chip at `base`, unless
+/// its class is not one rtop reads.
+fn sensor(
+    fs: &dyn KernelFs,
+    base: &str,
+    chip_key: &str,
+    attrs: &[String],
+    stem: &str,
+) -> Option<SensorSpec> {
+    let class = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+    let &(_, kind, unit, scale) = CLASSES.iter().find(|(c, ..)| *c == class)?;
+    let has = |suffix: &str| attrs.iter().any(|a| a == &format!("{stem}_{suffix}"));
+    let threshold = |suffix: &str| {
+        has(suffix)
+            .then(|| {
+                fs.read_i64(&format!("{base}/{stem}_{suffix}"))
+                    .ok()
+                    .map(|v| v as f64 * scale)
+            })
+            .flatten()
+    };
+    Some(SensorSpec {
+        id: EntityId::new(EntityKind::Sensor, format_args!("{chip_key}/{stem}")),
+        input: format!("{base}/{stem}_input"),
+        alarm: has("alarm").then(|| format!("{base}/{stem}_alarm")),
+        label: if has("label") {
+            fs.read_attr(&format!("{base}/{stem}_label"))
+                .unwrap_or_else(|_| stem.to_owned())
+        } else {
+            stem.to_owned()
+        },
+        chip_key: chip_key.to_owned(),
+        kind,
+        unit,
+        scale,
+        max: threshold("max"),
+        crit: threshold("crit"),
+        min: threshold("min"),
+        slow: false,
+        last: None,
+    })
+}
 
 #[derive(Debug)]
 pub struct SensorCollector {

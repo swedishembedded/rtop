@@ -65,11 +65,11 @@ panics = 23
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9002
+lines = 9008
 decisions = 356
 conditions = 417
-cyclomatic = 1198
-cognitive = 1035
+cyclomatic = 1192
+cognitive = 1029
 duplicate_tokens = 2176
 panics = 100
 unsafe_blocks = 0
@@ -357,15 +357,6 @@ cognitive = 16
 nesting = 3
 statements = 27
 conditions = 2
-params = 1
-
-[[allow.function]]
-id = "rtop_collectors::sensors::discover_hwmon"
-cyclomatic = 14
-cognitive = 17
-nesting = 5
-statements = 26
-conditions = 1
 params = 1
 
 [[allow.function]]
