@@ -13,3 +13,7 @@ baseline = "v1.4.0"
 # key order, and invented collector durations in the screenshot example:
 # nothing else.
 patch = "verification/baseline/determinism.patch"
+
+[[difference]]
+observation = "sessions/mouse-storage.txt"
+reason = "A unitless value that is not whole (a disk's mean queue depth, a load average) keeps two decimals instead of rounding to a whole count."

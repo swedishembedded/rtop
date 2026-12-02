@@ -26,7 +26,8 @@ fn every_format_prints_its_unit_and_precision() {
     for (f, v, want) in [
         (Fmt::Percent, 12.345, "12.3%"),
         (Fmt::Percent, 0.0, "0.0%"),
-        (Fmt::Count, 41.6, "42"),
+        (Fmt::Count, 42.0, "42"),
+        (Fmt::Count, 41.6, "41.60"),
         (Fmt::Float1, 2.25, "2.2"),
         (Fmt::Float2, 2.256, "2.26"),
         (Fmt::Celsius, 71.6, "72°C"),

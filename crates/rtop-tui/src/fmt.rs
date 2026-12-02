@@ -41,6 +41,8 @@ pub fn value(v: f64, f: Fmt) -> String {
         Fmt::Percent => format!("{v:.1}%"),
         Fmt::Bytes => format_bytes(v),
         Fmt::Rate => format_rate(v),
+        // A value without a unit (a load average) need not be whole.
+        Fmt::Count if v.fract() != 0.0 => format!("{v:.2}"),
         Fmt::Count => format!("{v:.0}"),
         Fmt::PerSecond => {
             if v >= 10_000.0 {
@@ -147,6 +149,13 @@ mod tests {
         assert_eq!(truncate("chrome", 10), "chrome");
         assert_eq!(truncate("chromium-browser", 8), "chromiu…");
         assert_eq!(truncate("日本語のプロセス", 7).width(), 7);
+    }
+
+    #[test]
+    fn a_count_that_is_not_whole_keeps_its_fraction() {
+        assert_eq!(value(42.0, Fmt::Count), "42");
+        assert_eq!(value(1.5, Fmt::Count), "1.50");
+        assert_eq!(value(0.25, Fmt::Count), "0.25");
     }
 
     #[test]

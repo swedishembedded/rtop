@@ -115,10 +115,10 @@ panics = 1
 unsafe_blocks = 0
 
 [totals.rtop-tui]
-lines = 5768
-decisions = 227
-conditions = 275
-cyclomatic = 800
+lines = 5769
+decisions = 228
+conditions = 276
+cyclomatic = 802
 cognitive = 663
 duplicate_tokens = 3204
 panics = 105
@@ -421,6 +421,15 @@ nesting = 2
 statements = 7
 conditions = 0
 params = 1
+
+[[allow.function]]
+id = "rtop_tui::fmt::value"
+cyclomatic = 17
+cognitive = 8
+nesting = 2
+statements = 8
+conditions = 1
+params = 2
 
 [[allow.function]]
 id = "rtop_tui::html::buffer_to_html"
