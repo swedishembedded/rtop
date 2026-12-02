@@ -772,7 +772,7 @@ fn a_confirmation_survives_the_table_reordering_under_it() {
 }
 
 #[test]
-fn a_menu_cursor_beyond_its_entries_chooses_the_last_entry() {
+fn a_menu_cursor_beyond_its_entries_chooses_nothing_and_keeps_the_menu() {
     // The cursor is kept in range by the movement keys; a state built any
     // other way must still not index past the list.
     let mut t = three();
@@ -783,11 +783,14 @@ fn a_menu_cursor_beyond_its_entries_chooses_the_last_entry() {
         other => panic!("{other:?}"),
     }
     t.code(KeyCode::Enter);
-    assert_eq!(t.signals(), [(vec![22], "SIGKILL")]);
+    assert!(t.signals().is_empty());
+    assert!(matches!(t.s.modal, Some(Modal::Context { cursor: 99, .. })));
     let mut t = three();
+    let sort = t.s.location.table().sort;
     t.s.modal = Some(Modal::SortMenu { cursor: 99 });
     t.code(KeyCode::Enter);
-    assert_eq!(t.s.location.table().sort, rtop_app::SortKey::Name);
+    assert_eq!(t.s.location.table().sort, sort);
+    assert_eq!(t.s.modal, Some(Modal::SortMenu { cursor: 99 }));
 }
 
 #[test]

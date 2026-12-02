@@ -1104,41 +1104,25 @@ fn key(s: &mut AppState, g: &SystemGraph, k: Key, fx: &mut Vec<Effect>) {
 
 fn modal_key(s: &mut AppState, g: &SystemGraph, modal: Modal, k: Key, fx: &mut Vec<Effect>) {
     use KeyCode::{Char, Enter, Esc, F, PageDown, PageUp};
-    // Answers that close the modal.
-    let mut modal = match modal {
-        Modal::Confirm {
-            targets,
-            signal,
-            signal_name,
-        } if matches!(k.code, Char('y' | 'Y') | Enter) => {
-            return send(s, targets, signal, signal_name, fx);
-        }
-        Modal::Confirm { signal_name, .. } if matches!(k.code, Char('n' | 'q') | Esc) => {
-            return cancelled(s, signal_name);
-        }
-        Modal::Signals {
-            targets,
-            query,
-            cursor,
-        } if k.code == Enter && cursor < filtered_signals(&query).len() => {
-            return choose(s, targets, filtered_signals(&query)[cursor], fx);
-        }
-        Modal::Context {
-            targets,
-            items,
-            cursor,
-            ..
-        } if k.code == Enter => {
-            let a = items[cursor.min(items.len() - 1)].action.clone();
-            return run_menu(s, g, a, targets, fx);
-        }
-        Modal::SortMenu { cursor } if k.code == Enter => {
-            let keys = s.location.table().panel.sort_keys();
-            let key = keys[cursor.min(keys.len() - 1)];
-            sort(s, g, key, true);
-            return;
-        }
-        modal => modal,
+    // Choosing an entry: the cursor's on Enter; y and n are the confirm
+    // dialog's two buttons.
+    let entry = match (&modal, k.code) {
+        (Modal::Confirm { .. }, Char('y' | 'Y') | Enter) => Some(0),
+        (Modal::Confirm { .. }, Char('n' | 'q') | Esc) => Some(1),
+        (
+            Modal::Signals { cursor, .. }
+            | Modal::Context { cursor, .. }
+            | Modal::SortMenu { cursor },
+            Enter,
+        ) => Some(*cursor),
+        _ => None,
+    };
+    let mut modal = match entry {
+        Some(i) => match activate(s, g, modal, i, fx) {
+            Some(unchosen) => unchosen,
+            None => return,
+        },
+        None => modal,
     };
     // Closing, and moving within the modal, which stays open.
     let vertical = !k.ctrl && matches!(k.code, KeyCode::Up | KeyCode::Down | Char('j' | 'k'));
@@ -1178,6 +1162,37 @@ fn modal_key(s: &mut AppState, g: &SystemGraph, modal: Modal, k: Key, fx: &mut V
         _ => {}
     }
     s.modal = Some(modal);
+}
+
+/// Chooses entry `i` of `modal`, as Enter on the cursor or a click on the
+/// entry does; gives the modal back when it has no such entry.
+pub(super) fn activate(
+    s: &mut AppState,
+    g: &SystemGraph,
+    modal: Modal,
+    i: usize,
+    fx: &mut Vec<Effect>,
+) -> Option<Modal> {
+    let sort_keys = s.location.table().panel.sort_keys();
+    match modal {
+        Modal::Confirm {
+            targets,
+            signal,
+            signal_name,
+        } if i == 0 => send(s, targets, signal, signal_name, fx),
+        Modal::Confirm { signal_name, .. } => cancelled(s, signal_name),
+        Modal::Signals { targets, query, .. } if i < filtered_signals(&query).len() => {
+            choose(s, targets, filtered_signals(&query)[i], fx)
+        }
+        Modal::Context { targets, items, .. } if i < items.len() => {
+            run_menu(s, g, items[i].action.clone(), targets, fx)
+        }
+        Modal::SortMenu { .. } if i < sort_keys.len() => {
+            sort(s, g, sort_keys[i], true);
+        }
+        modal => return Some(modal),
+    }
+    None
 }
 
 /// A cursor moved `by` places within a list of `len` entries.

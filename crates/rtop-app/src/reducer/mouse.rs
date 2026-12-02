@@ -9,38 +9,16 @@ use super::*;
 pub(super) fn mouse(s: &mut AppState, g: &SystemGraph, m: MouseAction, fx: &mut Vec<Effect>) {
     if let Some(modal) = s.modal.take() {
         match (modal, m) {
-            (Modal::Context { targets, items, .. }, MouseAction::Click(Hit::MenuItem(i)))
-                if i < items.len() =>
-            {
-                run_menu(s, g, items[i].action.clone(), targets, fx)
-            }
-            (Modal::Signals { targets, query, .. }, MouseAction::Click(Hit::MenuItem(i))) => {
-                if let Some(sig) = filtered_signals(&query).get(i) {
-                    choose(s, targets, *sig, fx);
-                }
-            }
-            (Modal::SortMenu { .. }, MouseAction::Click(Hit::MenuItem(i))) => {
-                if let Some(k) = s.location.table().panel.sort_keys().get(i).copied() {
-                    sort(s, g, k, true);
-                }
+            // A click elsewhere closes the menu, as one on a missing entry does.
+            (modal, MouseAction::Click(Hit::MenuItem(i))) => {
+                activate(s, g, modal, i, fx);
             }
             (Modal::Help { scroll }, MouseAction::Scroll { lines, .. }) => {
                 s.modal = Some(Modal::Help {
                     scroll: scroll.saturating_add_signed(lines as isize),
                 })
             }
-            (
-                Modal::Confirm {
-                    targets,
-                    signal,
-                    signal_name,
-                },
-                MouseAction::Click(Hit::MenuItem(0)),
-            ) => send(s, targets, signal, signal_name, fx),
-            (
-                Modal::Confirm { signal_name, .. },
-                MouseAction::Click(Hit::MenuItem(_)) | MouseAction::Dismiss,
-            ) => cancelled(s, signal_name),
+            (Modal::Confirm { signal_name, .. }, MouseAction::Dismiss) => cancelled(s, signal_name),
             (_, MouseAction::Dismiss | MouseAction::Click(_) | MouseAction::RightClick { .. }) => {}
             (modal, _) => s.modal = Some(modal),
         }
