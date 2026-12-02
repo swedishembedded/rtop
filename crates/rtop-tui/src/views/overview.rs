@@ -152,6 +152,20 @@ fn accelerator_lines(g: &SystemGraph) -> Vec<Line<'static>> {
     }
 }
 
+/// A host rate, or N/A.
+fn rate(c: &Ctx<'_>, key: &str) -> String {
+    c.h(key).map_or("N/A".into(), format_rate)
+}
+
+/// The node with the highest `key`; one without it counts as lowest.
+fn busiest<'g>(nodes: impl Iterator<Item = &'g Node>, key: &str) -> Option<&'g Node> {
+    nodes.max_by(|a, b| {
+        a.f64(key)
+            .unwrap_or(-1.0)
+            .total_cmp(&b.f64(key).unwrap_or(-1.0))
+    })
+}
+
 fn cards(c: &Ctx<'_>) -> Vec<Card> {
     let g = c.g;
     let cpu = c.h("cpu_usage_percent");
@@ -161,26 +175,15 @@ fn cards(c: &Ctx<'_>) -> Vec<Card> {
         .zip(c.h("swap_total_bytes"))
         .filter(|(_, t)| *t > 0.0)
         .map(|(u, t)| 100.0 * u / t);
-    let busiest_disk = g
-        .nodes_of(EntityKind::BlockDevice)
-        .filter(|d| d.attr("partition") != Some(&rtop_core::Attr::Bool(true)))
-        .max_by(|a, b| {
-            a.f64("utilization_percent")
-                .unwrap_or(-1.0)
-                .total_cmp(&b.f64("utilization_percent").unwrap_or(-1.0))
-        });
+    let busiest_disk = busiest(
+        g.nodes_of(EntityKind::BlockDevice)
+            .filter(|d| d.attr("partition") != Some(&rtop_core::Attr::Bool(true))),
+        "utilization_percent",
+    );
     let root = g.node(&EntityId::new(EntityKind::Mount, "/"));
-    let gpu = g.nodes_of(EntityKind::Gpu).max_by(|a, b| {
-        a.f64("gpu_usage_percent")
-            .unwrap_or(-1.0)
-            .total_cmp(&b.f64("gpu_usage_percent").unwrap_or(-1.0))
-    });
+    let gpu = busiest(g.nodes_of(EntityKind::Gpu), "gpu_usage_percent");
     let containers: Vec<&Node> = g.nodes_of(EntityKind::Container).collect();
-    let top_container = containers.iter().max_by(|a, b| {
-        a.f64("cpu_usage_percent")
-            .unwrap_or(-1.0)
-            .total_cmp(&b.f64("cpu_usage_percent").unwrap_or(-1.0))
-    });
+    let top_container = busiest(containers.iter().copied(), "cpu_usage_percent");
     let battery = g.nodes_of(EntityKind::Battery).next();
     let psi_cpu = c.h("psi_cpu_some_avg10");
     let disk_series: Vec<Option<f64>> = c
@@ -189,7 +192,6 @@ fn cards(c: &Ctx<'_>) -> Vec<Card> {
         .zip(c.host_series("disk_write_bytes_per_second"))
         .map(|(a, b)| a.zip(b).map(|(a, b)| a + b))
         .collect();
-    let line = |pairs: Vec<(&str, Span<'static>)>| kv_line(pairs);
     let dim = |s: String| Span::styled(s, theme::dim());
     vec![
         Card {
@@ -200,7 +202,7 @@ fn cards(c: &Ctx<'_>) -> Vec<Card> {
             lanes: true,
             series: c.host_series("cpu_usage_percent"),
             series_max: 100.0,
-            lines: vec![line(vec![
+            lines: vec![kv_line(vec![
                 ("load", c.hs("load_1", Fmt::Float2)),
                 ("cpus", c.hs("logical_cpus", Fmt::Count)),
                 (
@@ -221,11 +223,11 @@ fn cards(c: &Ctx<'_>) -> Vec<Card> {
             series: c.host_series("memory_used_percent"),
             series_max: 100.0,
             lines: vec![
-                line(vec![
-                    ("avail", c.hs("memory_available_bytes", Fmt::Bytes)),
-                    ("of", c.hs("memory_total_bytes", Fmt::Bytes)),
+                c.stats(&[
+                    ("avail", "memory_available_bytes", Fmt::Bytes),
+                    ("of", "memory_total_bytes", Fmt::Bytes),
                 ]),
-                line(vec![
+                kv_line(vec![
                     (
                         "swap",
                         Span::styled(
@@ -243,16 +245,14 @@ fn cards(c: &Ctx<'_>) -> Vec<Card> {
             title: "Storage",
             value: format!(
                 "{} r · {} w",
-                c.h("disk_read_bytes_per_second")
-                    .map_or("N/A".into(), format_rate),
-                c.h("disk_write_bytes_per_second")
-                    .map_or("N/A".into(), format_rate)
+                rate(c, "disk_read_bytes_per_second"),
+                rate(c, "disk_write_bytes_per_second")
             ),
             value_color: theme::CYAN,
             lanes: false,
             series: disk_series,
             series_max: 0.0,
-            lines: vec![line(vec![
+            lines: vec![kv_line(vec![
                 (
                     "busiest",
                     dim(busiest_disk.map_or("—".into(), |d| {
@@ -278,22 +278,17 @@ fn cards(c: &Ctx<'_>) -> Vec<Card> {
             title: "Network",
             value: format!(
                 "↓ {}  ↑ {}",
-                c.h("network_rx_bytes_per_second")
-                    .map_or("N/A".into(), format_rate),
-                c.h("network_tx_bytes_per_second")
-                    .map_or("N/A".into(), format_rate)
+                rate(c, "network_rx_bytes_per_second"),
+                rate(c, "network_tx_bytes_per_second")
             ),
             value_color: theme::GOOD,
             lanes: false,
             series: c.host_series("network_rx_bytes_per_second"),
             series_max: 0.0,
-            lines: vec![line(vec![
-                ("tcp", c.hs("tcp_established", Fmt::Count)),
-                ("listen", c.hs("sockets_tcp_listening", Fmt::Count)),
-                (
-                    "retrans",
-                    c.hs("tcp_retransmits_per_second", Fmt::PerSecond),
-                ),
+            lines: vec![c.stats(&[
+                ("tcp", "tcp_established", Fmt::Count),
+                ("listen", "sockets_tcp_listening", Fmt::Count),
+                ("retrans", "tcp_retransmits_per_second", Fmt::PerSecond),
             ])],
         },
         Card {
@@ -330,7 +325,7 @@ fn cards(c: &Ctx<'_>) -> Vec<Card> {
             series_max: 0.0,
             lines: top_container
                 .map(|t| {
-                    vec![line(vec![
+                    vec![kv_line(vec![
                         ("top", Span::raw(fmt::truncate(t.label(), 14))),
                         (
                             "cpu",
@@ -364,7 +359,7 @@ fn cards(c: &Ctx<'_>) -> Vec<Card> {
             lanes: false,
             series: c.host_series("temperature_max_celsius"),
             series_max: 110.0,
-            lines: vec![line(vec![
+            lines: vec![kv_line(vec![
                 ("cpu", c.hs("cpu_package_power_w", Fmt::Watts)),
                 (
                     "battery",
@@ -397,9 +392,9 @@ fn cards(c: &Ctx<'_>) -> Vec<Card> {
             lanes: false,
             series: Vec::new(),
             series_max: 0.0,
-            lines: vec![line(vec![
-                ("conntrack", c.hs("conntrack_entries", Fmt::Count)),
-                ("drops", c.hs("conntrack_drops_per_second", Fmt::PerSecond)),
+            lines: vec![c.stats(&[
+                ("conntrack", "conntrack_entries", Fmt::Count),
+                ("drops", "conntrack_drops_per_second", Fmt::PerSecond),
             ])],
         },
     ]
