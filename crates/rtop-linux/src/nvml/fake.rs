@@ -137,10 +137,9 @@ unsafe fn put(s: &str, buf: *mut c_char, n: c_uint) -> Ret {
 }
 
 macro_rules! one {
-    ($($name:ident: $t:ty),* $(,)?) => {$(
-        #[allow(non_snake_case)]
+    ($($name:ident = $sym:literal: $t:ty),* $(,)?) => {$(
         unsafe extern "C" fn $name(h: Device, v: *mut $t) -> Ret {
-            let (r, a, _) = answer(h, stringify!($name));
+            let (r, a, _) = answer(h, $sym);
             // SAFETY: the session passes a writable out-pointer.
             unsafe { *v = a as $t };
             r
@@ -149,10 +148,9 @@ macro_rules! one {
 }
 
 macro_rules! two {
-    ($($name:ident: $t:ty),* $(,)?) => {$(
-        #[allow(non_snake_case)]
+    ($($name:ident = $sym:literal: $t:ty),* $(,)?) => {$(
         unsafe extern "C" fn $name(h: Device, v: *mut $t, w: *mut $t) -> Ret {
-            let (r, a, b) = answer(h, stringify!($name));
+            let (r, a, b) = answer(h, $sym);
             // SAFETY: the session passes writable out-pointers.
             unsafe { (*v, *w) = (a as $t, b as $t) };
             r
@@ -161,10 +159,9 @@ macro_rules! two {
 }
 
 macro_rules! with_arg {
-    ($($name:ident: $a:ty),* $(,)?) => {$(
-        #[allow(non_snake_case)]
+    ($($name:ident = $sym:literal: $a:ty),* $(,)?) => {$(
         unsafe extern "C" fn $name(h: Device, arg: $a, v: *mut c_uint) -> Ret {
-            let (r, a, _) = answer(h, &format!("{}/{arg}", stringify!($name)));
+            let (r, a, _) = answer(h, &format!("{}/{arg}", $sym));
             // SAFETY: the session passes a writable out-pointer.
             unsafe { *v = a as c_uint };
             r
@@ -173,10 +170,9 @@ macro_rules! with_arg {
 }
 
 macro_rules! text {
-    ($($name:ident),* $(,)?) => {$(
-        #[allow(non_snake_case)]
+    ($($name:ident = $sym:literal),* $(,)?) => {$(
         unsafe extern "C" fn $name(h: Device, buf: *mut c_char, n: c_uint) -> Ret {
-            match gpu(h, stringify!($name), |g| g.strings.get(stringify!($name)).copied()) {
+            match gpu(h, $sym, |g| g.strings.get($sym).copied()) {
                 // SAFETY: the session passes a buffer of `n` bytes.
                 Some(s) => unsafe { put(s, buf, n) },
                 None => ERROR_NOT_SUPPORTED,
@@ -186,52 +182,52 @@ macro_rules! text {
 }
 
 one!(
-    nvmlDeviceGetArchitecture: c_uint,
-    nvmlDeviceGetNumGpuCores: c_uint,
-    nvmlDeviceGetMemoryBusWidth: c_uint,
-    nvmlDeviceGetMaxPcieLinkGeneration: c_uint,
-    nvmlDeviceGetMaxPcieLinkWidth: c_uint,
-    nvmlDeviceGetPowerManagementDefaultLimit: c_uint,
-    nvmlDeviceGetPowerUsage: c_uint,
-    nvmlDeviceGetEnforcedPowerLimit: c_uint,
-    nvmlDeviceGetFanSpeed: c_uint,
-    nvmlDeviceGetCurrPcieLinkGeneration: c_uint,
-    nvmlDeviceGetCurrPcieLinkWidth: c_uint,
-    nvmlDeviceGetBrand: c_uint,
-    nvmlDeviceGetNumaNodeId: c_uint,
-    nvmlDeviceGetBoardId: c_uint,
-    nvmlDeviceGetDisplayMode: c_int,
-    nvmlDeviceGetPersistenceMode: c_int,
-    nvmlDeviceGetComputeMode: c_int,
-    nvmlDeviceGetPerformanceState: c_int,
-    nvmlDeviceGetCurrentClocksEventReasons: u64,
-    nvmlDeviceGetTotalEnergyConsumption: u64,
+    architecture = "nvmlDeviceGetArchitecture": c_uint,
+    num_gpu_cores = "nvmlDeviceGetNumGpuCores": c_uint,
+    memory_bus_width = "nvmlDeviceGetMemoryBusWidth": c_uint,
+    max_pcie_link_generation = "nvmlDeviceGetMaxPcieLinkGeneration": c_uint,
+    max_pcie_link_width = "nvmlDeviceGetMaxPcieLinkWidth": c_uint,
+    power_management_default_limit = "nvmlDeviceGetPowerManagementDefaultLimit": c_uint,
+    power_usage = "nvmlDeviceGetPowerUsage": c_uint,
+    enforced_power_limit = "nvmlDeviceGetEnforcedPowerLimit": c_uint,
+    fan_speed = "nvmlDeviceGetFanSpeed": c_uint,
+    curr_pcie_link_generation = "nvmlDeviceGetCurrPcieLinkGeneration": c_uint,
+    curr_pcie_link_width = "nvmlDeviceGetCurrPcieLinkWidth": c_uint,
+    brand = "nvmlDeviceGetBrand": c_uint,
+    numa_node_id = "nvmlDeviceGetNumaNodeId": c_uint,
+    board_id = "nvmlDeviceGetBoardId": c_uint,
+    display_mode = "nvmlDeviceGetDisplayMode": c_int,
+    persistence_mode = "nvmlDeviceGetPersistenceMode": c_int,
+    compute_mode = "nvmlDeviceGetComputeMode": c_int,
+    performance_state = "nvmlDeviceGetPerformanceState": c_int,
+    current_clocks_event_reasons = "nvmlDeviceGetCurrentClocksEventReasons": u64,
+    total_energy_consumption = "nvmlDeviceGetTotalEnergyConsumption": u64,
 );
 
 two!(
-    nvmlDeviceGetPowerManagementLimitConstraints: c_uint,
-    nvmlDeviceGetMigMode: c_uint,
-    nvmlDeviceGetEncoderUtilization: c_uint,
-    nvmlDeviceGetDecoderUtilization: c_uint,
-    nvmlDeviceGetCudaComputeCapability: c_int,
-    nvmlDeviceGetEccMode: c_int,
+    power_management_limit_constraints = "nvmlDeviceGetPowerManagementLimitConstraints": c_uint,
+    mig_mode = "nvmlDeviceGetMigMode": c_uint,
+    encoder_utilization = "nvmlDeviceGetEncoderUtilization": c_uint,
+    decoder_utilization = "nvmlDeviceGetDecoderUtilization": c_uint,
+    cuda_compute_capability = "nvmlDeviceGetCudaComputeCapability": c_int,
+    ecc_mode = "nvmlDeviceGetEccMode": c_int,
 );
 
 with_arg!(
-    nvmlDeviceGetMaxClockInfo: c_int,
-    nvmlDeviceGetTemperatureThreshold: c_int,
-    nvmlDeviceGetTemperature: c_int,
-    nvmlDeviceGetClockInfo: c_int,
-    nvmlDeviceGetMaxCustomerBoostClock: c_int,
+    max_clock_info = "nvmlDeviceGetMaxClockInfo": c_int,
+    temperature_threshold = "nvmlDeviceGetTemperatureThreshold": c_int,
+    temperature = "nvmlDeviceGetTemperature": c_int,
+    clock_info = "nvmlDeviceGetClockInfo": c_int,
+    max_customer_boost_clock = "nvmlDeviceGetMaxCustomerBoostClock": c_int,
 );
 
 text!(
-    nvmlDeviceGetName,
-    nvmlDeviceGetUUID,
-    nvmlDeviceGetSerial,
-    nvmlDeviceGetVbiosVersion,
-    nvmlDeviceGetBoardPartNumber,
-    nvmlDeviceGetInforomImageVersion,
+    device_name = "nvmlDeviceGetName",
+    uuid = "nvmlDeviceGetUUID",
+    serial = "nvmlDeviceGetSerial",
+    vbios_version = "nvmlDeviceGetVbiosVersion",
+    board_part_number = "nvmlDeviceGetBoardPartNumber",
+    inforom_image_version = "nvmlDeviceGetInforomImageVersion",
 );
 
 unsafe extern "C" fn init() -> Ret {
@@ -458,53 +454,53 @@ pub(super) fn lookup(name: &CStr) -> *mut c_void {
         "nvmlInit_v2" => init as unsafe extern "C" fn() -> Ret,
         "nvmlDeviceGetCount_v2" => count as unsafe extern "C" fn(_) -> _,
         "nvmlDeviceGetHandleByIndex_v2" => handle as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetName" => nvmlDeviceGetName as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetName" => device_name as unsafe extern "C" fn(_, _, _) -> _,
         "nvmlDeviceGetPciInfo_v3" => pci as unsafe extern "C" fn(_, _) -> _,
         "nvmlSystemGetDriverVersion" => driver_version as unsafe extern "C" fn(_, _) -> _,
         "nvmlSystemGetNVMLVersion" => nvml_version as unsafe extern "C" fn(_, _) -> _,
         "nvmlSystemGetCudaDriverVersion_v2" => cuda_version as unsafe extern "C" fn(_) -> _,
-        "nvmlDeviceGetUUID" => nvmlDeviceGetUUID as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetSerial" => nvmlDeviceGetSerial as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetVbiosVersion" => nvmlDeviceGetVbiosVersion as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetBoardPartNumber" => nvmlDeviceGetBoardPartNumber as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetArchitecture" => nvmlDeviceGetArchitecture as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetCudaComputeCapability" => nvmlDeviceGetCudaComputeCapability as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetNumGpuCores" => nvmlDeviceGetNumGpuCores as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetMemoryBusWidth" => nvmlDeviceGetMemoryBusWidth as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetMaxClockInfo" => nvmlDeviceGetMaxClockInfo as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetMaxPcieLinkGeneration" => nvmlDeviceGetMaxPcieLinkGeneration as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetMaxPcieLinkWidth" => nvmlDeviceGetMaxPcieLinkWidth as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetTemperatureThreshold" => nvmlDeviceGetTemperatureThreshold as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetPowerManagementLimitConstraints" => nvmlDeviceGetPowerManagementLimitConstraints as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetPowerManagementDefaultLimit" => nvmlDeviceGetPowerManagementDefaultLimit as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetDisplayMode" => nvmlDeviceGetDisplayMode as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetPersistenceMode" => nvmlDeviceGetPersistenceMode as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetComputeMode" => nvmlDeviceGetComputeMode as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetMigMode" => nvmlDeviceGetMigMode as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetEccMode" => nvmlDeviceGetEccMode as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetUUID" => uuid as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetSerial" => serial as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetVbiosVersion" => vbios_version as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetBoardPartNumber" => board_part_number as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetArchitecture" => architecture as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetCudaComputeCapability" => cuda_compute_capability as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetNumGpuCores" => num_gpu_cores as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetMemoryBusWidth" => memory_bus_width as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetMaxClockInfo" => max_clock_info as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetMaxPcieLinkGeneration" => max_pcie_link_generation as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetMaxPcieLinkWidth" => max_pcie_link_width as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetTemperatureThreshold" => temperature_threshold as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetPowerManagementLimitConstraints" => power_management_limit_constraints as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetPowerManagementDefaultLimit" => power_management_default_limit as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetDisplayMode" => display_mode as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetPersistenceMode" => persistence_mode as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetComputeMode" => compute_mode as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetMigMode" => mig_mode as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetEccMode" => ecc_mode as unsafe extern "C" fn(_, _, _) -> _,
         "nvmlDeviceGetNvLinkState" => nvlink_state as unsafe extern "C" fn(_, _, _) -> _,
         "nvmlDeviceGetUtilizationRates" => util as unsafe extern "C" fn(_, _) -> _,
         "nvmlDeviceGetMemoryInfo_v2" => memory_v2 as unsafe extern "C" fn(_, _) -> _,
         "nvmlDeviceGetMemoryInfo" => memory as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetTemperature" => nvmlDeviceGetTemperature as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetPowerUsage" => nvmlDeviceGetPowerUsage as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetEnforcedPowerLimit" => nvmlDeviceGetEnforcedPowerLimit as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetFanSpeed" => nvmlDeviceGetFanSpeed as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetClockInfo" => nvmlDeviceGetClockInfo as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetPerformanceState" => nvmlDeviceGetPerformanceState as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetCurrentClocksEventReasons" => nvmlDeviceGetCurrentClocksEventReasons as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetEncoderUtilization" => nvmlDeviceGetEncoderUtilization as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetDecoderUtilization" => nvmlDeviceGetDecoderUtilization as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetCurrPcieLinkGeneration" => nvmlDeviceGetCurrPcieLinkGeneration as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetCurrPcieLinkWidth" => nvmlDeviceGetCurrPcieLinkWidth as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetTemperature" => temperature as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetPowerUsage" => power_usage as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetEnforcedPowerLimit" => enforced_power_limit as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetFanSpeed" => fan_speed as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetClockInfo" => clock_info as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetPerformanceState" => performance_state as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetCurrentClocksEventReasons" => current_clocks_event_reasons as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetEncoderUtilization" => encoder_utilization as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetDecoderUtilization" => decoder_utilization as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetCurrPcieLinkGeneration" => curr_pcie_link_generation as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetCurrPcieLinkWidth" => curr_pcie_link_width as unsafe extern "C" fn(_, _) -> _,
         "nvmlDeviceGetFieldValues" => fields as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetBrand" => nvmlDeviceGetBrand as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetNumaNodeId" => nvmlDeviceGetNumaNodeId as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetBrand" => brand as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetNumaNodeId" => numa_node_id as unsafe extern "C" fn(_, _) -> _,
         "nvmlDeviceGetGspFirmwareVersion" => gsp_version as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetInforomImageVersion" => nvmlDeviceGetInforomImageVersion as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetBoardId" => nvmlDeviceGetBoardId as unsafe extern "C" fn(_, _) -> _,
-        "nvmlDeviceGetMaxCustomerBoostClock" => nvmlDeviceGetMaxCustomerBoostClock as unsafe extern "C" fn(_, _, _) -> _,
-        "nvmlDeviceGetTotalEnergyConsumption" => nvmlDeviceGetTotalEnergyConsumption as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetInforomImageVersion" => inforom_image_version as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetBoardId" => board_id as unsafe extern "C" fn(_, _) -> _,
+        "nvmlDeviceGetMaxCustomerBoostClock" => max_customer_boost_clock as unsafe extern "C" fn(_, _, _) -> _,
+        "nvmlDeviceGetTotalEnergyConsumption" => total_energy_consumption as unsafe extern "C" fn(_, _) -> _,
         "nvmlDeviceGetComputeRunningProcesses_v3" => compute_procs as unsafe extern "C" fn(_, _, _) -> _,
         "nvmlDeviceGetGraphicsRunningProcesses_v3" => graphics_procs as unsafe extern "C" fn(_, _, _) -> _,
         "nvmlDeviceGetProcessUtilization" => process_util as unsafe extern "C" fn(_, _, _, _) -> _,
