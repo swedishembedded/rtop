@@ -138,4 +138,11 @@ mod tests {
             x = std::hint::black_box(x + 1);
         }
     }
+
+    #[test]
+    fn an_event_type_the_kernel_does_not_know_is_refused() {
+        // Event types are small; the kernel rejects this one (ENOENT, or
+        // EACCES/EPERM where perf is off).
+        assert!(open(0x7fff_ffff, 0, 0, -1).is_err());
+    }
 }

@@ -48,3 +48,46 @@ impl Kmsg {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// A non-blocking pipe standing in for `/dev/kmsg`, and its write end.
+    fn pipe() -> (Kmsg, std::fs::File) {
+        let mut fds = [0; 2];
+        // SAFETY: `fds` holds the two descriptors pipe2 writes.
+        check(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) })
+            .unwrap();
+        // SAFETY: fresh descriptors owned by nobody else.
+        unsafe {
+            (
+                Kmsg(OwnedFd::from_raw_fd(fds[0])),
+                std::fs::File::from_raw_fd(fds[1]),
+            )
+        }
+    }
+
+    #[test]
+    fn pending_records_are_read_until_caught_up_or_the_bound() {
+        let (log, mut w) = pipe();
+        let mut out = Vec::new();
+        // Nothing pending: the read would block, so it stops.
+        log.read_pending(&mut out, 8);
+        assert!(out.is_empty());
+        w.write_all(b"6,1,100,-;first\n").unwrap();
+        log.read_pending(&mut out, 8);
+        assert_eq!(out, ["6,1,100,-;first\n"]);
+        // A full list reads nothing more.
+        w.write_all(b"6,2,200,-;second\n").unwrap();
+        log.read_pending(&mut out, 1);
+        assert_eq!(out.len(), 1);
+        log.read_pending(&mut out, 2);
+        assert_eq!(out[1], "6,2,200,-;second\n");
+        // The writer gone: end of stream stops it too.
+        drop(w);
+        log.read_pending(&mut out, 8);
+        assert_eq!(out.len(), 2);
+    }
+}

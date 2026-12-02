@@ -49,3 +49,27 @@ decision = "rtop_collectors::cluster::start#if:66b2caeb"
 category = "environment"
 reason = "The agent's reader thread cannot be created: needs the host to refuse thread creation."
 evidence = "The failure is recorded as the agent's end, which the stopped-agent tests cover."
+
+[[exception]]
+decision = "rtop_linux::kmsg::Kmsg::read_pending#if:23715792"
+category = "environment"
+reason = "EPIPE comes only from /dev/kmsg when the kernel log ring overwrote records between two reads; tests must not flood the host's kernel log, and no other file returns EPIPE on read."
+evidence = "kmsg::tests reads records, stops when caught up (EAGAIN), at end of stream and at the bound through a pipe in place of /dev/kmsg; the EPIPE branch continues the same loop."
+
+[[exception]]
+decision = "rtop_linux::disk_health::DeviceHealth::ata_smart_cmd#if:85d7ee13"
+category = "hardware"
+reason = "The host adapter status of an SG_IO ATA pass-through: needs a real SATA or SAS disk."
+evidence = "The SMART data layout is tested through parse_ata_smart; the collector's handling of an unsupported drive through DiskHealthSource fakes."
+
+[[exception]]
+decision = "rtop_linux::disk_health::<DeviceHealth as DiskHealthSource>::nvme#if:7f9174c6"
+category = "hardware"
+reason = "An NVMe status code from Get Log Page: needs a real NVMe controller that rejects the command."
+evidence = "The health log layout is tested through encode_nvme_smart and parse_nvme_smart; an unsupported drive through DiskHealthSource fakes."
+
+[[exception]]
+decision = "rtop_linux::disk_health::<DeviceHealth as DiskHealthSource>::ata#bool:53bdf325"
+category = "hardware"
+reason = "The SMART RETURN STATUS sense bytes of a real ATA disk whose thresholds are or are not exceeded."
+evidence = "The health verdict from a known status is tested in the health collector (ata_verdicts_follow_the_drives_own_state)."

@@ -350,6 +350,19 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
+    fn only_plain_device_names_are_opened() {
+        for name in ["", "../sda", "sda/..", "nvme0 ", "sd\u{e4}"] {
+            assert_eq!(
+                open_dev(name).err(),
+                Some(KernelError::Invalid("device name")),
+                "{name:?}"
+            );
+        }
+        // A plain name is looked up: this one is no device.
+        assert_eq!(open_dev("rtopnodevice").err(), Some(KernelError::NotFound));
+    }
+
+    #[test]
     fn nvme_log_fields_are_at_spec_offsets() {
         let s = NvmeSmart {
             critical_warning: 0b100,

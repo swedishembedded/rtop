@@ -1344,16 +1344,12 @@ mod tests {
             (out.nvlink_tx_kib_total, out.nvlink_rx_kib_total),
             (Some(1000), None)
         );
-        // A failed call reports nothing.
-        let gpu = Gpu {
-            fields_call: 999,
-            ..full_gpu()
-        };
-        let out = session(driver(vec![gpu]))
-            .sample(true)
-            .unwrap()
-            .devices
-            .remove(0);
+        // A call that fails after the links were counted reports nothing.
+        let mut s = session(driver(vec![full_gpu()]));
+        s.sample(false).unwrap();
+        fake::change(|d| d.gpus[0].fields_call = 999);
+        let out = s.sample(true).unwrap().devices.remove(0);
+        assert_eq!(out.info.nvlink_links, Some(4));
         assert_eq!(out.nvlink_tx_kib_total, None);
     }
 
