@@ -100,7 +100,7 @@ decisions = 125
 conditions = 150
 cyclomatic = 743
 cognitive = 337
-duplicate_tokens = 1384
+duplicate_tokens = 1225
 panics = 126
 unsafe_blocks = 50
 
@@ -125,12 +125,12 @@ panics = 105
 unsafe_blocks = 2
 
 [totals.xtask]
-lines = 2667
+lines = 2669
 decisions = 127
 conditions = 164
 cyclomatic = 564
 cognitive = 372
-duplicate_tokens = 456
+duplicate_tokens = 347
 panics = 31
 unsafe_blocks = 0
 

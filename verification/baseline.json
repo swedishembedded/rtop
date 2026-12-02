@@ -110,7 +110,7 @@
       "arms": 269,
       "panics": 130,
       "unsafe_blocks": 47,
-      "duplicate_tokens": 2056,
+      "duplicate_tokens": 1801,
       "pub_items": 151
     },
     "rtop-runtime": {
@@ -175,7 +175,7 @@
     "arms": 1494,
     "panics": 371,
     "unsafe_blocks": 50,
-    "duplicate_tokens": 12104,
+    "duplicate_tokens": 11849,
     "pub_items": 529
   }
 }

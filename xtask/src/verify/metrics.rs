@@ -157,9 +157,12 @@ impl Items<'_> {
             nested: Vec::new(),
         };
         b.visit_block(block);
+        // Items declared inside the body are bodies of their own.
+        let mut own = block.clone();
+        own.stmts.retain(|s| !matches!(s, Stmt::Item(_)));
         self.out
             .bodies
-            .push((id.clone(), clones::normalize(block.to_token_stream())));
+            .push((id.clone(), clones::normalize(own.to_token_stream())));
         let Body {
             f,
             decisions,
@@ -460,6 +463,19 @@ mod tests {
         let file = syn::parse_file(src).unwrap();
         let mut m = analyze(&file, "c::m", "c/src/m.rs");
         (m.functions.remove(0), m.decisions)
+    }
+
+    #[test]
+    fn a_nested_function_is_part_of_its_own_body_only() {
+        let file = syn::parse_file(
+            "fn outer() -> u8 { fn inner(a: u8) -> u8 { a + 1 } let x = inner(2); x }",
+        )
+        .unwrap();
+        let m = analyze(&file, "c::m", "c/src/m.rs");
+        let outer = clones::normalize(quote::quote!({ let x = inner(2); x }));
+        let body = |id: &str| m.bodies.iter().find(|(i, _)| i == id).map(|(_, b)| b.clone());
+        assert_eq!(body("c::m::outer"), Some(outer));
+        assert!(body("c::m::outer::inner").is_some(), "{:?}", m.bodies);
     }
 
     #[test]
