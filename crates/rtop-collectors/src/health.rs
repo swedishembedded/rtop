@@ -34,25 +34,30 @@ impl HealthCollector {
     }
 }
 
+/// Critical warning bits that mark an NVMe drive failing, besides spare
+/// capacity (bit 0), and what each means.
+const NVME_FAILING: [(u8, &str); 4] = [
+    (0b100, "reliability degraded"),
+    (0b1000, "media is read-only"),
+    (0b10000, "volatile backup failed"),
+    (0b100000, "persistent memory region unreliable"),
+];
+
 /// Verdict and reason from an NVMe health log.
 pub fn nvme_verdict(s: &NvmeSmart) -> (&'static str, String) {
     let w = s.critical_warning;
-    if w & (0b1 | 0b100 | 0b1000 | 0b10000) != 0
-        || s.available_spare_percent < s.available_spare_threshold_percent
-    {
-        let mut why = Vec::new();
-        if w & 1 != 0 || s.available_spare_percent < s.available_spare_threshold_percent {
-            why.push("spare capacity below threshold");
-        }
-        if w & 0b100 != 0 {
-            why.push("reliability degraded");
-        }
-        if w & 0b1000 != 0 {
-            why.push("media is read-only");
-        }
-        if w & 0b10000 != 0 {
-            why.push("volatile backup failed");
-        }
+    let low_spare = w & 1 != 0 || s.available_spare_percent < s.available_spare_threshold_percent;
+    let why: Vec<&str> = low_spare
+        .then_some("spare capacity below threshold")
+        .into_iter()
+        .chain(
+            NVME_FAILING
+                .iter()
+                .filter(|(bit, _)| w & bit != 0)
+                .map(|(_, reason)| *reason),
+        )
+        .collect();
+    if !why.is_empty() {
         return ("failing", why.join(", "));
     }
     if w & 0b10 != 0 {
@@ -275,8 +280,10 @@ mod tests {
     #[test]
     fn nvme_verdicts_follow_the_drives_own_state() {
         let spare = "spare capacity below threshold";
-        let all =
-            format!("{spare}, reliability degraded, media is read-only, volatile backup failed");
+        let all = format!(
+            "{spare}, reliability degraded, media is read-only, volatile backup failed, \
+             persistent memory region unreliable"
+        );
         for (smart, expected) in [
             (healthy_nvme(), ("ok", String::new())),
             // Each critical warning bit alone.
@@ -310,7 +317,14 @@ mod tests {
             ),
             (
                 NvmeSmart {
-                    critical_warning: 0b11101,
+                    critical_warning: 0b100000,
+                    ..healthy_nvme()
+                },
+                ("failing", "persistent memory region unreliable".into()),
+            ),
+            (
+                NvmeSmart {
+                    critical_warning: 0b111101,
                     ..healthy_nvme()
                 },
                 ("failing", all.clone()),
