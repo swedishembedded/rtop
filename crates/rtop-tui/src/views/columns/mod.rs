@@ -484,6 +484,21 @@ pub fn power(g: &SystemGraph) -> Vec<Column<'_>> {
 }
 
 /// Relationships of the inspected entity.
+/// What an edge is to the inspected entity: seen from its source, and
+/// from its target.
+const RELATIONS: [(EdgeKind, &str, &str); 10] = [
+    (EdgeKind::ParentOf, "child", "parent"),
+    (EdgeKind::OwnsSocket, "socket", "owned by"),
+    (EdgeKind::MemberOf, "cgroup", "member"),
+    (EdgeKind::Contains, "contains", "inside"),
+    (EdgeKind::AccountedTo, "accounted to", "workload"),
+    (EdgeKind::CommunicatesWith, "sends to", "receives from"),
+    (EdgeKind::ConnectedTo, "peer", "peer"),
+    (EdgeKind::UsesGpu, "uses GPU", "GPU client"),
+    (EdgeKind::Mounts, "mounts", "mounted by"),
+    (EdgeKind::BackedBy, "backed by", "backs"),
+];
+
 pub fn relations<'g>(
     g: &'g SystemGraph,
     inspected: Option<&'g rtop_core::EntityId>,
@@ -492,29 +507,14 @@ pub fn relations<'g>(
         Column::new("RELATION", 13, move |r, _, _| match r {
             RowId::Edge(k) => {
                 let outgoing = inspected == Some(&k.source);
-                let label = match (k.kind, outgoing) {
-                    (EdgeKind::ParentOf, true) => "child",
-                    (EdgeKind::ParentOf, false) => "parent",
-                    (EdgeKind::OwnsSocket, true) => "socket",
-                    (EdgeKind::OwnsSocket, false) => "owned by",
-                    (EdgeKind::MemberOf, true) => "cgroup",
-                    (EdgeKind::MemberOf, false) => "member",
-                    (EdgeKind::Contains, true) => "contains",
-                    (EdgeKind::Contains, false) => "inside",
-                    (EdgeKind::AccountedTo, true) => "accounted to",
-                    (EdgeKind::AccountedTo, false) => "workload",
-                    (EdgeKind::CommunicatesWith, true) => "sends to",
-                    (EdgeKind::CommunicatesWith, false) => "receives from",
-                    (EdgeKind::ConnectedTo, _) => "peer",
-                    (EdgeKind::UsesGpu, true) => "uses GPU",
-                    (EdgeKind::UsesGpu, false) => "GPU client",
-                    (EdgeKind::Mounts, true) => "mounts",
-                    (EdgeKind::Mounts, false) => "mounted by",
-                    (EdgeKind::BackedBy, true) => "backed by",
-                    (EdgeKind::BackedBy, false) => "backs",
-                    (k, _) => k.as_str(),
-                }
-                .to_owned();
+                let label = RELATIONS
+                    .iter()
+                    .find(|(kind, _, _)| *kind == k.kind)
+                    .map_or(
+                        k.kind.as_str(),
+                        |&(_, out, inc)| if outgoing { out } else { inc },
+                    )
+                    .to_owned();
                 (label, Style::default().fg(theme::CYAN))
             }
             _ => (String::new(), Style::default()),
