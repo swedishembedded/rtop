@@ -118,6 +118,27 @@ fn headline_colours_follow_the_level_of_what_they_show() {
 }
 
 #[test]
+fn a_battery_whose_charge_is_unknown_says_so_without_a_percent_sign() {
+    let mut b = Build::new();
+    b.nodes(vec![
+        host(),
+        process(1, "init", 1.0),
+        nu(EntityKind::Battery, "BAT0").text("status", "Discharging"),
+    ]);
+    let shot = world_of(b.g).draw(200, 50);
+    assert!(shot.has("battery N/A Discharging"), "{}", shot.text());
+    let mut b = Build::new();
+    b.nodes(vec![
+        host(),
+        process(1, "init", 1.0),
+        nu(EntityKind::Battery, "BAT0")
+            .metric("capacity_percent", Metric::f64(80.6))
+            .text("status", "Charging"),
+    ]);
+    assert!(world_of(b.g).draw(200, 50).has("battery 81% Charging"));
+}
+
+#[test]
 fn cards_for_what_a_machine_lacks_say_so() {
     let mut b = Build::new();
     b.nodes(vec![host(), process(1, "init", 1.0)]);

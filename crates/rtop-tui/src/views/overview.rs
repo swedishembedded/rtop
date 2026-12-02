@@ -366,7 +366,8 @@ fn cards(c: &Ctx<'_>) -> Vec<Card> {
                     Span::raw(battery.map_or("—".into(), |b| {
                         format!(
                             "{} {}",
-                            na_or(b.f64("capacity_percent"), Fmt::Count) + "%",
+                            b.f64("capacity_percent")
+                                .map_or("N/A".into(), |p| format!("{p:.0}%")),
                             b.text("status").unwrap_or("")
                         )
                     })),
