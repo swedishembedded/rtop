@@ -60,7 +60,7 @@ decisions = 147
 conditions = 201
 cyclomatic = 667
 cognitive = 391
-duplicate_tokens = 619
+duplicate_tokens = 394
 panics = 22
 unsafe_blocks = 0
 
@@ -70,7 +70,7 @@ decisions = 354
 conditions = 415
 cyclomatic = 1203
 cognitive = 1012
-duplicate_tokens = 1138
+duplicate_tokens = 788
 panics = 100
 unsafe_blocks = 0
 
@@ -80,7 +80,7 @@ decisions = 38
 conditions = 45
 cyclomatic = 290
 cognitive = 88
-duplicate_tokens = 399
+duplicate_tokens = 300
 panics = 4
 unsafe_blocks = 0
 
@@ -100,7 +100,7 @@ decisions = 125
 conditions = 150
 cyclomatic = 743
 cognitive = 337
-duplicate_tokens = 1076
+duplicate_tokens = 527
 panics = 126
 unsafe_blocks = 50
 
@@ -120,18 +120,18 @@ decisions = 220
 conditions = 265
 cyclomatic = 796
 cognitive = 650
-duplicate_tokens = 2913
+duplicate_tokens = 2629
 panics = 108
 unsafe_blocks = 2
 
 [totals.xtask]
-lines = 2684
-decisions = 127
-conditions = 164
-cyclomatic = 566
-cognitive = 372
-duplicate_tokens = 267
-panics = 31
+lines = 2693
+decisions = 128
+conditions = 165
+cyclomatic = 568
+cognitive = 375
+duplicate_tokens = 204
+panics = 32
 unsafe_blocks = 0
 
 [[allow.function]]
@@ -565,6 +565,15 @@ nesting = 3
 statements = 24
 conditions = 1
 params = 0
+
+[[allow.function]]
+id = "xtask::verify::clones::find"
+cyclomatic = 10
+cognitive = 17
+nesting = 4
+statements = 20
+conditions = 2
+params = 1
 
 [[allow.function]]
 id = "xtask::verify::equivalence::equivalence"

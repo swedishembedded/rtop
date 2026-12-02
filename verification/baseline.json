@@ -46,7 +46,7 @@
       "arms": 420,
       "panics": 22,
       "unsafe_blocks": 0,
-      "duplicate_tokens": 619,
+      "duplicate_tokens": 394,
       "pub_items": 48
     },
     "rtop-collectors": {
@@ -62,7 +62,7 @@
       "arms": 299,
       "panics": 102,
       "unsafe_blocks": 0,
-      "duplicate_tokens": 1537,
+      "duplicate_tokens": 1139,
       "pub_items": 143
     },
     "rtop-core": {
@@ -78,7 +78,7 @@
       "arms": 80,
       "panics": 6,
       "unsafe_blocks": 0,
-      "duplicate_tokens": 566,
+      "duplicate_tokens": 467,
       "pub_items": 52
     },
     "rtop-export": {
@@ -110,7 +110,7 @@
       "arms": 269,
       "panics": 130,
       "unsafe_blocks": 47,
-      "duplicate_tokens": 1286,
+      "duplicate_tokens": 587,
       "pub_items": 151
     },
     "rtop-runtime": {
@@ -142,7 +142,7 @@
       "arms": 321,
       "panics": 110,
       "unsafe_blocks": 2,
-      "duplicate_tokens": 5509,
+      "duplicate_tokens": 4891,
       "pub_items": 114
     },
     "xtask": {
@@ -175,7 +175,7 @@
     "arms": 1494,
     "panics": 371,
     "unsafe_blocks": 50,
-    "duplicate_tokens": 9895,
+    "duplicate_tokens": 7856,
     "pub_items": 529
   }
 }

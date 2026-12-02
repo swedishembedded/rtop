@@ -21,7 +21,7 @@ every decision, to `target/verification/complexity.json`.
 | cyclomatic | 1 + `if`, `while`, `for`, `?`, `let`-`else`, guards, `&&`/`\|\|`, and match arms beyond the first |
 | cognitive | Campbell's cognitive complexity: structures cost one plus their nesting; `else`, `else if`, labelled jumps and each run of one logical operator cost one |
 | nesting | deepest branch, arm, loop body or closure |
-| duplicate tokens | tokens of function bodies repeating a 60-token run seen elsewhere (in another body, or further on in the same one; a run that overlaps where it last occurred in its own body, as the rows of a table do, is repetition), with identifiers and literals normalized, so renamed copies count; a function declared inside another is its own body |
+| duplicate tokens | tokens of function bodies repeating a 60-token run seen elsewhere (in another body, or further on in the same one); the rows of a table are repetition, not copies: a run that repeats a unit of at most half its length (two tokens may differ, where the table ends), or that overlaps where it last occurred in its own body, with identifiers and literals normalized, so renamed copies count; a function declared inside another is its own body |
 | panics | `unwrap`, `expect`, indexing and the panicking macros |
 
 Decisions in the arguments of the standard expression macros (`vec!`, the
