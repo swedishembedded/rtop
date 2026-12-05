@@ -17,12 +17,11 @@ implements it.
   and streaming reads with cancellation (with WP06): added with their first
   user.
 
-## WP04: kernel correlation
+## WP04: kernel correlation, remaining
 
-- Container metrics owned by cgroups, Docker's own by Docker (ownership
-  table in docs/architecture.md); Compose aggregates with coverage.
-- Remaining cgroup files that workloads need (memory events and
-  protections, cpu weights, cpusets, pids, full PSI).
+- The cgroup files workloads need (memory events and protections, cpu
+  weights, cpusets, pids.max, full PSI): items of the telemetry coverage
+  ledger's Containers section, closed there.
 
 ## WP05: workload workspace (view 6)
 

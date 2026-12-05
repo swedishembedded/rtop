@@ -36,6 +36,24 @@ collectors ── GraphPatch ──▶ runtime ──▶ graph owner (event loop
 | One `rtop --agent` per other Slurm node, as an overlapping step on srun's stdio | GPUs can only be read where their device nodes may be opened; a persistent agent costs one step per node per session, needs no daemon, port or credentials beyond munge, and ends with rtop's stdin. `srun` per sample would create a step record every second. |
 | Demo machine as a `MemoryKernelFs` | Tests, screenshots and `--demo` run the real collectors against invented data; nothing committed describes a real system. |
 
+## Workloads: who says what
+
+A container is one entity whatever sees it; each field has one owner, so the
+daemon never competes with the kernel for a measurement.
+
+| Data | Owner | Evidence |
+| ---- | ----- | -------- |
+| Identity (`container:<runtime>:local:<full id>`) | cgroups and Docker alike, from the full id | |
+| CPU, throttling, memory, working set, limits, PIDs, I/O, pressure | `cgroups` (the container's cgroup) | kernel |
+| Member processes | `processes` (`member_of` the cgroup) | kernel |
+| Name, image, lifecycle state, ports | `docker` (container list) | runtime reported |
+| Health, restart count | `docker` (inspection, refreshed every 10 s) | runtime reported |
+| Init process | `docker`, only once the kernel places it in the container's cgroup | kernel confirmed |
+| Network traffic | `docker`, per network namespace read from a verified init process | kernel |
+| Compose project and service, image, networks, mounts | `docker` (container list) | runtime reported |
+| Engine, images, volumes, networks | `docker-inventory` (every 10 s) | runtime reported |
+| Service and project totals | derived on demand (`rtop_core::workload`): running replicas only, published only when every one has the value, each network namespace once | |
+
 ## Invariants
 
 1. The render path never reads the kernel.

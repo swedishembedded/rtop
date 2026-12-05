@@ -29,6 +29,7 @@ pub mod metric;
 pub mod text;
 pub mod time;
 pub mod units;
+pub mod workload;
 
 pub use graph::{
     ApplyOutcome, CollectorState, CollectorStatus, Edge, EdgeUpdate, EventCategory, GraphPatch,
