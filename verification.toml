@@ -65,7 +65,7 @@ panics = 20
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9004
+lines = 9019
 decisions = 354
 conditions = 415
 cyclomatic = 1207
