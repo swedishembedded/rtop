@@ -49,6 +49,8 @@ Relationships are asserted only with evidence, and the evidence is shown:
   end of a Unix socket.
 - **endpoint matched** — both ends of a TCP connection were observed in this
   namespace with mirrored addresses.
+- **runtime reported** — a container runtime's daemon says so (a container's
+  mounts), and the kernel was not asked.
 
 Process-to-process communication is derived from these, never inferred from
 addresses that merely look compatible.

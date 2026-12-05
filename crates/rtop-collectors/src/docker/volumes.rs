@@ -56,7 +56,7 @@ pub(super) fn volume(patch: &mut GraphPatch, id: &EntityId, m: &Value, host_moun
             EdgeKind::Mounts,
             id.clone(),
             vid.clone(),
-            Evidence::KernelConfirmed,
+            Evidence::RuntimeReported,
         )
         .attr("destination", dest.to_owned())
         .attr(

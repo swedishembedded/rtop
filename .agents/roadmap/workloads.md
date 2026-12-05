@@ -10,11 +10,6 @@ runtime, no Docker SDK: the graph, the collectors, the pure reducer and the
 action thread are extended. An item leaves this file in the commit that
 implements it.
 
-## WP01: identities and reconciliation (breaking: next major release)
-
-- `runtime_reported` evidence for relationships only the daemon claims
-  (container mounts and volumes today say `kernel_confirmed`).
-
 ## WP02: Docker transport in rtop-linux
 
 - `rtop-linux::docker`: endpoint (only `unix://`; any other `DOCKER_HOST`

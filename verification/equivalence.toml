@@ -412,15 +412,15 @@ reason = "A summary block is as tall as its lines wrapped at its text width: a l
 
 [[difference]]
 observation = "stats.json"
-reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2. Container traffic belongs to its network namespace (net_namespace nodes, member_of edges), and each demo container has namespaces of its own."
+reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2. Container traffic belongs to its network namespace (net_namespace nodes, member_of edges), and each demo container has namespaces of its own. A container's mounts are runtime_reported: the daemon says so."
 
 [[difference]]
 observation = "stats.yaml"
-reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2. Container traffic belongs to its network namespace (net_namespace nodes, member_of edges), and each demo container has namespaces of its own."
+reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2. Container traffic belongs to its network namespace (net_namespace nodes, member_of edges), and each demo container has namespaces of its own. A container's mounts are runtime_reported: the daemon says so."
 
 [[difference]]
 observation = "strict.yaml"
-reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2. Container traffic belongs to its network namespace (net_namespace nodes, member_of edges), and each demo container has namespaces of its own."
+reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2. Container traffic belongs to its network namespace (net_namespace nodes, member_of edges), and each demo container has namespaces of its own. A container's mounts are runtime_reported: the daemon says so."
 
 [[difference]]
 observation = "sessions/inspect.txt"

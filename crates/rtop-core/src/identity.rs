@@ -115,6 +115,8 @@ string_enum!(
         SocketPeerConfirmed => "socket_peer_confirmed",
         EndpointMatched => "endpoint_matched",
         ConntrackCorrelated => "conntrack_correlated",
+        // A container runtime's daemon says so; the kernel was not asked.
+        RuntimeReported => "runtime_reported",
         Inferred => "inferred",
         Unresolved => "unresolved",
     }

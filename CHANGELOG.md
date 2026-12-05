@@ -10,6 +10,8 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Fixed
 
+- A container's mounts were `kernel_confirmed`, though only the Docker
+  daemon says so; they are `runtime_reported`, a new evidence level.
 - A Docker container that stopped kept its health and init process, and
   one that restarted between two samples kept its old health, restart
   count and init process for as long as it ran. Running containers are

@@ -221,6 +221,8 @@ fn containers_volumes_and_their_backing_filesystems_join_the_graph() {
         .find(|e| e.key.target == pg)
         .unwrap();
     assert_eq!(ro.attr("read_write"), Some(&Attr::Bool(false)));
+    // The daemon says so; the kernel was not asked.
+    assert_eq!(ro.evidence, Evidence::RuntimeReported);
     // Inspection is kept while the container runs; rates from the second sample.
     let inspected = *api.inspections.lock().unwrap();
     init(&fs, 4321, 10, RUNNING, "4026532001", 3000, 2500);
