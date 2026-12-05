@@ -35,7 +35,7 @@ use rtop_core::graph::{AttrEntry, MetricEntry};
 use rtop_core::text::sanitize;
 use rtop_core::{Attr, Metric, SystemGraph, Value};
 
-pub const SCHEMA_VERSION: u64 = 1;
+pub const SCHEMA_VERSION: u64 = 2;
 
 /// Intermediate document tree.
 #[derive(Debug, Clone, PartialEq)]
@@ -461,7 +461,7 @@ mod tests {
         for (yn, jn) in y["nodes"].as_vec().unwrap().iter().zip(nodes) {
             assert_eq!(yn["id"].as_str(), jn["id"].as_str());
         }
-        assert_eq!(j["schema_version"], 1);
+        assert_eq!(j["schema_version"], 2);
     }
 
     #[test]

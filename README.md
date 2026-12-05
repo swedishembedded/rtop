@@ -456,6 +456,9 @@ Top-level keys: `schema_version`, `generator`, `sample_window_ms`, `complete`,
 
 - **Nodes** have `id` and `kind`; their attributes are flattened next to those
   (`pid`, `name`, `user`, ...). Measurements are under `metrics`.
+- Ids never alias: a process is `process:<pid>:<start time>`, a container
+  `container:<runtime>:local:<full 64-digit id>` (the runtime is `docker`,
+  `podman`, `containerd` or `cri-o`), whichever collector saw it.
 - A metric without a value is `null` under `metrics` and has its reason under
   `unavailable`. It is never replaced by zero.
 - `stale` lists metrics whose collector is overdue; `estimated` lists
@@ -473,7 +476,7 @@ Top-level keys: `schema_version`, `generator`, `sample_window_ms`, `complete`,
 Excerpt from `rtop --stats --demo` (demo data, shortened):
 
 ```yaml
-schema_version: 1
+schema_version: 2
 generator: "rtop 1.0.0"
 sample_window_ms: 300
 complete: false
@@ -757,7 +760,7 @@ built, checked and installed.
 - **Process actions are signals.** Changing priority or CPU affinity is not
   implemented.
 - **The project is young.** The `--stats` document is versioned
-  (`schema_version: 1`) and covered by semantic versioning, but expect new
+  (`schema_version: 2`) and covered by semantic versioning, but expect new
   collectors and metrics in minor releases.
 
 ## License

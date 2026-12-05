@@ -110,9 +110,9 @@ impl Node {
         self.contributors.keys().copied()
     }
 
-    /// Display name: `name` attribute, falling back to the id key.
+    /// Display name: `name` attribute, falling back to the id's short key.
     pub fn label(&self) -> &str {
-        self.text("name").unwrap_or_else(|| self.id.key())
+        self.text("name").unwrap_or_else(|| self.id.short_key())
     }
 }
 

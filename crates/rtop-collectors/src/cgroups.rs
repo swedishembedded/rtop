@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use rtop_core::counter::{CounterWidth, RateTracker};
 use rtop_core::{
-    CollectorId, EdgeKind, EdgeUpdate, EntityId, EntityKind, Evidence, GraphPatch, Metric,
-    NodeUpdate, Scope, Timestamp, Unavailable, Value,
+    CollectorId, ContainerIdentity, ContainerRuntime, EdgeKind, EdgeUpdate, EngineScope, EntityId,
+    EntityKind, Evidence, GraphPatch, Metric, NodeUpdate, Scope, Timestamp, Unavailable, Value,
 };
 use rtop_linux::fs::{KernelFs, KernelFsExt};
 use rtop_linux::parse::{cgroup, find_key, system};
@@ -49,10 +49,6 @@ impl CgroupCollector {
 
 pub fn cgroup_id(path: &str) -> EntityId {
     EntityId::new(EntityKind::Cgroup, path)
-}
-
-pub fn container_id(id: &str) -> EntityId {
-    EntityId::new(EntityKind::Container, &id[..id.len().min(12)])
 }
 
 /// The child groups among the `entries` of the group at `path`:
@@ -198,6 +194,16 @@ fn io(read: &Read<'_>, rate: &mut Rate<'_>, out: &mut Metrics) {
     }
 }
 
+/// The container of this host whose group is at `path`, if any.
+fn container_of(path: &str) -> Option<ContainerIdentity> {
+    let (runtime, native) = cgroup::container_from_path(path)?;
+    ContainerIdentity::new(
+        ContainerRuntime::parse(runtime)?,
+        EngineScope::Local,
+        &native,
+    )
+}
+
 /// The workload a group accounts for, if any: the container whose group it
 /// is (once, however many of its groups there are), or the systemd service.
 fn workload(
@@ -208,14 +214,14 @@ fn workload(
     containers: &mut HashSet<EntityId>,
 ) {
     let name = path.rsplit('/').next().unwrap_or_default();
-    let node = if let Some((runtime, cid)) = cgroup::container_from_path(path) {
-        let c = container_id(&cid);
-        if !containers.insert(c.clone()) {
+    let node = if let Some(c) = container_of(path) {
+        let id = c.entity_id();
+        if !containers.insert(id.clone()) {
             return;
         }
-        NodeUpdate::new(EntityKind::Container, c)
-            .attr("runtime", runtime)
-            .attr("container_id", cid)
+        NodeUpdate::new(EntityKind::Container, id)
+            .attr("runtime", c.runtime.as_str())
+            .attr("container_id", c.native_id().to_owned())
     } else if let Some(unit) = name.strip_suffix(".service") {
         NodeUpdate::new(
             EntityKind::Service,
@@ -389,6 +395,38 @@ mod tests {
             .node(&EntityId::new(EntityKind::Service, "sshd.service"))
             .unwrap();
         assert_eq!(service.text("name"), Some("sshd"));
+    }
+
+    #[test]
+    fn containers_are_known_by_their_full_id_under_their_runtime() {
+        let fs = unified();
+        let a = format!("{}{}", "ab".repeat(6), "0".repeat(52));
+        let b = format!("{}{}", "ab".repeat(6), "1".repeat(52));
+        for d in [
+            format!("system.slice/docker-{a}.scope"),
+            format!("system.slice/docker-{b}.scope"),
+            format!("machine.slice/libpod-{a}.scope"),
+        ] {
+            fs.dir(&format!("{ROOT}/{d}"));
+        }
+        let (g, _) = sample(&mut collector(fs), 1).unwrap();
+        let mut ids: Vec<String> = g
+            .nodes_of(EntityKind::Container)
+            .map(|n| n.id.to_string())
+            .collect();
+        ids.sort();
+        // Same 12-digit prefix, and the same id under another runtime: three containers,
+        // with the id the Docker collector gives them.
+        assert_eq!(
+            ids,
+            [
+                crate::docker::container_id(&a).unwrap().to_string(),
+                crate::docker::container_id(&b).unwrap().to_string(),
+                format!("container:podman:local:{a}"),
+            ]
+        );
+        let shown = g.node(&crate::docker::container_id(&a).unwrap()).unwrap();
+        assert_eq!(shown.label(), "abababababab");
     }
 
     #[test]

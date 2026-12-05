@@ -23,7 +23,7 @@ collectors ── GraphPatch ──▶ runtime ──▶ graph owner (event loop
 | One graph, many projections | Following a bottleneck to a workload, its processes, sockets and peers is a traversal, not a context switch between tools. |
 | Collectors emit full-state patches per scope | A newer patch supersedes an older one entirely, so the runtime can keep only the latest result per collector under backpressure. |
 | Per-collector provenance on every node, edge, attribute and metric | A collector can only retract what it asserted; partial scans delete nothing; augmenting another collector's entity never creates it. |
-| Ordered maps keyed by collision-free ids instead of a slot arena | Ids embed kernel identities (PID + start time, netns + inode), so there are no recycled slots; iteration order is deterministic for exports; all nodes of one kind are one key range. |
+| Ordered maps keyed by collision-free ids instead of a slot arena | Ids embed kernel identities (PID + start time, netns + inode, a container's runtime and full id, never a prefix), so there are no recycled slots; iteration order is deterministic for exports; all nodes of one kind are one key range. |
 | One worker thread per collector, at most one outstanding sample | A slow or hung collector misses deadlines instead of queueing work, and cannot delay others. A thread stuck in uninterruptible kernel sleep cannot be killed, so none is ever replaced. |
 | Remote `statvfs` on helper threads with a deadline, one per mount | A dead NFS server makes one mount time out, not the filesystem view. |
 | Synchronous workers, no async runtime | procfs and sysfs reads are synchronous kernel operations; async would not make them non-blocking. |

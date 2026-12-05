@@ -56,7 +56,7 @@ fn stats_yaml_on_live_system_has_no_terminal_escapes() {
         .unwrap();
     assert!(out.status.success());
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.starts_with("schema_version: 1\n"));
+    assert!(text.starts_with("schema_version: 2\n"));
     assert!(!text.contains('\x1b'));
     assert!(text.contains("kind: process"));
 }
@@ -151,7 +151,7 @@ fn stats_on_the_live_system_without_cluster_agents() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(String::from_utf8_lossy(&out.stdout).starts_with("schema_version: 1\n"));
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("schema_version: 2\n"));
 }
 
 #[test]

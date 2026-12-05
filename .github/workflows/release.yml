@@ -95,7 +95,7 @@ jobs:
         run: |
           bin=target/${{ matrix.target }}/release/rtop
           "$bin" --version
-          "$bin" --stats --demo --interval 200ms | head -1 | grep -q '^schema_version: 1$'
+          "$bin" --stats --demo --interval 200ms | head -1 | grep -q '^schema_version: 2$'
           "$bin" --stats --interval 200ms > /dev/null
       - name: Package
         run: |

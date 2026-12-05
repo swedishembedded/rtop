@@ -21,14 +21,13 @@ use std::time::Duration;
 
 use rtop_core::counter::{CounterWidth, RateTracker};
 use rtop_core::{
-    CollectorId, EdgeKind, EdgeUpdate, EntityId, EntityKind, Evidence, GraphPatch, Metric,
-    NodeUpdate, Scope, Timestamp, Unavailable,
+    CollectorId, ContainerIdentity, ContainerRuntime, EdgeKind, EdgeUpdate, EngineScope, EntityId,
+    EntityKind, Evidence, GraphPatch, Metric, NodeUpdate, Scope, Timestamp, Unavailable,
 };
 use rtop_linux::fs::{KernelFs, KernelFsExt};
 use rtop_linux::parse::{disk, net};
 use serde_json::Value;
 
-use crate::cgroups::container_id;
 use crate::{
     Collector, CollectorError, Descriptor, Env, Isolation, LARGE, SMALL, Sample, SampleContext,
 };
@@ -159,6 +158,13 @@ impl DockerCollector {
     }
 }
 
+/// The graph id of this host's Docker container `full_id`; `None` for
+/// anything but a full id.
+pub fn container_id(full_id: &str) -> Option<EntityId> {
+    ContainerIdentity::new(ContainerRuntime::Docker, EngineScope::Local, full_id)
+        .map(|c| c.entity_id())
+}
+
 fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(Value::as_str)
 }
@@ -194,7 +200,9 @@ impl Collector for DockerCollector {
         let mut live = Vec::new();
         self.rates.begin();
         for c in containers {
-            let Some(full_id) = s(c, "Id") else { continue };
+            let Some((full_id, id)) = s(c, "Id").and_then(|i| Some((i, container_id(i)?))) else {
+                continue;
+            };
             live.push(full_id.to_owned());
             let state = s(c, "State").unwrap_or("unknown");
             // Inspect a running container once; forget one that stopped.
@@ -206,7 +214,6 @@ impl Collector for DockerCollector {
                     Err(e) => degraded.push(e.detail),
                 }
             }
-            let id = container_id(full_id);
             let name = c
                 .get("Names")
                 .and_then(|n| n.get(0))
@@ -484,12 +491,12 @@ mod tests {
         assert_eq!(degraded.as_deref(), Some("inspect refused"));
         assert_eq!(g.nodes_of(EntityKind::Container).count(), 4);
         // A container that never restarted reports no restart counter.
-        let calm = g.node(&container_id(NEVER_RESTARTED)).unwrap();
+        let calm = g.node(&container_id(NEVER_RESTARTED).unwrap()).unwrap();
         assert_eq!(
             (calm.metric("restarts_total"), calm.attr("init_pid")),
             (None, Some(&Attr::UInt(4322)))
         );
-        let web = g.node(&container_id(RUNNING)).unwrap();
+        let web = g.node(&container_id(RUNNING).unwrap()).unwrap();
         assert_eq!(
             (web.text("name"), web.text("image"), web.text("health")),
             (Some("web"), Some("nginx"), Some("healthy"))
@@ -502,7 +509,7 @@ mod tests {
             web.metric("network_rx_bytes_per_second").copied(),
             Some(Metric::unavailable(Unavailable::Pending))
         );
-        let exited = g.node(&container_id(EXITED)).unwrap();
+        let exited = g.node(&container_id(EXITED).unwrap()).unwrap();
         assert_eq!(
             (exited.text("health"), exited.attr("init_pid")),
             (None, None)
@@ -550,7 +557,7 @@ mod tests {
             inspected + 1,
             "only the refused one again"
         );
-        let web = g.node(&container_id(RUNNING)).unwrap();
+        let web = g.node(&container_id(RUNNING).unwrap()).unwrap();
         assert_eq!(
             (
                 web.f64("network_rx_bytes_per_second"),

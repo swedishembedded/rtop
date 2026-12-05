@@ -53,6 +53,11 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Changed
 
+- **Breaking:** container ids are `container:<runtime>:local:<full id>`
+  instead of the first 12 digits of the id, so two containers can never
+  share one and Podman, containerd and CRI-O containers never alias Docker
+  ones. The `--stats` document is `schema_version: 2`; the next release is
+  2.0.0. Containers without a name are still shown by their 12-digit id.
 - `rtop --demo --stats` prints the same document on every run: the demo
   machine has a clock of its own, and its cluster agents report in step
   with it.

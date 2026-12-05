@@ -64,7 +64,7 @@ jobs:
         run: make deb/install
       - name: The installed rtop runs
         run: |
-          /usr/bin/rtop --stats --demo --interval 200ms | head -1 | grep -q '^schema_version: 1$'
+          /usr/bin/rtop --stats --demo --interval 200ms | head -1 | grep -q '^schema_version: 2$'
 
   performance:
     name: Performance budgets (informational on shared runners)

@@ -120,6 +120,25 @@ string_enum!(
     }
 );
 
+string_enum!(
+    /// A container runtime, recognised from cgroup paths or spoken to over its API.
+    ContainerRuntime {
+        Docker => "docker",
+        Podman => "podman",
+        Containerd => "containerd",
+        CriO => "cri-o",
+    }
+);
+
+string_enum!(
+    /// Which engine of a runtime a container belongs to. Only this host's
+    /// engine is observed; another engine needs a scope of its own so that
+    /// its ids never alias local ones.
+    EngineScope {
+        Local => "local",
+    }
+);
+
 /// Stable, collision-free identity of a graph node: `"<kind>:<key>"`.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EntityId(Arc<str>);
@@ -162,6 +181,15 @@ impl EntityId {
     /// Prefix shared by every id of `kind`.
     pub fn kind_prefix(kind: EntityKind) -> String {
         format!("{}:", kind.as_str())
+    }
+
+    /// The key as shown where room is short: a container's 12-digit id
+    /// prefix, every other key whole. Never used to find an entity.
+    pub fn short_key(&self) -> &str {
+        match container_key(self) {
+            Some((_, _, native)) => &native[..SHORT_CONTAINER_ID],
+            None => self.key(),
+        }
     }
 
     pub fn host() -> Self {
@@ -234,6 +262,70 @@ impl ProcessIdentity {
     }
 }
 
+const CONTAINER_ID_LEN: usize = 64;
+const SHORT_CONTAINER_ID: usize = 12;
+
+/// A container's identity: its runtime, the engine it belongs to and the
+/// runtime's full 64-digit hexadecimal id. Never a prefix and never a name,
+/// so two containers can never share one, and an action captured for one
+/// can never reach another.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ContainerIdentity {
+    pub runtime: ContainerRuntime,
+    pub scope: EngineScope,
+    native_id: String,
+}
+
+impl ContainerIdentity {
+    /// `None` unless `native_id` is exactly 64 hexadecimal digits.
+    pub fn new(runtime: ContainerRuntime, scope: EngineScope, native_id: &str) -> Option<Self> {
+        let full =
+            native_id.len() == CONTAINER_ID_LEN && native_id.bytes().all(|b| b.is_ascii_hexdigit());
+        full.then(|| ContainerIdentity {
+            runtime,
+            scope,
+            native_id: native_id.to_ascii_lowercase(),
+        })
+    }
+
+    pub fn native_id(&self) -> &str {
+        &self.native_id
+    }
+
+    /// The prefix runtimes show; display only.
+    pub fn short_id(&self) -> &str {
+        &self.native_id[..SHORT_CONTAINER_ID]
+    }
+
+    /// `container:<runtime>:<scope>:<full id>`.
+    pub fn entity_id(&self) -> EntityId {
+        let key = format_args!("{}:{}:{}", self.runtime, self.scope, self.native_id);
+        EntityId::new(EntityKind::Container, key)
+    }
+
+    /// Recovers the identity from a container [`EntityId`].
+    pub fn from_entity_id(id: &EntityId) -> Option<Self> {
+        let (runtime, scope, native) = container_key(id)?;
+        ContainerIdentity::new(runtime, scope, native)
+    }
+}
+
+fn is_full_id(native_id: &str) -> bool {
+    native_id.len() == CONTAINER_ID_LEN && native_id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The parts of a container id's key, without allocating.
+fn container_key(id: &EntityId) -> Option<(ContainerRuntime, EngineScope, &str)> {
+    if id.kind()? != EntityKind::Container {
+        return None;
+    }
+    let mut parts = id.key().splitn(3, ':');
+    let runtime = ContainerRuntime::parse(parts.next()?)?;
+    let scope = EngineScope::parse(parts.next()?)?;
+    let native = parts.next().filter(|n| is_full_id(n))?;
+    Some((runtime, scope, native))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +343,54 @@ mod tests {
         assert_ne!(a.entity_id(), b.entity_id());
         assert_eq!(ProcessIdentity::from_entity_id(&a.entity_id()), Some(a));
         assert_eq!(a.entity_id().kind(), Some(EntityKind::Process));
+    }
+
+    #[test]
+    fn containers_are_identified_by_runtime_engine_and_full_id_never_a_prefix() {
+        let full = "4c1d9e8f2a7b3c6d5e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d";
+        let docker =
+            ContainerIdentity::new(ContainerRuntime::Docker, EngineScope::Local, full).unwrap();
+        let id = docker.entity_id();
+        assert_eq!(id.to_string(), format!("container:docker:local:{full}"));
+        assert_eq!(ContainerIdentity::from_entity_id(&id), Some(docker.clone()));
+        assert_eq!(docker.native_id(), full);
+        // Only what is shown is shortened.
+        assert_eq!(
+            (docker.short_id(), id.short_key()),
+            ("4c1d9e8f2a7b", "4c1d9e8f2a7b")
+        );
+        // Ids sharing a prefix, or the same id under another runtime, are other containers.
+        let sibling = format!("{}0", &full[..63]);
+        let other = ContainerIdentity::new(ContainerRuntime::Docker, EngineScope::Local, &sibling);
+        assert_ne!(other.unwrap().entity_id(), id);
+        let podman = ContainerIdentity::new(ContainerRuntime::Podman, EngineScope::Local, full);
+        assert_ne!(podman.unwrap().entity_id(), id);
+        // Upper-case hex is the same container.
+        let upper = full.to_ascii_uppercase();
+        let same = ContainerIdentity::new(ContainerRuntime::Docker, EngineScope::Local, &upper);
+        assert_eq!(same, Some(docker));
+        for bad in [
+            "",
+            &full[..12],
+            &format!("{full}0"),
+            &full.replace('4', "g"),
+            "web",
+        ] {
+            let c = ContainerIdentity::new(ContainerRuntime::Docker, EngineScope::Local, bad);
+            assert_eq!(c, None, "{bad}");
+        }
+        for key in [
+            "container:docker:local",
+            "container:rkt:local:x",
+            "container:docker:remote:x",
+            "process:docker:local:x",
+            &format!("container:docker:local:{}", &full[..12]),
+        ] {
+            let id = EntityId::parse(key).unwrap();
+            assert_eq!(ContainerIdentity::from_entity_id(&id), None, "{key}");
+        }
+        // Every other id shows its whole key.
+        assert_eq!(EntityId::new(EntityKind::Volume, "db").short_key(), "db");
     }
 
     #[test]

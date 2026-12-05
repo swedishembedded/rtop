@@ -409,3 +409,43 @@ reason = "A summary block is as tall as its lines wrapped at its text width: a l
 [[difference]]
 observation = "shots/storage-160x48.html"
 reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom."
+
+[[difference]]
+observation = "stats.json"
+reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2."
+
+[[difference]]
+observation = "stats.yaml"
+reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2."
+
+[[difference]]
+observation = "strict.yaml"
+reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2."
+
+[[difference]]
+observation = "sessions/inspect.txt"
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room."
+
+[[difference]]
+observation = "shots/inspect-container-120x36.html"
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room."
+
+[[difference]]
+observation = "shots/inspect-container-160x48.html"
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room."
+
+[[difference]]
+observation = "shots/inspect-container-50x16.html"
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room."
+
+[[difference]]
+observation = "shots/inspect-container-80x24.html"
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room."
+
+[[difference]]
+observation = "capabilities.json"
+reason = "The documents share one schema version, 2 since container ids are runtime, engine and full id."
+
+[[difference]]
+observation = "capabilities.yaml"
+reason = "The documents share one schema version, 2 since container ids are runtime, engine and full id."

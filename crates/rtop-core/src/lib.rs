@@ -35,7 +35,8 @@ pub use graph::{
     Node, NodeUpdate, Scope, Severity, SystemGraph, TelemetryEvent,
 };
 pub use identity::{
-    CollectorId, EdgeKey, EdgeKind, EntityId, EntityKind, Evidence, ProcessIdentity,
+    CollectorId, ContainerIdentity, ContainerRuntime, EdgeKey, EdgeKind, EngineScope, EntityId,
+    EntityKind, Evidence, ProcessIdentity,
 };
 pub use metric::{Attr, Metric, Unavailable, Value};
 pub use time::{Clock, MonotonicClock, Timestamp, VirtualClock};

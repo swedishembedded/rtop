@@ -12,11 +12,9 @@ implements it.
 
 ## WP01: identities and reconciliation (breaking: next major release)
 
-- Container ids are `container:<runtime>:<scope>:<full native id>` from
-  cgroups and Docker alike; the 12-character prefix is display only.
-- A node observation can be authoritative for its collector's fields, so a
-  field the collector no longer reports (health, init_pid of a stopped
-  container) disappears instead of surviving forever.
+- The Docker collector marks its container observations authoritative
+  (the graph supports it), so health and init_pid of a stopped container
+  disappear.
 - Docker re-inspects running containers on an interval and when their
   start time, state or status changes, not once per run.
 - Container network counters come from the verified init process (PID and
