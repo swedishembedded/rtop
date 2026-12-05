@@ -1101,7 +1101,10 @@ mod tests {
     fn an_overlong_line_stops_the_agent_with_its_last_diagnostic() {
         let (mut c, _slurm, tx) = scripted(1, Some("srun: warning\nsrun: error: no GRES\n\n"));
         tx[0].send("x".repeat(MAX_LINE_BYTES + 1)).unwrap();
-        let (b, _, _) = sample_at(&mut c, 1);
+        // The first sample starts the agent; its reader rejects the line on its own time.
+        sample_at(&mut c, 1);
+        settle(&c, |s| s.ended.is_some());
+        let (b, _, _) = sample_at(&mut c, 2);
         // The agent's last diagnostic line says why.
         assert_eq!(
             b.text("agent"),
