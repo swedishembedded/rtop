@@ -75,7 +75,7 @@ panics = 100
 unsafe_blocks = 0
 
 [totals.rtop-core]
-lines = 1563
+lines = 1570
 decisions = 38
 conditions = 45
 cyclomatic = 290
