@@ -20,6 +20,11 @@ pub struct NodeUpdate {
     /// When false the update only augments an entity another collector
     /// owns; it is dropped if the entity does not exist (yet).
     pub create: bool,
+    /// When true the update lists every field its collector knows about the
+    /// entity: what that collector reported before and omits now no longer
+    /// applies and is removed (a stopped container's health). Updates of the
+    /// same entity within one patch add up.
+    pub authoritative: bool,
 }
 
 impl NodeUpdate {
@@ -30,6 +35,7 @@ impl NodeUpdate {
             attrs: Vec::new(),
             metrics: Vec::new(),
             create: true,
+            authoritative: false,
         }
     }
 
@@ -40,6 +46,13 @@ impl NodeUpdate {
             create: false,
             ..NodeUpdate::new(kind, id)
         }
+    }
+
+    /// Marks the update as listing every field its collector knows (see
+    /// [`NodeUpdate::authoritative`](NodeUpdate#structfield.authoritative)).
+    pub fn authoritative(mut self) -> Self {
+        self.authoritative = true;
+        self
     }
 
     pub fn attr(mut self, key: &'static str, value: impl Into<Attr>) -> Self {

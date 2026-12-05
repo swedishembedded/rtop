@@ -15,6 +15,10 @@
 //! * A patch lists the [`Scope`]s it observed *exhaustively*. For those
 //!   scopes, anything the collector asserted earlier but not in this patch is
 //!   retracted. A partial scan simply omits the scope and deletes nothing.
+//! * Attributes and metrics accumulate: a field a collector stops
+//!   reporting stays, unless its update is
+//!   [`authoritative`](NodeUpdate::authoritative), which replaces every
+//!   field that collector reported for the node before.
 //! * An entity disappears when its last contributor retracts it; its
 //!   incident edges go with it.
 //! * Patches carry a per-collector sequence number; an older or duplicate
@@ -139,17 +143,23 @@ trait Observed {
     fn parts(&mut self) -> (&mut Attrs, &mut Metrics, &mut BTreeMap<CollectorId, u64>);
     fn last_seen(&mut self) -> &mut Timestamp;
 
-    /// Records what `src` observed in its patch `seq` at `at`.
+    /// Records what `src` observed in its patch `seq` at `at`. When
+    /// `replace`, the first observation in the patch first drops what `src`
+    /// reported earlier.
     fn observe(
         &mut self,
         (src, seq, at): (CollectorId, u64, Timestamp),
         attrs: Vec<(&'static str, Attr)>,
         metrics: Vec<(&'static str, Metric)>,
+        replace: bool,
     ) {
         let last = self.last_seen();
         *last = (*last).max(at);
         let (a, m, contributors) = self.parts();
-        contributors.insert(src, seq);
+        if contributors.insert(src, seq) != Some(seq) && replace {
+            m.retain(|_, e| e.source != src);
+            a.retain(|_, e| e.source != src);
+        }
         a.extend(
             attrs
                 .into_iter()
@@ -448,7 +458,7 @@ impl SystemGraph {
             last_seen: at,
             contributors: BTreeMap::new(),
         });
-        node.observe(stamp, upd.attrs, upd.metrics);
+        node.observe(stamp, upd.attrs, upd.metrics, upd.authoritative);
         admitted
     }
 
@@ -477,7 +487,7 @@ impl SystemGraph {
         });
         // Strongest evidence wins; enum order lists strongest first.
         edge.evidence = edge.evidence.min(upd.evidence);
-        edge.observe(stamp, upd.attrs, upd.metrics);
+        edge.observe(stamp, upd.attrs, upd.metrics, false);
         true
     }
 
@@ -731,6 +741,68 @@ mod tests {
         assert_eq!(
             (e.first_seen, e.last_seen),
             (Timestamp::from_millis(1_000), Timestamp::from_millis(5_000))
+        );
+    }
+
+    #[test]
+    fn an_authoritative_observation_replaces_what_its_collector_said_before() {
+        const DOCKER: CollectorId = CollectorId("docker");
+        const CGROUPS: CollectorId = CollectorId("cgroups");
+        let id = EntityId::new(EntityKind::Container, "c");
+        let mut g = SystemGraph::default();
+        let mut apply = |src, seq, updates: Vec<NodeUpdate>| {
+            let mut p = GraphPatch::new(src, seq, Timestamp::from_millis(seq * 1000));
+            updates.into_iter().for_each(|u| p.node(u));
+            g.apply(p);
+            g.node(&id).cloned().unwrap()
+        };
+        let docker = || NodeUpdate::new(EntityKind::Container, id.clone()).authoritative();
+        apply(
+            DOCKER,
+            1,
+            vec![
+                docker().attr("state", "running").attr("health", "healthy"),
+                // A second update of the same node in the same patch adds to the first.
+                docker()
+                    .attr("init_pid", 42u64)
+                    .metric("restarts_total", Metric::u64(2)),
+            ],
+        );
+        apply(
+            CGROUPS,
+            1,
+            vec![
+                NodeUpdate::new(EntityKind::Container, id.clone())
+                    .metric("cpu_usage_percent", Metric::f64(5.0)),
+            ],
+        );
+        // The container stopped: no health, no init process, no restart counter.
+        let n = apply(DOCKER, 2, vec![docker().attr("state", "exited")]);
+        assert_eq!(n.text("state"), Some("exited"));
+        assert_eq!(
+            (
+                n.attr("health"),
+                n.attr("init_pid"),
+                n.metric("restarts_total")
+            ),
+            (None, None, None)
+        );
+        // Another collector's observation of the same node is not its to retract.
+        assert_eq!(n.f64("cpu_usage_percent"), Some(5.0));
+        // A plain update still only adds.
+        apply(
+            DOCKER,
+            3,
+            vec![NodeUpdate::new(EntityKind::Container, id.clone()).attr("health", "starting")],
+        );
+        let n = apply(
+            DOCKER,
+            4,
+            vec![NodeUpdate::new(EntityKind::Container, id.clone()).attr("image", "x")],
+        );
+        assert_eq!(
+            (n.text("state"), n.text("health")),
+            (Some("exited"), Some("starting"))
         );
     }
 

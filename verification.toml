@@ -75,11 +75,11 @@ panics = 100
 unsafe_blocks = 0
 
 [totals.rtop-core]
-lines = 1570
-decisions = 38
-conditions = 45
-cyclomatic = 290
-cognitive = 88
+lines = 1580
+decisions = 39
+conditions = 47
+cyclomatic = 293
+cognitive = 90
 duplicate_tokens = 300
 panics = 4
 unsafe_blocks = 0
