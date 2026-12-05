@@ -498,10 +498,15 @@ fn the_terminal_driver_on_a_pseudo_terminal() {
     let out = pty.until("the alternate screen", |s| s.contains("\x1b[?1049h"));
     assert!(!out.contains("\x1b[?1000h"), "{out:?}");
 
-    // ----- a terminal that went away never makes drawing fail or wait.
+    // ----- a terminal that went away never makes drawing wait. Whether a frame can still be
+    // laid out depends on whether a size can be found without it (`tput` needs a TERM that CI
+    // and services may lack); where none can, the error ends the session (the executable's
+    // pty tests pin that), so either outcome is allowed here, a stall is not.
     pty.hang_up();
     for i in 0..5 {
-        assert!(term.draw(fill(char::from(b'a' + i))).unwrap(), "frame {i}");
+        let started = Instant::now();
+        let _ = term.draw(fill(char::from(b'a' + i)));
+        assert!(started.elapsed() < Duration::from_secs(1), "frame {i}");
     }
     drop(term);
     std::io::stdout().flush().ok();
