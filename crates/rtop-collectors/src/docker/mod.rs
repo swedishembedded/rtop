@@ -14,6 +14,7 @@
 //! the volume's own usage: exclusive per-volume usage is not cheaply
 //! measurable and is reported as such.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use rtop_core::counter::RateTracker;
@@ -21,16 +22,15 @@ use rtop_core::{
     CollectorId, ContainerIdentity, ContainerRuntime, EdgeKind, EdgeUpdate, EngineScope, EntityId,
     EntityKind, Evidence, Metric, NodeUpdate, Scope, Unavailable,
 };
+use rtop_linux::docker::{DockerError, DockerRead, ReadRequest};
 use serde_json::Value;
 
 use crate::{Collector, CollectorError, Descriptor, Env, Isolation, Sample, SampleContext};
 
-mod api;
 mod inspect;
 mod netns;
 mod volumes;
 
-pub use api::{DockerApi, UnixSocketApi, parse_http_json};
 use inspect::{Init, Inspection, Inspections};
 #[cfg(test)]
 use inspect::{MAX_INSPECTIONS, REINSPECT};
@@ -42,31 +42,41 @@ pub const ID: CollectorId = CollectorId("docker");
 #[derive(Debug)]
 pub struct DockerCollector {
     env: Env,
-    api: Option<Box<dyn DockerApi>>,
+    daemon: Result<Arc<dyn DockerRead>, String>,
     inspections: Inspections,
     rates: RateTracker<(u64, bool)>,
 }
 
 impl DockerCollector {
     pub fn new(env: Env) -> Self {
-        let api = env
-            .docker_socket
-            .clone()
-            .map(|s| Box::new(UnixSocketApi::new(s)) as Box<dyn DockerApi>);
         DockerCollector {
+            daemon: env.docker.clone(),
             env,
-            api,
             inspections: Inspections::default(),
             rates: RateTracker::new(),
         }
     }
+}
 
-    pub fn with_api(env: Env, api: Box<dyn DockerApi>) -> Self {
-        DockerCollector {
-            api: Some(api),
-            ..DockerCollector::new(env)
-        }
-    }
+/// The daemon's reply to `request`, as JSON.
+fn get(daemon: &dyn DockerRead, request: &ReadRequest) -> Result<Value, CollectorError> {
+    let body = daemon.read(request).map_err(|e| {
+        let reason = match e {
+            DockerError::PermissionDenied(_) => Unavailable::PermissionDenied,
+            DockerError::TimedOut => Unavailable::TimedOut,
+            // The container went away between the list and its inspection.
+            DockerError::Status { code: 404, .. } => Unavailable::Removed,
+            DockerError::Unreachable(_) | DockerError::UnsupportedVersion(_) => {
+                Unavailable::Unsupported
+            }
+            DockerError::Status { .. } | DockerError::Protocol(_) | DockerError::TooLarge => {
+                Unavailable::InvalidData
+            }
+        };
+        CollectorError::new(reason, e.to_string())
+    })?;
+    serde_json::from_slice(&body)
+        .map_err(|_| CollectorError::new(Unavailable::InvalidData, "docker: invalid JSON"))
 }
 
 /// The graph id of this host's Docker container `full_id`; `None` for
@@ -93,10 +103,11 @@ impl Collector for DockerCollector {
     }
 
     fn sample(&mut self, ctx: &SampleContext) -> Result<Sample, CollectorError> {
-        let api = self.api.as_ref().ok_or_else(|| {
-            CollectorError::new(Unavailable::Unsupported, "no Docker socket configured")
-        })?;
-        let list = api.get("/containers/json?all=1")?;
+        let daemon = match &self.daemon {
+            Ok(d) => d.as_ref(),
+            Err(why) => return Err(CollectorError::new(Unavailable::Unsupported, why.clone())),
+        };
+        let list = get(daemon, &ReadRequest::Containers)?;
         let containers: Vec<(&str, EntityId, &Value)> = list
             .as_array()
             .ok_or_else(|| {
@@ -111,9 +122,7 @@ impl Collector for DockerCollector {
             .filter(|(_, _, c)| s(c, "State") == Some("running"))
             .map(|(full_id, _, _)| *full_id)
             .collect();
-        let short = self
-            .inspections
-            .refresh(api.as_ref(), fs, &running, ctx.now);
+        let short = self.inspections.refresh(daemon, fs, &running, ctx.now);
         // The namespace of each verified init process, and who shares it.
         let mut namespaces = Namespaces::new(fs);
         let inode_of = |i: &Inspection| match i.init {

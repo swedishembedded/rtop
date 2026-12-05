@@ -107,7 +107,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "rtop-actions"
-version = "0.1.0"
+version = "1.4.0"
 dependencies = [
  "libc",
  "rtop-core",
@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "rtop-app"
-version = "0.1.0"
+version = "1.4.0"
 dependencies = [
  "rtop-actions",
  "rtop-collectors",
@@ -126,9 +126,8 @@ dependencies = [
 
 [[package]]
 name = "rtop-collectors"
-version = "0.1.0"
+version = "1.4.0"
 dependencies = [
- "libc",
  "rtop-core",
  "rtop-linux",
  "serde_json",
@@ -136,11 +135,11 @@ dependencies = [
 
 [[package]]
 name = "rtop-core"
-version = "0.1.0"
+version = "1.4.0"
 
 [[package]]
 name = "rtop-export"
-version = "0.1.0"
+version = "1.4.0"
 dependencies = [
  "rtop-core",
 ]
@@ -158,7 +157,7 @@ dependencies = [
 
 [[package]]
 name = "rtop-linux"
-version = "0.1.0"
+version = "1.4.0"
 dependencies = [
  "libc",
 ]

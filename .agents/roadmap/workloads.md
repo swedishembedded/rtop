@@ -10,15 +10,12 @@ runtime, no Docker SDK: the graph, the collectors, the pure reducer and the
 action thread are extended. An item leaves this file in the commit that
 implements it.
 
-## WP02: Docker transport in rtop-linux
+## WP02: Docker transport, remaining
 
-- `rtop-linux::docker`: endpoint (only `unix://`; any other `DOCKER_HOST`
-  is refused, never replaced by the default socket), HTTP/1.1 with status,
-  content-length and chunked bodies, absolute deadlines, bounded headers and
-  bodies, typed read and control requests with validated path components,
-  API version negotiation, multiplexed stream decoding.
-- Read and control APIs are separate traits; collectors get the read one,
-  `rtop-actions` the control one.
+- Control requests (`POST`, `DELETE`) and a control trait for
+  `rtop-actions` (with WP08), the multiplexed stdout/stderr stream decoder
+  and streaming reads with cancellation (with WP06): added with their first
+  user.
 
 ## WP03: complete inventory
 

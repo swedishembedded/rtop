@@ -8,7 +8,7 @@ behind that design and the invariants the code relies on.
 
 ```
 kernel (procfs, sysfs, netlink, syscalls, Docker socket, NVML)
-   │  KernelFs / SockDiag / DockerApi      (rtop-linux, injectable)
+   │  KernelFs / SockDiag / DockerRead     (rtop-linux, injectable)
    ▼
 collectors ── GraphPatch ──▶ runtime ──▶ graph owner (event loop)
  (rtop-collectors)          (rtop-runtime)    │ SystemGraph (rtop-core)
@@ -27,6 +27,7 @@ collectors ── GraphPatch ──▶ runtime ──▶ graph owner (event loop
 | One worker thread per collector, at most one outstanding sample | A slow or hung collector misses deadlines instead of queueing work, and cannot delay others. A thread stuck in uninterruptible kernel sleep cannot be killed, so none is ever replaced. |
 | Remote `statvfs` on helper threads with a deadline, one per mount | A dead NFS server makes one mount time out, not the filesystem view. |
 | Synchronous workers, no async runtime | procfs and sysfs reads are synchronous kernel operations; async would not make them non-blocking. |
+| A small Docker Engine client of our own in rtop-linux, not an SDK | rtop needs a few typed requests over a local Unix socket with an absolute deadline per request, bounded replies and no async runtime; an SDK brings an async stack and a far larger surface. Only typed requests with validated ids reach the daemon, replies are bytes, and both collectors and actions use the one client. Only a local `unix://` endpoint is accepted. |
 | Pure reducer, effects out | Sessions replay deterministically in tests; keyboard and mouse share one implementation of every command. |
 | Input drained before telemetry; action and output threads | A force kill is dispatched before any render; a stalled terminal drops frames instead of blocking input. |
 | pidfd for every destructive action | The pidfd pins one process; its start time is verified through it, so PID reuse cannot redirect a signal. Without pidfd support, destructive actions are disabled rather than racy. |

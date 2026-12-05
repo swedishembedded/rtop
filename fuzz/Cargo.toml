@@ -56,3 +56,10 @@ path = "fuzz_targets/export.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "docker_http"
+path = "fuzz_targets/docker_http.rs"
+test = false
+doc = false
+bench = false

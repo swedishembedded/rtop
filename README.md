@@ -615,7 +615,7 @@ rtop runs as an ordinary user and never asks for more.
 | Kernel-log security events | `CAP_SYSLOG` when `kernel.dmesg_restrict=1` | Kernel log source unavailable; other sources continue |
 | Disk health | Read access to `/dev/nvme*` and `/dev/sd*` (usually root) | Health shows `unknown`; the collector reports permission denied |
 | Per-rule firewall counters | `CAP_NET_ADMIN` to dump the nftables ruleset | The firewall source reports permission denied |
-| Docker names, images, volumes | Read access to the Docker socket (`DOCKER_HOST` or `/var/run/docker.sock`) | Containers still appear, from cgroups alone |
+| Docker names, images, volumes | Read access to the Docker socket (`/var/run/docker.sock`, or a `unix://` socket named by `DOCKER_HOST`; any other `DOCKER_HOST` is refused, never replaced by the local socket) | Containers still appear, from cgroups alone, and the Docker collector says why |
 | Signalling a process | The usual kernel permission to signal it | "permission denied" is reported |
 
 rtop asks the kernel for a better nice value for its event loop and action

@@ -20,6 +20,7 @@
 //! needs (pidfd, priority, statvfs); [`perf`] counts device events.
 
 pub mod disk_health;
+pub mod docker;
 pub mod fs;
 pub mod kmsg;
 pub mod memfs;

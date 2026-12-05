@@ -23,7 +23,6 @@ use rtop_linux::fs::FsUsage;
 use rtop_linux::memfs::MemoryKernelFs;
 use rtop_linux::sockdiag::{InetProto, InetSocket, SockDiag, TcpCounters, UnixSocket};
 
-use crate::docker::DockerCollector;
 use crate::{Collector, Env, Subscriptions};
 
 mod accel;
@@ -507,23 +506,15 @@ impl DemoMachine {
             }),
             firewall: Arc::new(DemoFirewall { state: state() }),
             clock: Arc::new(self.clock()),
+            docker: Ok(Arc::new(DemoDocker)),
             ..Env::simulated(self.fs.clone(), subscriptions)
         }
     }
 
-    /// Every collector, with the Docker collector answered by [`DemoDocker`].
+    /// Every collector, observing `env` (made by [`DemoMachine::env`], whose
+    /// Docker daemon is [`DemoDocker`]).
     pub fn collectors(&self, env: &Env) -> Vec<Box<dyn Collector>> {
         crate::all(env)
-            .into_iter()
-            .map(|c| {
-                if c.descriptor().id == crate::docker::ID {
-                    Box::new(DockerCollector::with_api(env.clone(), Box::new(DemoDocker)))
-                        as Box<dyn Collector>
-                } else {
-                    c
-                }
-            })
-            .collect()
     }
 
     /// Identity of a demo process by PID (for tests).

@@ -43,21 +43,18 @@ impl FakeApi {
     }
 }
 
-impl DockerApi for Arc<FakeApi> {
-    fn get(&self, path: &str) -> Result<Value, CollectorError> {
-        if path.starts_with("/containers/json") {
-            return Ok(self.list.lock().unwrap().clone());
-        }
-        *self.inspections.lock().unwrap() += 1;
-        let id = path
-            .trim_start_matches("/containers/")
-            .trim_end_matches("/json");
-        self.inspect
-            .lock()
-            .unwrap()
-            .get(id)
-            .cloned()
-            .ok_or_else(|| CollectorError::new(Unavailable::PermissionDenied, "inspect refused"))
+impl DockerRead for FakeApi {
+    fn read(&self, request: &ReadRequest) -> Result<Vec<u8>, DockerError> {
+        let reply = match request {
+            ReadRequest::Containers => self.list.lock().unwrap().clone(),
+            ReadRequest::InspectContainer(id) => {
+                *self.inspections.lock().unwrap() += 1;
+                let found = self.inspect.lock().unwrap().get(id.as_str()).cloned();
+                found.ok_or_else(|| DockerError::PermissionDenied("inspect refused".into()))?
+            }
+            other => panic!("unexpected {other:?}"),
+        };
+        Ok(reply.to_string().into_bytes())
     }
 }
 
@@ -90,9 +87,11 @@ fn machine() -> (Arc<MemoryKernelFs>, Arc<FakeApi>, DockerCollector) {
     let fs = Arc::new(MemoryKernelFs::new());
     fs.link("/proc/self/ns/net", &format!("net:[{HOST_NET}]"));
     let api = Arc::new(FakeApi::default());
-    let env = Env::simulated(fs.clone(), Arc::default());
-    let c = DockerCollector::with_api(env, Box::new(api.clone()));
-    (fs, api, c)
+    let env = Env {
+        docker: Ok(api.clone()),
+        ..Env::simulated(fs.clone(), Arc::default())
+    };
+    (fs, api, DockerCollector::new(env))
 }
 
 fn patch(c: &mut DockerCollector, secs: u64) -> Sample {
@@ -163,7 +162,10 @@ fn containers_volumes_and_their_backing_filesystems_join_the_graph() {
         {"Id": "abc", "Names": ["/short-id"]}
     ]);
     let (g, degraded) = sample(&mut c, 1);
-    assert_eq!(degraded.as_deref(), Some("inspect refused"));
+    assert_eq!(
+        degraded.as_deref(),
+        Some("docker refused access: inspect refused")
+    );
     // Neither a missing nor a partial id names a container.
     assert_eq!(g.nodes_of(EntityKind::Container).count(), 4);
     // A container that never restarted reports no restart counter.
@@ -438,7 +440,11 @@ fn without_a_socket_or_a_list_the_collector_says_why() {
     assert_eq!(e.reason, Unavailable::Unsupported);
     let api = Arc::new(FakeApi::default());
     *api.list.lock().unwrap() = json!({"message": "not a list"});
-    let e = DockerCollector::with_api(env, Box::new(api))
+    let env = Env {
+        docker: Ok(api),
+        ..env
+    };
+    let e = DockerCollector::new(env)
         .sample(&SampleContext {
             now: Timestamp::ZERO,
             sequence: 1,

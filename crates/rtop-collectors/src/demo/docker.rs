@@ -4,18 +4,28 @@
 
 //! The demo machine's Docker Engine: its containers as the API reports them.
 
+use rtop_linux::docker::{DockerError, DockerRead, ReadRequest};
 use serde_json::{Value, json};
 
 use super::{DOCKER_API, DOCKER_PG, DOCKER_REDIS};
-use crate::CollectorError;
-use crate::docker::DockerApi;
 
 /// Docker Engine API answers for the demo containers.
 #[derive(Debug)]
 pub struct DemoDocker;
 
-impl DockerApi for DemoDocker {
-    fn get(&self, path: &str) -> Result<Value, CollectorError> {
+impl DockerRead for DemoDocker {
+    fn read(&self, request: &ReadRequest) -> Result<Vec<u8>, DockerError> {
+        self.answer(request)
+            .map(|v| v.to_string().into_bytes())
+            .ok_or(DockerError::Status {
+                code: 404,
+                message: "not in the demo".into(),
+            })
+    }
+}
+
+impl DemoDocker {
+    fn answer(&self, request: &ReadRequest) -> Option<Value> {
         let containers = [
             (
                 DOCKER_PG,
@@ -55,8 +65,8 @@ impl DockerApi for DemoDocker {
                 Some("healthy"),
             ),
         ];
-        if path.starts_with("/containers/json") {
-            return Ok(Value::Array(
+        if *request == ReadRequest::Containers {
+            return Some(Value::Array(
                 containers
                     .iter()
                     .map(|(id, name, image, _, mounts, _)| {
@@ -69,17 +79,16 @@ impl DockerApi for DemoDocker {
             ));
         }
         for (id, _, _, pid, _, health) in &containers {
-            if path == format!("/containers/{id}/json") {
+            if let ReadRequest::InspectContainer(c) = request
+                && c.as_str() == *id
+            {
                 let mut state = json!({"Pid": pid, "Status": "running"});
                 if let Some(h) = health {
                     state["Health"] = json!({"Status": h});
                 }
-                return Ok(json!({"State": state, "RestartCount": 0}));
+                return Some(json!({"State": state, "RestartCount": 0}));
             }
         }
-        Err(CollectorError::new(
-            rtop_core::Unavailable::Unsupported,
-            format!("demo docker: {path}"),
-        ))
+        None
     }
 }

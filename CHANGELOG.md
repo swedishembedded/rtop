@@ -10,6 +10,13 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Fixed
 
+- A `DOCKER_HOST` that was not a `unix://` socket (`tcp://`, `ssh://`)
+  was silently replaced by the local socket, showing another daemon than
+  the one named. It is refused, and the Docker collector says why.
+- The Docker client spoke HTTP/1.0 with a timeout per read, so a daemon
+  trickling bytes could hold a sample indefinitely. It speaks HTTP/1.1
+  (chunked and sized bodies) with one deadline per request, bounded
+  headers and bodies, and negotiates the API version (1.41 to 1.47).
 - A container's mounts were `kernel_confirmed`, though only the Docker
   daemon says so; they are `runtime_reported`, a new evidence level.
 - A Docker container that stopped kept its health and init process, and

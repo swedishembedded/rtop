@@ -20,7 +20,9 @@ use rtop_core::Timestamp;
 use rtop_linux::fs::{KernelFs, KernelFsExt};
 use serde_json::Value;
 
-use super::{DockerApi, s};
+use rtop_linux::docker::{ContainerId, DockerRead, ReadRequest};
+
+use super::{get, s};
 use crate::{CollectorError, SMALL};
 
 pub(super) const REINSPECT: Duration = Duration::from_secs(10);
@@ -72,7 +74,7 @@ impl Inspections {
     /// first, then the oldest; forgets every other container.
     pub fn refresh(
         &mut self,
-        api: &dyn DockerApi,
+        daemon: &dyn DockerRead,
         fs: &dyn KernelFs,
         running: &[&str],
         now: Timestamp,
@@ -89,7 +91,7 @@ impl Inspections {
             ..Shortfall::default()
         };
         for (_, id) in due.into_iter().take(MAX_INSPECTIONS) {
-            match inspect(api, fs, id, now) {
+            match inspect(daemon, fs, id, now) {
                 Ok(i) => {
                     if i.init == Init::Unverified {
                         let short_id = id.get(..12).unwrap_or(id);
@@ -139,12 +141,18 @@ fn verify(fs: &dyn KernelFs, pid: u32, full_id: &str) -> Init {
 }
 
 fn inspect(
-    api: &dyn DockerApi,
+    daemon: &dyn DockerRead,
     fs: &dyn KernelFs,
     full_id: &str,
     now: Timestamp,
 ) -> Result<Inspection, CollectorError> {
-    let i = api.get(&format!("/containers/{full_id}/json"))?;
+    let id = ContainerId::new(full_id).ok_or_else(|| {
+        CollectorError::new(
+            rtop_core::Unavailable::InvalidData,
+            "docker: not a container id",
+        )
+    })?;
+    let i = get(daemon, &ReadRequest::InspectContainer(id))?;
     let st = i.get("State");
     let pid = st
         .and_then(|s| s.get("Pid"))

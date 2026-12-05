@@ -186,8 +186,9 @@ pub struct Env {
     /// `USER_HZ` of the observed system.
     pub clock_ticks: u64,
     pub page_size: u64,
-    /// Path of the Docker Engine socket, if any should be tried.
-    pub docker_socket: Option<String>,
+    /// The Docker daemon to read, or why there is none (no daemon is
+    /// configured, or `DOCKER_HOST` names one rtop does not talk to).
+    pub docker: Result<Arc<dyn rtop_linux::docker::DockerRead>, String>,
     /// PID of rtop itself in the observed system (live only).
     pub self_pid: Option<u32>,
     /// Times kernel reads (a simulated machine brings its own).
@@ -217,12 +218,10 @@ impl Env {
             subscriptions,
             clock_ticks: rtop_linux::sys::clock_ticks(),
             page_size: rtop_linux::sys::page_size(),
-            docker_socket: Some(
-                std::env::var("DOCKER_HOST")
-                    .ok()
-                    .and_then(|h| h.strip_prefix("unix://").map(str::to_owned))
-                    .unwrap_or_else(|| "/var/run/docker.sock".into()),
-            ),
+            docker: rtop_linux::docker::Endpoint::from_docker_host(
+                std::env::var("DOCKER_HOST").ok().as_deref(),
+            )
+            .map(|e| Arc::new(rtop_linux::docker::DockerClient::new(e)) as _),
             self_pid: Some(std::process::id()),
             clock: Arc::new(rtop_core::MonotonicClock::new()),
         }
@@ -241,7 +240,7 @@ impl Env {
             subscriptions,
             clock_ticks: 100,
             page_size: 4096,
-            docker_socket: None,
+            docker: Err("no Docker daemon on a simulated machine".into()),
             self_pid: None,
             clock: Arc::new(rtop_core::MonotonicClock::new()),
         }

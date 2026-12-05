@@ -116,7 +116,7 @@ test/soak:
 FUZZ_SECONDS ?= 60
 ## test/fuzz - run every fuzz target for FUZZ_SECONDS each (needs nightly and cargo-fuzz)
 test/fuzz:
-	cd fuzz && for t in procfs process netlink filter export; do \
+	cd fuzz && for t in procfs process netlink filter export docker_http; do \
 		cargo +nightly fuzz run $$t -- -max_total_time=$(FUZZ_SECONDS) -max_len=4096 || exit 1; \
 	done
 
