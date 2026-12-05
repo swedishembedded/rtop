@@ -76,6 +76,13 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Changed
 
+- **Breaking:** a container's mounts are `container_mount` entities the
+  container `contains`, each `backed_by` its volume or the host filesystem
+  holding its source, instead of `mounts` edges to volumes: a volume
+  mounted at two destinations keeps both. Volumes are
+  `volume:docker:local:<name>` and come from the engine's volume list;
+  bind mounts are no longer volumes. The `mounts` edge kind is gone.
+- The relationship `member_of` reads "member of" in the inspector.
 - **Breaking:** container ids are `container:<runtime>:local:<full id>`
   instead of the first 12 digits of the id, so two containers can never
   share one and Podman, containerd and CRI-O containers never alias Docker
@@ -90,6 +97,12 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- The Docker engine's inventory, sampled every 10 seconds apart from the
+  containers: the engine (version, API, storage and cgroup driver,
+  rootless, container and image counts), its images by content id with
+  their tags and reported size, every volume (mounted or not) with the
+  host filesystem holding it, and its networks with their subnets and the
+  Linux bridge that carries them.
 - Debian packages: `make deb` builds `dist/rtop_<version>_<arch>.deb` from
   the static musl binary (no dependencies, any Debian or Ubuntu release),
   `make deb/install` checks and installs it, and every release publishes

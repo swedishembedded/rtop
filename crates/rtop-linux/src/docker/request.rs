@@ -29,6 +29,10 @@ pub enum ReadRequest {
     /// Every container, running or not.
     Containers,
     InspectContainer(ContainerId),
+    Images,
+    /// Every volume, mounted or not.
+    Volumes,
+    Networks,
 }
 
 impl ReadRequest {
@@ -40,6 +44,9 @@ impl ReadRequest {
             ReadRequest::Info => "/info".into(),
             ReadRequest::Containers => "/containers/json?all=1".into(),
             ReadRequest::InspectContainer(id) => format!("/containers/{}/json", id.as_str()),
+            ReadRequest::Images => "/images/json".into(),
+            ReadRequest::Volumes => "/volumes".into(),
+            ReadRequest::Networks => "/networks".into(),
         }
     }
 
@@ -47,7 +54,10 @@ impl ReadRequest {
     /// few kilobytes for the rest.
     pub(super) fn body_limit(&self) -> usize {
         match self {
-            ReadRequest::Containers => 32 << 20,
+            ReadRequest::Containers
+            | ReadRequest::Images
+            | ReadRequest::Volumes
+            | ReadRequest::Networks => 32 << 20,
             ReadRequest::Ping => 4 << 10,
             ReadRequest::Version | ReadRequest::Info | ReadRequest::InspectContainer(_) => 4 << 20,
         }

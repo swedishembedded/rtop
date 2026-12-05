@@ -68,6 +68,12 @@ string_enum!(
         Cgroup => "cgroup",
         Container => "container",
         Service => "service",
+        ContainerEngine => "container_engine",
+        ContainerImage => "container_image",
+        ContainerNetwork => "container_network",
+        ContainerMount => "container_mount",
+        ComposeProject => "compose_project",
+        ComposeService => "compose_service",
         NetNamespace => "net_namespace",
         Interface => "interface",
         Socket => "socket",
@@ -98,13 +104,13 @@ string_enum!(
         ConnectedTo => "connected_to",
         CommunicatesWith => "communicates_with",
         ListensOn => "listens_on",
-        Mounts => "mounts",
         MountedAt => "mounted_at",
         BackedBy => "backed_by",
         UsesGpu => "uses_gpu",
         ObservedOn => "observed_on",
         Measures => "measures",
         AccountedTo => "accounted_to",
+        InstanceOf => "instance_of",
     }
 );
 

@@ -117,7 +117,8 @@ fn demo_graph_has_connected_workloads() {
     assert!((200.0..500.0).contains(&rc), "rustc {rc}");
     assert_eq!(rustc.text("user"), Some("demo"));
 
-    // Containers from cgroups, named by the Docker API, with volumes.
+    // Containers from cgroups, named by the Docker API, with their mounts,
+    // and the engine's images, volumes and networks.
     let containers: Vec<_> = g.nodes_of(EntityKind::Container).collect();
     assert_eq!(containers.len(), 3);
     assert!(
@@ -125,7 +126,15 @@ fn demo_graph_has_connected_workloads() {
             .iter()
             .any(|c| c.text("name") == Some("postgres-db"))
     );
-    assert!(g.edges_of(EdgeKind::Mounts).count() >= 3);
+    assert!(g.nodes_of(EntityKind::ContainerMount).count() >= 3);
+    assert_eq!(g.nodes_of(EntityKind::ContainerEngine).count(), 1);
+    for kind in [
+        EntityKind::ContainerImage,
+        EntityKind::Volume,
+        EntityKind::ContainerNetwork,
+    ] {
+        assert!(g.nodes_of(kind).count() >= 2, "{kind}");
+    }
     assert!(g.edges_of(EdgeKind::AccountedTo).count() >= 3);
 
     // Kernel-confirmed Unix peers and endpoint-matched TCP pairs become

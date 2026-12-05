@@ -482,14 +482,14 @@ pub fn power(g: &SystemGraph) -> Vec<Column<'_>> {
 const RELATIONS: [(EdgeKind, &str, &str); 10] = [
     (EdgeKind::ParentOf, "child", "parent"),
     (EdgeKind::OwnsSocket, "socket", "owned by"),
-    (EdgeKind::MemberOf, "cgroup", "member"),
+    (EdgeKind::MemberOf, "member of", "member"),
     (EdgeKind::Contains, "contains", "inside"),
     (EdgeKind::AccountedTo, "accounted to", "workload"),
     (EdgeKind::CommunicatesWith, "sends to", "receives from"),
     (EdgeKind::ConnectedTo, "peer", "peer"),
     (EdgeKind::UsesGpu, "uses GPU", "GPU client"),
-    (EdgeKind::Mounts, "mounts", "mounted by"),
     (EdgeKind::BackedBy, "backed by", "backs"),
+    (EdgeKind::InstanceOf, "instance of", "instance"),
 ];
 
 pub fn relations<'g>(

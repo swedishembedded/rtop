@@ -28,14 +28,17 @@ use serde_json::Value;
 use crate::{Collector, CollectorError, Descriptor, Env, Isolation, Sample, SampleContext};
 
 mod inspect;
+pub mod inventory;
+#[cfg(test)]
+mod inventory_tests;
+mod mounts;
 mod netns;
-mod volumes;
 
 use inspect::{Init, Inspection, Inspections};
 #[cfg(test)]
 use inspect::{MAX_INSPECTIONS, REINSPECT};
+use mounts::{backing_mount, host_mounts, mount};
 use netns::{Namespaces, namespace_id, namespace_of};
-use volumes::{host_mounts, volume};
 
 pub const ID: CollectorId = CollectorId("docker");
 
@@ -55,6 +58,16 @@ impl DockerCollector {
             inspections: Inspections::default(),
             rates: RateTracker::new(),
         }
+    }
+}
+
+/// The configured daemon, or why there is none.
+fn daemon(
+    configured: &Result<Arc<dyn DockerRead>, String>,
+) -> Result<&dyn DockerRead, CollectorError> {
+    match configured {
+        Ok(d) => Ok(d.as_ref()),
+        Err(why) => Err(CollectorError::new(Unavailable::Unsupported, why.clone())),
     }
 }
 
@@ -90,6 +103,12 @@ fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(Value::as_str)
 }
 
+/// The strings of the array `k`.
+fn texts(v: &Value, k: &str) -> Vec<String> {
+    let all = v.get(k).and_then(Value::as_array).into_iter().flatten();
+    all.filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
 impl Collector for DockerCollector {
     fn descriptor(&self) -> Descriptor {
         Descriptor {
@@ -103,10 +122,7 @@ impl Collector for DockerCollector {
     }
 
     fn sample(&mut self, ctx: &SampleContext) -> Result<Sample, CollectorError> {
-        let daemon = match &self.daemon {
-            Ok(d) => d.as_ref(),
-            Err(why) => return Err(CollectorError::new(Unavailable::Unsupported, why.clone())),
-        };
+        let daemon = daemon(&self.daemon)?;
         let list = get(daemon, &ReadRequest::Containers)?;
         let containers: Vec<(&str, EntityId, &Value)> = list
             .as_array()
@@ -147,9 +163,9 @@ impl Collector for DockerCollector {
         let mut patch = ctx
             .patch(ID)
             .complete(Scope::Nodes(EntityKind::Container))
-            .complete(Scope::Nodes(EntityKind::Volume))
+            .complete(Scope::Nodes(EntityKind::ContainerMount))
             .complete(Scope::Nodes(EntityKind::NetNamespace))
-            .complete(Scope::Edges(EdgeKind::Mounts))
+            .complete(Scope::Edges(EdgeKind::Contains))
             .complete(Scope::Edges(EdgeKind::BackedBy))
             .complete(Scope::Edges(EdgeKind::MemberOf));
         for ((full_id, id, c), inode) in containers.iter().zip(inodes) {
@@ -173,7 +189,7 @@ impl Collector for DockerCollector {
                 .into_iter()
                 .flatten()
             {
-                volume(&mut patch, id, m, &host_mounts);
+                mount(&mut patch, id, m, &host_mounts);
             }
         }
         namespaces.nodes().for_each(|n| patch.node(n));

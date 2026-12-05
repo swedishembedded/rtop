@@ -950,14 +950,14 @@ fn relationship_cells_read_from_the_inspected_entitys_side() {
     let phrases = [
         (EdgeKind::ParentOf, "child", "parent"),
         (EdgeKind::OwnsSocket, "socket", "owned by"),
-        (EdgeKind::MemberOf, "cgroup", "member"),
+        (EdgeKind::MemberOf, "member of", "member"),
         (EdgeKind::Contains, "contains", "inside"),
         (EdgeKind::AccountedTo, "accounted to", "workload"),
         (EdgeKind::CommunicatesWith, "sends to", "receives from"),
         (EdgeKind::ConnectedTo, "peer", "peer"),
         (EdgeKind::UsesGpu, "uses GPU", "GPU client"),
-        (EdgeKind::Mounts, "mounts", "mounted by"),
         (EdgeKind::BackedBy, "backed by", "backs"),
+        (EdgeKind::InstanceOf, "instance of", "instance"),
     ];
     let g = SystemGraph::default();
     for (kind, out, inc) in phrases {

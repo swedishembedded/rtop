@@ -262,6 +262,9 @@ pub fn all(env: &Env) -> Vec<Box<dyn Collector>> {
         Box::new(sockets::SocketCollector::new(env.clone())),
         Box::new(cgroups::CgroupCollector::new(env.clone())),
         Box::new(docker::DockerCollector::new(env.clone())),
+        Box::new(docker::inventory::DockerInventoryCollector::new(
+            env.clone(),
+        )),
         Box::new(sensors::SensorCollector::new(env.clone())),
         Box::new(gpu::GpuCollector::new(env.clone())),
         Box::new(security::SecurityCollector::new(env.clone())),

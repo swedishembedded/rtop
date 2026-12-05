@@ -192,39 +192,47 @@ fn containers_volumes_and_their_backing_filesystems_join_the_graph() {
         (exited.text("health"), exited.attr("init_pid")),
         (None, None)
     );
-    // Volumes: named, or by their source; nameless ones are skipped.
-    let pg = EntityId::new(EntityKind::Volume, "pgdata");
-    assert_eq!(g.node(&pg).unwrap().text("mount_type"), Some("volume"));
-    assert!(
-        g.node(&EntityId::new(EntityKind::Volume, "/database/x"))
-            .is_some()
+    // Every mount is an entity of the container, with its own options.
+    let web_id = container_id(RUNNING).unwrap();
+    let at = |dest: &str| mounts::mount_id(&web_id, dest);
+    let mut contained: Vec<EntityId> = g
+        .edges_of(EdgeKind::Contains)
+        .filter(|e| e.key.source == web_id)
+        .map(|e| e.key.target.clone())
+        .collect();
+    contained.sort();
+    let mut want = ["/var/lib/pg", "/x", "/tmp", "/scratch"].map(at);
+    want.sort();
+    assert_eq!(contained, want);
+    let pg = g.node(&at("/var/lib/pg")).unwrap();
+    assert_eq!(
+        (pg.text("mount_type"), pg.attr("read_write")),
+        (Some("volume"), Some(&Attr::Bool(false)))
     );
-    assert_eq!(g.nodes_of(EntityKind::Volume).count(), 3);
-    // A volume with no host path is not backed by any filesystem.
-    let scratch = EntityId::new(EntityKind::Volume, "scratch");
-    assert_eq!(g.outgoing(&scratch).count(), 0);
-    let edge = |kind, from: &EntityId| {
-        g.edges_of(kind)
-            .find(|e| &e.key.source == from)
-            .map(|e| e.key.target.clone())
+    let backed = |dest: &str| {
+        g.edges_of(EdgeKind::BackedBy)
+            .find(|e| e.key.source == at(dest))
+            .map(|e| (e.key.target.clone(), e.evidence))
     };
+    // A named volume backs its mount: the daemon says so, the kernel was not asked.
+    let pgdata = inventory::volume_id("pgdata").unwrap();
     assert_eq!(
-        edge(EdgeKind::BackedBy, &pg),
-        Some(crate::filesystems::mount_id("/data"))
+        backed("/var/lib/pg"),
+        Some((pgdata, Evidence::RuntimeReported))
     );
-    // /database is not under /data: it is backed by the root.
-    let x = EntityId::new(EntityKind::Volume, "/database/x");
     assert_eq!(
-        edge(EdgeKind::BackedBy, &x),
-        Some(crate::filesystems::mount_id("/"))
+        backed("/scratch").map(|b| b.0),
+        inventory::volume_id("scratch")
     );
-    let ro = g
-        .edges_of(EdgeKind::Mounts)
-        .find(|e| e.key.target == pg)
-        .unwrap();
-    assert_eq!(ro.attr("read_write"), Some(&Attr::Bool(false)));
-    // The daemon says so; the kernel was not asked.
-    assert_eq!(ro.evidence, Evidence::RuntimeReported);
+    // A bind mount lives on the host filesystem holding its source: /database is
+    // not under /data, so it is the root.
+    assert_eq!(
+        backed("/x"),
+        Some((crate::filesystems::mount_id("/"), Evidence::Inferred))
+    );
+    assert_eq!(backed("/tmp"), None);
+    // Volumes themselves are the engine inventory's.
+    assert_eq!(g.nodes_of(EntityKind::Volume).count(), 0);
     // Inspection is kept while the container runs; rates from the second sample.
     let inspected = *api.inspections.lock().unwrap();
     init(&fs, 4321, 10, RUNNING, "4026532001", 3000, 2500);
@@ -451,4 +459,33 @@ fn without_a_socket_or_a_list_the_collector_says_why() {
         })
         .unwrap_err();
     assert_eq!(e.reason, Unavailable::InvalidData);
+}
+
+#[test]
+fn one_volume_mounted_twice_is_two_mounts() {
+    let (_, api, mut c) = machine();
+    let mounts = json!([
+        {"Type": "volume", "Name": "db", "Destination": "/data", "RW": true},
+        {"Type": "volume", "Name": "db", "Destination": "/backup", "RW": false},
+    ]);
+    *api.list.lock().unwrap() = json!([container(EXITED, "exited", mounts)]);
+    let (g, _) = sample(&mut c, 1);
+    let id = container_id(EXITED).unwrap();
+    let db = inventory::volume_id("db").unwrap();
+    let backing: Vec<(String, bool)> = ["/data", "/backup"]
+        .iter()
+        .map(|d| {
+            let m = g.node(&mounts::mount_id(&id, d)).unwrap();
+            let on_db = g
+                .edges_of(EdgeKind::BackedBy)
+                .any(|e| e.key.source == m.id && e.key.target == db);
+            (m.text("destination").unwrap().to_owned(), on_db)
+        })
+        .collect();
+    assert_eq!(
+        backing,
+        [("/data".to_owned(), true), ("/backup".to_owned(), true)]
+    );
+    let ro = g.node(&mounts::mount_id(&id, "/backup")).unwrap();
+    assert_eq!(ro.attr("read_write"), Some(&Attr::Bool(false)));
 }

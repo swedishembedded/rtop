@@ -17,15 +17,11 @@ implements it.
   and streaming reads with cancellation (with WP06): added with their first
   user.
 
-## WP03: complete inventory
+## WP03: complete inventory, remaining
 
-- Container engine node (`/version`, `/info`), images (`/images/json`),
-  all volumes (`/volumes`), networks (`/networks`), Compose projects and
-  services from the canonical labels, `ContainerMount` entities so one
-  volume mounted twice keeps both destinations.
-- Split the collector by cost: inventory every 2 s, re-inspection, image,
-  volume and network inventories slower; nothing expensive (`/system/df`,
-  history, changes) unless asked.
+- From each listed container: Compose projects and services (canonical
+  labels), `instance_of` its image, `member_of` its networks with their
+  addresses, published ports.
 
 ## WP04: kernel correlation
 
