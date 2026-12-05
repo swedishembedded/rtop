@@ -9,18 +9,38 @@ use super::*;
 use rtop_core::{Attr, SystemGraph, Timestamp};
 use rtop_linux::MemoryKernelFs;
 use serde_json::json;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 const RUNNING: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const EXITED: &str = "2222222222222222222222222222222222222222222222222222222222222222";
 const BROKEN: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 const NEVER_RESTARTED: &str = "4444444444444444444444444444444444444444444444444444444444444444";
+/// rtop's own network namespace.
+const HOST_NET: &str = "4026531840";
 
 /// The Engine API: the container list, and inspections by id.
 #[derive(Debug, Default)]
 struct FakeApi {
     list: Mutex<Value>,
+    inspect: Mutex<HashMap<String, Value>>,
     inspections: Mutex<u32>,
+}
+
+impl FakeApi {
+    fn running(&self, ids: &[&str]) {
+        let list = ids.iter().map(|id| container(id, "running", json!([])));
+        *self.list.lock().unwrap() = Value::Array(list.collect());
+    }
+
+    fn answer(&self, id: &str, pid: u32, health: Option<&str>, restarts: u64) {
+        let mut state = json!({"Pid": pid});
+        if let Some(h) = health {
+            state["Health"] = json!({"Status": h});
+        }
+        let reply = json!({"State": state, "RestartCount": restarts});
+        self.inspect.lock().unwrap().insert(id.to_owned(), reply);
+    }
 }
 
 impl DockerApi for Arc<FakeApi> {
@@ -29,16 +49,15 @@ impl DockerApi for Arc<FakeApi> {
             return Ok(self.list.lock().unwrap().clone());
         }
         *self.inspections.lock().unwrap() += 1;
-        if path.contains(BROKEN) {
-            return Err(CollectorError::new(
-                Unavailable::PermissionDenied,
-                "inspect refused",
-            ));
-        }
-        if path.contains(NEVER_RESTARTED) {
-            return Ok(json!({"State": {"Pid": 4322}}));
-        }
-        Ok(json!({"State": {"Pid": 4321, "Health": {"Status": "healthy"}}, "RestartCount": 2}))
+        let id = path
+            .trim_start_matches("/containers/")
+            .trim_end_matches("/json");
+        self.inspect
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| CollectorError::new(Unavailable::PermissionDenied, "inspect refused"))
     }
 }
 
@@ -46,13 +65,46 @@ fn container(id: &str, state: &str, mounts: Value) -> Value {
     json!({"Id": id, "Names": ["/web"], "Image": "nginx", "State": state, "Status": "Up", "Mounts": mounts})
 }
 
+fn stat_line(pid: u32, start: u64) -> String {
+    format!(
+        "{pid} (init) S 1 {pid} {pid} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 {start} 1000 10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n"
+    )
+}
+
+/// A container's init process: its start time, the container's cgroup, its
+/// network namespace and that namespace's traffic.
+fn init(fs: &MemoryKernelFs, pid: u32, start: u64, id: &str, netns: &str, rx: u64, tx: u64) {
+    fs.file(&format!("/proc/{pid}/stat"), stat_line(pid, start));
+    fs.file(
+        &format!("/proc/{pid}/cgroup"),
+        format!("0::/system.slice/docker-{id}.scope\n"),
+    );
+    fs.link(&format!("/proc/{pid}/ns/net"), &format!("net:[{netns}]"));
+    fs.file(
+        &format!("/proc/{pid}/net/dev"),
+        format!("h1\nh2\n    lo: 500 1 0 0 0 0 0 0 500 1 0 0 0 0 0 0\n  eth0: {rx} 1 0 0 0 0 0 0 {tx} 1 0 0 0 0 0 0\n"),
+    );
+}
+
+fn machine() -> (Arc<MemoryKernelFs>, Arc<FakeApi>, DockerCollector) {
+    let fs = Arc::new(MemoryKernelFs::new());
+    fs.link("/proc/self/ns/net", &format!("net:[{HOST_NET}]"));
+    let api = Arc::new(FakeApi::default());
+    let env = Env::simulated(fs.clone(), Arc::default());
+    let c = DockerCollector::with_api(env, Box::new(api.clone()));
+    (fs, api, c)
+}
+
+fn patch(c: &mut DockerCollector, secs: u64) -> Sample {
+    c.sample(&SampleContext {
+        now: Timestamp::from_millis(secs * 1000),
+        sequence: secs,
+    })
+    .unwrap()
+}
+
 fn sample(c: &mut DockerCollector, secs: u64) -> (SystemGraph, Option<String>) {
-    let s = c
-        .sample(&SampleContext {
-            now: Timestamp::from_millis(secs * 1000),
-            sequence: secs,
-        })
-        .unwrap();
+    let s = patch(c, secs);
     let mut g = SystemGraph::default();
     // Filesystems the volumes may sit on, as the filesystem collector sees them.
     let mut mounts = rtop_core::GraphPatch::new(CollectorId("fs"), secs, Timestamp::ZERO);
@@ -67,12 +119,35 @@ fn sample(c: &mut DockerCollector, secs: u64) -> (SystemGraph, Option<String>) {
     (g, s.degraded)
 }
 
+/// Samples into one graph that lives across samples, as rtop's does.
+fn into(g: &mut SystemGraph, c: &mut DockerCollector, secs: u64) -> Option<String> {
+    let s = patch(c, secs);
+    g.apply(s.patch);
+    s.degraded
+}
+
+fn node<'g>(g: &'g SystemGraph, id: &str) -> &'g rtop_core::Node {
+    g.node(&container_id(id).unwrap()).unwrap()
+}
+
+fn rates(n: &rtop_core::Node) -> (Option<Metric>, Option<Metric>) {
+    (
+        n.metric("network_rx_bytes_per_second").copied(),
+        n.metric("network_tx_bytes_per_second").copied(),
+    )
+}
+
 #[test]
 fn containers_volumes_and_their_backing_filesystems_join_the_graph() {
-    let fs = Arc::new(MemoryKernelFs::new());
+    let (fs, api, mut c) = machine();
     fs.file("/proc/self/mountinfo", "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n23 22 8:2 / /data rw - xfs /dev/sda2 rw\n24 22 0:5 / /proc rw - proc proc rw\n");
-    fs.file("/proc/4321/net/dev", "h1\nh2\n    lo: 500 1 0 0 0 0 0 0 500 1 0 0 0 0 0 0\n  eth0: 1000 1 0 0 0 0 0 0 2000 1 0 0 0 0 0 0\n");
-    let api = Arc::new(FakeApi::default());
+    init(&fs, 4321, 10, RUNNING, "4026532001", 1000, 2000);
+    init(&fs, 4322, 11, NEVER_RESTARTED, "4026532002", 0, 0);
+    api.answer(RUNNING, 4321, Some("healthy"), 2);
+    api.inspect
+        .lock()
+        .unwrap()
+        .insert(NEVER_RESTARTED.into(), json!({"State": {"Pid": 4322}}));
     let mounts = json!([
         {"Type": "volume", "Name": "pgdata", "Source": "/data/docker/volumes/pgdata", "Destination": "/var/lib/pg", "RW": false},
         {"Type": "bind", "Name": "", "Source": "/database/x", "Destination": "/x"},
@@ -84,20 +159,20 @@ fn containers_volumes_and_their_backing_filesystems_join_the_graph() {
         container(EXITED, "exited", json!([])),
         container(BROKEN, "running", json!([])),
         container(NEVER_RESTARTED, "running", json!([])),
-        {"Names": ["/no-id"]}
+        {"Names": ["/no-id"]},
+        {"Id": "abc", "Names": ["/short-id"]}
     ]);
-    let env = Env::simulated(fs.clone(), Arc::default());
-    let mut c = DockerCollector::with_api(env, Box::new(api.clone()));
     let (g, degraded) = sample(&mut c, 1);
     assert_eq!(degraded.as_deref(), Some("inspect refused"));
+    // Neither a missing nor a partial id names a container.
     assert_eq!(g.nodes_of(EntityKind::Container).count(), 4);
     // A container that never restarted reports no restart counter.
-    let calm = g.node(&container_id(NEVER_RESTARTED).unwrap()).unwrap();
+    let calm = node(&g, NEVER_RESTARTED);
     assert_eq!(
         (calm.metric("restarts_total"), calm.attr("init_pid")),
         (None, Some(&Attr::UInt(4322)))
     );
-    let web = g.node(&container_id(RUNNING).unwrap()).unwrap();
+    let web = node(&g, RUNNING);
     assert_eq!(
         (web.text("name"), web.text("image"), web.text("health")),
         (Some("web"), Some("nginx"), Some("healthy"))
@@ -107,10 +182,10 @@ fn containers_volumes_and_their_backing_filesystems_join_the_graph() {
         (Some(2.0), Some(&Attr::UInt(4321)))
     );
     assert_eq!(
-        web.metric("network_rx_bytes_per_second").copied(),
+        rates(web).0,
         Some(Metric::unavailable(Unavailable::Pending))
     );
-    let exited = g.node(&container_id(EXITED).unwrap()).unwrap();
+    let exited = node(&g, EXITED);
     assert_eq!(
         (exited.text("health"), exited.attr("init_pid")),
         (None, None)
@@ -146,26 +221,207 @@ fn containers_volumes_and_their_backing_filesystems_join_the_graph() {
         .find(|e| e.key.target == pg)
         .unwrap();
     assert_eq!(ro.attr("read_write"), Some(&Attr::Bool(false)));
-    // Inspection is cached while running; rates from the second sample.
+    // Inspection is kept while the container runs; rates from the second sample.
     let inspected = *api.inspections.lock().unwrap();
-    fs.file(
-        "/proc/4321/net/dev",
-        "h1\nh2\n  eth0: 3000 1 0 0 0 0 0 0 2500 1 0 0 0 0 0 0\n",
-    );
+    init(&fs, 4321, 10, RUNNING, "4026532001", 3000, 2500);
     let (g, _) = sample(&mut c, 3);
     assert_eq!(
         *api.inspections.lock().unwrap(),
         inspected + 1,
         "only the refused one again"
     );
-    let web = g.node(&container_id(RUNNING).unwrap()).unwrap();
+    assert_eq!(
+        rates(node(&g, RUNNING)),
+        (Some(Metric::f64(1000.0)), Some(Metric::f64(250.0)))
+    );
+}
+
+#[test]
+fn a_stopped_container_keeps_no_health_or_init_process() {
+    let (fs, api, mut c) = machine();
+    init(&fs, 100, 5, RUNNING, "4026532001", 0, 0);
+    api.answer(RUNNING, 100, Some("healthy"), 1);
+    api.running(&[RUNNING]);
+    let mut g = SystemGraph::default();
+    into(&mut g, &mut c, 1);
+    assert_eq!(node(&g, RUNNING).text("health"), Some("healthy"));
+    *api.list.lock().unwrap() = json!([container(RUNNING, "exited", json!([]))]);
+    into(&mut g, &mut c, 3);
+    let n = node(&g, RUNNING);
+    assert_eq!(n.text("state"), Some("exited"));
     assert_eq!(
         (
-            web.f64("network_rx_bytes_per_second"),
-            web.f64("network_tx_bytes_per_second")
+            n.text("health"),
+            n.attr("init_pid"),
+            n.metric("restarts_total")
         ),
-        (Some(1000.0), Some(250.0))
+        (None, None, None)
     );
+    assert_eq!(rates(n), (None, None));
+}
+
+#[test]
+fn a_restart_nobody_saw_stop_is_noticed_by_its_init_process() {
+    let (fs, api, mut c) = machine();
+    init(&fs, 100, 5, RUNNING, "4026532001", 0, 0);
+    api.answer(RUNNING, 100, Some("healthy"), 1);
+    api.running(&[RUNNING]);
+    let mut g = SystemGraph::default();
+    into(&mut g, &mut c, 1);
+    // Restarted between samples: the old init process is gone, a new one runs.
+    fs.remove("/proc/100");
+    init(&fs, 200, 900, RUNNING, "4026532009", 0, 0);
+    api.answer(RUNNING, 200, Some("starting"), 2);
+    into(&mut g, &mut c, 3);
+    let n = node(&g, RUNNING);
+    assert_eq!(
+        (
+            n.attr("init_pid"),
+            n.text("health"),
+            n.f64("restarts_total")
+        ),
+        (Some(&Attr::UInt(200)), Some("starting"), Some(2.0))
+    );
+    // Restarted again, and its new init process got the old PID back.
+    fs.remove("/proc/200");
+    init(&fs, 100, 1800, RUNNING, "4026532010", 0, 0);
+    api.answer(RUNNING, 100, Some("starting"), 3);
+    into(&mut g, &mut c, 5);
+    assert_eq!(node(&g, RUNNING).f64("restarts_total"), Some(3.0));
+}
+
+#[test]
+fn a_running_containers_inspection_is_refreshed() {
+    let (fs, api, mut c) = machine();
+    init(&fs, 100, 5, RUNNING, "4026532001", 0, 0);
+    api.answer(RUNNING, 100, Some("starting"), 0);
+    api.running(&[RUNNING]);
+    let mut g = SystemGraph::default();
+    into(&mut g, &mut c, 1);
+    api.answer(RUNNING, 100, Some("healthy"), 0);
+    into(&mut g, &mut c, 3);
+    assert_eq!(node(&g, RUNNING).text("health"), Some("starting"));
+    into(&mut g, &mut c, 1 + REINSPECT.as_secs());
+    assert_eq!(node(&g, RUNNING).text("health"), Some("healthy"));
+}
+
+#[test]
+fn an_init_process_outside_the_containers_cgroup_is_not_trusted() {
+    let (fs, api, mut c) = machine();
+    init(&fs, 100, 5, RUNNING, "4026532001", 0, 0);
+    // The daemon names a PID that, by now, is some other process.
+    fs.file("/proc/100/cgroup", "0::/user.slice/session-1.scope\n");
+    api.answer(RUNNING, 100, Some("healthy"), 0);
+    api.running(&[RUNNING]);
+    let (g, degraded) = sample(&mut c, 1);
+    let n = node(&g, RUNNING);
+    assert_eq!(
+        (n.attr("init_pid"), n.text("health")),
+        (None, Some("healthy"))
+    );
+    let unknown = Some(Metric::unavailable(Unavailable::NotMeasurable));
+    assert_eq!(rates(n), (unknown, unknown));
+    assert_eq!(
+        degraded.as_deref(),
+        Some("init process of 111111111111 is not in the container")
+    );
+}
+
+#[test]
+fn shared_and_host_network_namespaces_carry_their_own_traffic() {
+    let (fs, api, mut c) = machine();
+    const A: &str = RUNNING;
+    const B: &str = NEVER_RESTARTED;
+    const HOSTNET: &str = EXITED;
+    const SOLO: &str = BROKEN;
+    // A and B share a namespace (B joined A's network), HOSTNET uses rtop's own.
+    for (id, pid, ns) in [
+        (A, 10, "4026532100"),
+        (B, 11, "4026532100"),
+        (HOSTNET, 12, HOST_NET),
+        (SOLO, 13, "4026532200"),
+    ] {
+        init(&fs, pid, 7, id, ns, 1000, 1000);
+        api.answer(id, pid, None, 0);
+    }
+    api.running(&[A, B, HOSTNET, SOLO]);
+    let mut g = SystemGraph::default();
+    into(&mut g, &mut c, 1);
+    for (pid, ns) in [
+        (10, "4026532100"),
+        (11, "4026532100"),
+        (12, HOST_NET),
+        (13, "4026532200"),
+    ] {
+        let id = [A, B, HOSTNET, SOLO][pid as usize - 10];
+        init(&fs, pid, 7, id, ns, 3000, 1500);
+    }
+    into(&mut g, &mut c, 3);
+    let shared = EntityId::new(EntityKind::NetNamespace, "4026532100");
+    let solo = EntityId::new(EntityKind::NetNamespace, "4026532200");
+    let host = EntityId::new(EntityKind::NetNamespace, HOST_NET);
+    let member = |c: &str| {
+        let from = container_id(c).unwrap();
+        g.edges_of(EdgeKind::MemberOf)
+            .find(|e| e.key.source == from)
+            .map(|e| (e.key.target.clone(), e.evidence))
+    };
+    assert_eq!(member(A), Some((shared.clone(), Evidence::KernelConfirmed)));
+    assert_eq!(member(B), Some((shared.clone(), Evidence::KernelConfirmed)));
+    assert_eq!(member(HOSTNET).map(|m| m.0), Some(host.clone()));
+    // The namespace's traffic is the namespace's, counted once.
+    let measured = (Some(Metric::f64(1000.0)), Some(Metric::f64(250.0)));
+    assert_eq!(rates(g.node(&shared).unwrap()), measured);
+    assert_eq!(rates(g.node(&solo).unwrap()), measured);
+    // A container alone in its namespace has that traffic; a shared one, or the
+    // host's, is no single container's.
+    assert_eq!(rates(node(&g, SOLO)), measured);
+    let unknown = Some(Metric::unavailable(Unavailable::NotMeasurable));
+    for c in [A, B, HOSTNET] {
+        assert_eq!(rates(node(&g, c)), (unknown, unknown), "{c}");
+    }
+    // The host's own traffic is the network collector's: no rates here.
+    assert_eq!(rates(g.node(&host).unwrap()), (None, None));
+    assert_eq!(
+        g.node(&shared).unwrap().attr("containers"),
+        Some(&Attr::UInt(2))
+    );
+}
+
+#[test]
+fn inspections_per_sample_are_bounded_and_the_rest_follow() {
+    let (fs, api, mut c) = machine();
+    let ids: Vec<String> = (0..20).map(|i| format!("{i:064x}")).collect();
+    for (i, id) in ids.iter().enumerate() {
+        let pid = 1000 + i as u32;
+        init(&fs, pid, 5, id, "4026532001", 0, 0);
+        api.answer(id, pid, Some("healthy"), 0);
+    }
+    api.running(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut g = SystemGraph::default();
+    let healthy = |g: &SystemGraph| {
+        g.nodes_of(EntityKind::Container)
+            .filter(|n| n.text("health").is_some())
+            .count()
+    };
+    let deferred = into(&mut g, &mut c, 1);
+    assert_eq!(healthy(&g), MAX_INSPECTIONS);
+    assert_eq!(
+        deferred,
+        Some(format!(
+            "{} container inspections deferred",
+            20 - MAX_INSPECTIONS
+        ))
+    );
+    // Every container is listed meanwhile, inspected or not.
+    assert_eq!(g.nodes_of(EntityKind::Container).count(), 20);
+    let mut secs = 1;
+    while healthy(&g) < 20 {
+        secs += 2;
+        into(&mut g, &mut c, secs);
+        assert!(secs < 20, "inspections never finish");
+    }
+    assert_eq!(*api.inspections.lock().unwrap(), 20);
 }
 
 #[test]

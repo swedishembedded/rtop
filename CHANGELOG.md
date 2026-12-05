@@ -10,6 +10,20 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Fixed
 
+- A Docker container that stopped kept its health and init process, and
+  one that restarted between two samples kept its old health, restart
+  count and init process for as long as it ran. Running containers are
+  re-inspected every 10 seconds and at once when their init process
+  changes, and what a container no longer reports disappears.
+- The PID the Docker daemon names is trusted only when the kernel places
+  that process in the container's cgroup, and is pinned by its start time,
+  so a reused PID never lends a container another process's traffic.
+- Containers sharing a network namespace, or the host's, each showed the
+  whole namespace's traffic. Traffic is now counted once, on the
+  `net_namespace` its containers are `member_of`, and credited to a
+  container only when the namespace is its own.
+- A large number of new containers could hold the Docker collector past
+  its deadline; at most eight are inspected per sample and the rest follow.
 - Without netlink, Unix sockets whose inode has fewer than five digits
   were missing: the kernel pads the column, and the padding was read as
   part of the path.

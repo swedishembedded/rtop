@@ -14,41 +14,37 @@
 //! the volume's own usage: exclusive per-volume usage is not cheaply
 //! measurable and is reported as such.
 
-use std::collections::HashMap;
 use std::time::Duration;
 
-use rtop_core::counter::{CounterWidth, RateTracker};
+use rtop_core::counter::RateTracker;
 use rtop_core::{
-    CollectorId, ContainerIdentity, ContainerRuntime, EdgeKind, EngineScope, EntityId, EntityKind,
-    Metric, NodeUpdate, Scope, Timestamp, Unavailable,
+    CollectorId, ContainerIdentity, ContainerRuntime, EdgeKind, EdgeUpdate, EngineScope, EntityId,
+    EntityKind, Evidence, Metric, NodeUpdate, Scope, Unavailable,
 };
-use rtop_linux::fs::KernelFsExt;
-use rtop_linux::parse::net;
 use serde_json::Value;
 
-use crate::{Collector, CollectorError, Descriptor, Env, Isolation, SMALL, Sample, SampleContext};
+use crate::{Collector, CollectorError, Descriptor, Env, Isolation, Sample, SampleContext};
 
 mod api;
+mod inspect;
+mod netns;
 mod volumes;
 
 pub use api::{DockerApi, UnixSocketApi, parse_http_json};
+use inspect::{Init, Inspection, Inspections};
+#[cfg(test)]
+use inspect::{MAX_INSPECTIONS, REINSPECT};
+use netns::{Namespaces, namespace_id, namespace_of};
 use volumes::{host_mounts, volume};
 
 pub const ID: CollectorId = CollectorId("docker");
-
-#[derive(Debug, Clone)]
-struct Inspected {
-    pid: Option<u32>,
-    health: Option<String>,
-    restarts: Option<u64>,
-}
 
 #[derive(Debug)]
 pub struct DockerCollector {
     env: Env,
     api: Option<Box<dyn DockerApi>>,
-    inspected: HashMap<String, Inspected>,
-    rates: RateTracker<(String, bool)>,
+    inspections: Inspections,
+    rates: RateTracker<(u64, bool)>,
 }
 
 impl DockerCollector {
@@ -60,17 +56,15 @@ impl DockerCollector {
         DockerCollector {
             env,
             api,
-            inspected: HashMap::new(),
+            inspections: Inspections::default(),
             rates: RateTracker::new(),
         }
     }
 
     pub fn with_api(env: Env, api: Box<dyn DockerApi>) -> Self {
         DockerCollector {
-            env,
             api: Some(api),
-            inspected: HashMap::new(),
-            rates: RateTracker::new(),
+            ..DockerCollector::new(env)
         }
     }
 }
@@ -103,130 +97,118 @@ impl Collector for DockerCollector {
             CollectorError::new(Unavailable::Unsupported, "no Docker socket configured")
         })?;
         let list = api.get("/containers/json?all=1")?;
-        let containers = list.as_array().ok_or_else(|| {
-            CollectorError::new(Unavailable::InvalidData, "container list is not an array")
-        })?;
-        let host_mounts = host_mounts(self.env.fs.as_ref());
+        let containers: Vec<(&str, EntityId, &Value)> = list
+            .as_array()
+            .ok_or_else(|| {
+                CollectorError::new(Unavailable::InvalidData, "container list is not an array")
+            })?
+            .iter()
+            .filter_map(|c| s(c, "Id").and_then(|i| Some((i, container_id(i)?, c))))
+            .collect();
+        let fs = self.env.fs.as_ref();
+        let running: Vec<&str> = containers
+            .iter()
+            .filter(|(_, _, c)| s(c, "State") == Some("running"))
+            .map(|(full_id, _, _)| *full_id)
+            .collect();
+        let short = self
+            .inspections
+            .refresh(api.as_ref(), fs, &running, ctx.now);
+        // The namespace of each verified init process, and who shares it.
+        let mut namespaces = Namespaces::new(fs);
+        let inode_of = |i: &Inspection| match i.init {
+            Init::Verified(p) => namespace_of(fs, &p.pid.to_string()).map(|ns| (ns, p.pid)),
+            Init::None | Init::Unverified => None,
+        };
+        let inodes: Vec<Option<u64>> = containers
+            .iter()
+            .map(|(full_id, _, c)| {
+                let running = s(c, "State") == Some("running");
+                let i = self.inspections.get(full_id).filter(|_| running)?;
+                let (ns, pid) = inode_of(i)?;
+                namespaces.join(ns, pid);
+                Some(ns)
+            })
+            .collect();
+        self.rates.begin();
+        namespaces.measure(fs, &mut self.rates, ctx.now);
+        self.rates.sweep();
+
+        let host_mounts = host_mounts(fs);
         let mut patch = ctx
             .patch(ID)
             .complete(Scope::Nodes(EntityKind::Container))
             .complete(Scope::Nodes(EntityKind::Volume))
+            .complete(Scope::Nodes(EntityKind::NetNamespace))
             .complete(Scope::Edges(EdgeKind::Mounts))
-            .complete(Scope::Edges(EdgeKind::BackedBy));
-        let mut degraded = Vec::new();
-        let mut live = Vec::new();
-        self.rates.begin();
-        for c in containers {
-            let Some((full_id, id)) = s(c, "Id").and_then(|i| Some((i, container_id(i)?))) else {
-                continue;
-            };
-            live.push(full_id.to_owned());
-            let state = s(c, "State").unwrap_or("unknown");
-            // Inspect a running container once; forget one that stopped.
-            if state != "running" {
-                self.inspected.remove(full_id);
-            } else if !self.inspected.contains_key(full_id) {
-                match inspect(api.as_ref(), full_id) {
-                    Ok(i) => _ = self.inspected.insert(full_id.to_owned(), i),
-                    Err(e) => degraded.push(e.detail),
-                }
-            }
-            let name = c
-                .get("Names")
-                .and_then(|n| n.get(0))
-                .and_then(Value::as_str)
-                .unwrap_or(full_id)
-                .trim_start_matches('/');
-            let mut n = NodeUpdate::new(EntityKind::Container, id.clone())
-                .text("name", name)
-                .text("image", s(c, "Image").unwrap_or(""))
-                .attr("state", state)
-                .text("status", s(c, "Status").unwrap_or(""))
-                .attr("runtime", "docker")
-                .attr("container_id", full_id.to_owned());
-            if let Some(info) = self.inspected.get(full_id) {
-                let traffic = info.pid.and_then(|pid| {
-                    self.env
-                        .fs
-                        .read_string(&format!("/proc/{pid}/net/dev"), SMALL)
-                        .ok()
-                });
-                n = described(n, info, traffic, &mut self.rates, full_id, ctx.now);
+            .complete(Scope::Edges(EdgeKind::BackedBy))
+            .complete(Scope::Edges(EdgeKind::MemberOf));
+        for ((full_id, id, c), inode) in containers.iter().zip(inodes) {
+            let mut n = listed(id, full_id, c);
+            if let Some(i) = self.inspections.get(full_id) {
+                n = inspected(n, i);
+                namespaces.credit(&mut n, inode);
             }
             patch.node(n);
+            if let Some(ns) = inode {
+                patch.edge(EdgeUpdate::new(
+                    EdgeKind::MemberOf,
+                    id.clone(),
+                    namespace_id(ns),
+                    Evidence::KernelConfirmed,
+                ));
+            }
             for m in c
                 .get("Mounts")
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
             {
-                volume(&mut patch, &id, m, &host_mounts);
+                volume(&mut patch, id, m, &host_mounts);
             }
         }
-        self.rates.sweep();
-        self.inspected.retain(|k, _| live.contains(k));
+        namespaces.nodes().for_each(|n| patch.node(n));
+        let mut degraded = short.errors;
+        if short.deferred > 0 {
+            degraded.push(format!("{} container inspections deferred", short.deferred));
+        }
         let degraded = (!degraded.is_empty()).then(|| degraded.join("; "));
         Ok(Sample { patch, degraded })
     }
 }
 
-/// What the Engine API says about a running container.
-fn inspect(api: &dyn DockerApi, full_id: &str) -> Result<Inspected, CollectorError> {
-    let i = api.get(&format!("/containers/{full_id}/json"))?;
-    let st = i.get("State");
-    Ok(Inspected {
-        pid: st
-            .and_then(|s| s.get("Pid"))
-            .and_then(Value::as_u64)
-            .and_then(|p| u32::try_from(p).ok())
-            .filter(|p| *p > 0),
-        health: st
-            .and_then(|s| s.get("Health"))
-            .and_then(|h| s_owned(h, "Status")),
-        restarts: i.get("RestartCount").and_then(Value::as_u64),
-    })
+/// What the container list says about a container. Authoritative: what is
+/// not said again (health, init process of a container that stopped) no
+/// longer applies.
+fn listed(id: &EntityId, full_id: &str, c: &Value) -> NodeUpdate {
+    let name = c
+        .get("Names")
+        .and_then(|n| n.get(0))
+        .and_then(Value::as_str)
+        .unwrap_or(full_id)
+        .trim_start_matches('/');
+    NodeUpdate::new(EntityKind::Container, id.clone())
+        .authoritative()
+        .text("name", name)
+        .text("image", s(c, "Image").unwrap_or(""))
+        .text("state", s(c, "State").unwrap_or("unknown"))
+        .text("status", s(c, "Status").unwrap_or(""))
+        .attr("runtime", "docker")
+        .attr("container_id", full_id.to_owned())
 }
 
-/// A container node with what its inspection gave: health, restarts, and
-/// the traffic of its own network namespace (`/proc/<init pid>/net/dev`
-/// in `traffic`, loopback excluded).
-fn described(
-    mut n: NodeUpdate,
-    info: &Inspected,
-    traffic: Option<String>,
-    rates: &mut RateTracker<(String, bool)>,
-    full_id: &str,
-    now: Timestamp,
-) -> NodeUpdate {
-    if let Some(h) = &info.health {
-        n = n.text("health", h);
+/// Adds what the inspection of a running container gave.
+fn inspected(mut n: NodeUpdate, i: &Inspection) -> NodeUpdate {
+    if let Some(h) = &i.health {
+        n.push_text("health", h);
     }
-    if let Some(r) = info.restarts {
+    if let Some(r) = i.restarts {
         n.push_metric("restarts_total", Metric::u64(r));
     }
-    let Some(pid) = info.pid else {
-        return n;
-    };
-    if let Some(dev) = traffic {
-        let (rx, tx) = net::net_dev(&dev)
-            .iter()
-            .filter(|d| d.name != "lo")
-            .fold((0u64, 0u64), |a, d| (a.0 + d.rx_bytes, a.1 + d.tx_bytes));
-        for (key, v, sent) in [
-            ("network_rx_bytes_per_second", rx, false),
-            ("network_tx_bytes_per_second", tx, true),
-        ] {
-            n.push_metric(
-                key,
-                rates.metric((full_id.to_owned(), sent), v, now, CounterWidth::Bits64),
-            );
-        }
+    if let Init::Verified(p) = i.init {
+        n.push_attr("init_pid", p.pid);
     }
-    n.attr("init_pid", pid)
-}
-
-fn s_owned(v: &Value, k: &str) -> Option<String> {
-    s(v, k).map(str::to_owned)
+    n
 }
 
 #[cfg(test)]

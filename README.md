@@ -174,7 +174,10 @@ full detail (see [Slurm jobs and GPU clusters](#slurm-jobs-and-gpu-clusters)).
 
 **Containers and services** (`6`). cgroup v2 accounting joined with Docker
 metadata. `WORKSET` values carry `~` because they are estimates; an unlimited
-memory limit is `N/A`, not `0`.
+memory limit is `N/A`, not `0`. A container's traffic is its network
+namespace's: containers that share one, or use the host's, show it as not
+measurable rather than each claiming all of it, and the namespace itself is
+an entity they are `member_of`.
 
 ![Containers and systemd services](docs/screenshots/containers.webp)
 
@@ -732,6 +735,12 @@ built, checked and installed.
   nftables rules and their `counter` expressions but never adds counters or
   enables tracing; rules without a counter show `N/A`. Reading the ruleset
   needs `CAP_NET_ADMIN`. Legacy iptables counters are not read.
+- **Docker health, restarts and init process are re-read every 10 seconds**,
+  and at once when the container's init process changes; at most eight
+  inspections run per sample, so on a host with many new containers some
+  show their health a few samples later (the collector says how many are
+  deferred). An init process the kernel does not place in the container's
+  cgroup is not trusted.
 - **Exclusive Docker volume usage is reported as not measurable.** rtop shows
   the capacity of the backing filesystem and does not present it as the
   volume's own usage.

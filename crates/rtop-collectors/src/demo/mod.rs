@@ -22,16 +22,18 @@ use rtop_linux::KernelError;
 use rtop_linux::fs::FsUsage;
 use rtop_linux::memfs::MemoryKernelFs;
 use rtop_linux::sockdiag::{InetProto, InetSocket, SockDiag, TcpCounters, UnixSocket};
-use serde_json::{Value, json};
 
-use crate::docker::{DockerApi, DockerCollector};
-use crate::{Collector, CollectorError, Env, Subscriptions};
+use crate::docker::DockerCollector;
+use crate::{Collector, Env, Subscriptions};
 
 mod accel;
 mod clock;
 mod cluster;
+mod docker;
 mod dynamic;
 mod fixed;
+
+pub use docker::DemoDocker;
 
 pub use accel::DemoNvidia;
 
@@ -440,80 +442,6 @@ impl rtop_linux::disk_health::DiskHealthSource for DemoDiskHealth {
     }
 }
 
-/// Docker Engine API answers for the demo containers.
-#[derive(Debug)]
-pub struct DemoDocker;
-
-impl DockerApi for DemoDocker {
-    fn get(&self, path: &str) -> Result<Value, CollectorError> {
-        let containers = [
-            (
-                DOCKER_PG,
-                "postgres-db",
-                "postgres:17",
-                1230,
-                vec![
-                    (
-                        "volume",
-                        "db-data",
-                        "/var/lib/docker/volumes/db-data/_data",
-                        "/var/lib/postgresql/data",
-                    ),
-                    ("bind", "", "/srv/backup", "/backup"),
-                ],
-                Some("healthy"),
-            ),
-            (
-                DOCKER_REDIS,
-                "redis-cache",
-                "redis:7-alpine",
-                1320,
-                vec![(
-                    "volume",
-                    "redis-data",
-                    "/var/lib/docker/volumes/redis-data/_data",
-                    "/data",
-                )],
-                None,
-            ),
-            (
-                DOCKER_API,
-                "api",
-                "example/api:1.4.2",
-                1420,
-                vec![("tmpfs", "", "", "/tmp")],
-                Some("healthy"),
-            ),
-        ];
-        if path.starts_with("/containers/json") {
-            return Ok(Value::Array(
-                containers
-                    .iter()
-                    .map(|(id, name, image, _, mounts, _)| {
-                        json!({
-                            "Id": id, "Names": [format!("/{name}")], "Image": image, "State": "running", "Status": "Up 3 hours",
-                            "Mounts": mounts.iter().map(|(ty, n, src, dst)| json!({"Type": ty, "Name": n, "Source": src, "Destination": dst, "RW": true})).collect::<Vec<_>>()
-                        })
-                    })
-                    .collect(),
-            ));
-        }
-        for (id, _, _, pid, _, health) in &containers {
-            if path == format!("/containers/{id}/json") {
-                let mut state = json!({"Pid": pid, "Status": "running"});
-                if let Some(h) = health {
-                    state["Health"] = json!({"Status": h});
-                }
-                return Ok(json!({"State": state, "RestartCount": 0}));
-            }
-        }
-        Err(CollectorError::new(
-            rtop_core::Unavailable::Unsupported,
-            format!("demo docker: {path}"),
-        ))
-    }
-}
-
 impl Default for DemoMachine {
     fn default() -> Self {
         Self::new()
@@ -777,10 +705,11 @@ fn write_process_detail(fs: &MemoryKernelFs, p: &Proc, start: u64) {
         ("user", 4026531837),
         ("uts", 4026531838),
     ] {
-        let inode = if p.cgroup.contains("docker-") && ns != "user" {
-            inode + 1000
-        } else {
-            inode
+        // Every container has namespaces of its own (all but the user one).
+        let container = p.cgroup.split("docker-").nth(1).filter(|_| ns != "user");
+        let inode = match container.and_then(|id| u64::from_str_radix(id.get(..3)?, 16).ok()) {
+            Some(n) => inode + 1000 + n,
+            None => inode,
         };
         fs.link(&format!("{base}/ns/{ns}"), &format!("{ns}:[{inode}]"));
     }

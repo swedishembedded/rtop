@@ -65,12 +65,12 @@ panics = 20
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9019
-decisions = 354
-conditions = 415
-cyclomatic = 1207
-cognitive = 1012
-duplicate_tokens = 788
+lines = 9207
+decisions = 358
+conditions = 419
+cyclomatic = 1233
+cognitive = 1021
+duplicate_tokens = 722
 panics = 99
 unsafe_blocks = 0
 
@@ -281,9 +281,9 @@ params = 1
 [[allow.function]]
 id = "rtop_collectors::demo::write_process_detail"
 cyclomatic = 12
-cognitive = 19
+cognitive = 17
 nesting = 2
-statements = 32
+statements = 31
 conditions = 2
 params = 3
 

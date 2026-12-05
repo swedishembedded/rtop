@@ -12,15 +12,8 @@ implements it.
 
 ## WP01: identities and reconciliation (breaking: next major release)
 
-- The Docker collector marks its container observations authoritative
-  (the graph supports it), so health and init_pid of a stopped container
-  disappear.
-- Docker re-inspects running containers on an interval and when their
-  start time, state or status changes, not once per run.
-- Container network counters come from the verified init process (PID and
-  start time) and are keyed by network namespace: shared namespaces and host
-  networking are attributed to the namespace, not to one container.
-- `runtime_reported` evidence for relationships only the daemon claims.
+- `runtime_reported` evidence for relationships only the daemon claims
+  (container mounts and volumes today say `kernel_confirmed`).
 
 ## WP02: Docker transport in rtop-linux
 
