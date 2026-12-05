@@ -489,3 +489,106 @@ fn one_volume_mounted_twice_is_two_mounts() {
     let ro = g.node(&mounts::mount_id(&id, "/backup")).unwrap();
     assert_eq!(ro.attr("read_write"), Some(&Attr::Bool(false)));
 }
+
+#[test]
+fn compose_projects_images_networks_and_ports_come_from_the_list() {
+    let (_, api, mut c) = machine();
+    let image = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11";
+    let net = "cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33";
+    let composed = |id: &str, service: &str, ip: &str| {
+        let mut c = container(id, "exited", json!([]));
+        c["Labels"] = json!({"com.docker.compose.project": "shop", "com.docker.compose.service": service,
+                             "com.docker.compose.project.working_dir": "/never/trusted"});
+        c["ImageID"] = json!(format!("sha256:{image}"));
+        c["NetworkSettings"] =
+            json!({"Networks": {"shop_default": {"NetworkID": net, "IPAddress": ip}}});
+        c["Ports"] = json!([{"IP": "0.0.0.0", "PrivatePort": 80, "PublicPort": 8080, "Type": "tcp"},
+                            {"PrivatePort": 9000, "Type": "udp"}]);
+        c
+    };
+    *api.list.lock().unwrap() = json!([
+        composed(RUNNING, "web", "172.18.0.2"),
+        composed(NEVER_RESTARTED, "web", "172.18.0.3"),
+        composed(BROKEN, "db", "172.18.0.4"),
+        container(EXITED, "exited", json!([])),
+    ]);
+    let (g, _) = sample(&mut c, 1);
+    let contains = |from: &EntityId| {
+        let mut to: Vec<EntityId> = g
+            .edges_of(EdgeKind::Contains)
+            .filter(|e| &e.key.source == from && e.evidence == Evidence::RuntimeReported)
+            .map(|e| e.key.target.clone())
+            .collect();
+        to.sort();
+        to
+    };
+    let project = compose::project_id("shop").unwrap();
+    let web = compose::service_id("shop", "web").unwrap();
+    let db = compose::service_id("shop", "db").unwrap();
+    assert_eq!(project.to_string(), "compose_project:docker:local:shop");
+    assert_eq!(g.node(&project).unwrap().text("name"), Some("shop"));
+    let service = g.node(&web).unwrap();
+    assert_eq!(
+        (service.text("name"), service.text("project")),
+        (Some("web"), Some("shop"))
+    );
+    let mut services = vec![db.clone(), web.clone()];
+    services.sort();
+    assert_eq!(contains(&project), services);
+    let mut replicas = vec![
+        container_id(RUNNING).unwrap(),
+        container_id(NEVER_RESTARTED).unwrap(),
+    ];
+    replicas.sort();
+    assert_eq!(contains(&web), replicas);
+    assert_eq!(contains(&db), vec![container_id(BROKEN).unwrap()]);
+    // A container outside Compose belongs to no project.
+    let plain = container_id(EXITED).unwrap();
+    assert!(
+        !g.edges_of(EdgeKind::Contains)
+            .any(|e| e.key.target == plain)
+    );
+
+    let from = container_id(RUNNING).unwrap();
+    let edge = |kind| {
+        g.edges_of(kind)
+            .find(|e| e.key.source == from && e.key.target.kind() != Some(EntityKind::NetNamespace))
+            .cloned()
+            .unwrap()
+    };
+    let of = edge(EdgeKind::InstanceOf);
+    assert_eq!(
+        (of.key.target, of.evidence),
+        (
+            inventory::image_id(image).unwrap(),
+            Evidence::RuntimeReported
+        )
+    );
+    let member = edge(EdgeKind::MemberOf);
+    assert_eq!(member.key.target, inventory::network_id(net).unwrap());
+    assert_eq!(
+        member.attr("ip_address").and_then(Attr::as_text),
+        Some("172.18.0.2")
+    );
+    assert_eq!(
+        node(&g, RUNNING).text("ports"),
+        Some("0.0.0.0:8080->80/tcp, 9000/udp")
+    );
+    // Label values that are paths are never taken up.
+    assert!(g.nodes().all(|n| {
+        n.attrs
+            .values()
+            .all(|a| a.value.as_text() != Some("/never/trusted"))
+    }));
+    // Neither are names that are not Compose names.
+    assert_eq!(compose::project_id("../etc"), None);
+    assert_eq!(compose::service_id("shop", "a b"), None);
+}
+
+#[test]
+fn a_container_without_ports_has_no_ports() {
+    let (_, api, mut c) = machine();
+    *api.list.lock().unwrap() = json!([container(EXITED, "exited", json!([]))]);
+    let (g, _) = sample(&mut c, 1);
+    assert_eq!(node(&g, EXITED).text("ports"), None);
+}

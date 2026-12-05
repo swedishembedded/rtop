@@ -97,6 +97,12 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- Compose projects and services, discovered from the canonical labels of
+  running and stopped containers: a project `contains` its services, a
+  service its containers. A container is an `instance_of` its image and a
+  `member_of` its Docker networks (with its address there), and shows its
+  published ports. Other label values, such as working directories, are
+  never taken up.
 - The Docker engine's inventory, sampled every 10 seconds apart from the
   containers: the engine (version, API, storage and cgroup driver,
   rootless, container and image counts), its images by content id with

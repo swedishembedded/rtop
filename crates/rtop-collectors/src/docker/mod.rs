@@ -27,6 +27,7 @@ use serde_json::Value;
 
 use crate::{Collector, CollectorError, Descriptor, Env, Isolation, Sample, SampleContext};
 
+pub mod compose;
 mod inspect;
 pub mod inventory;
 #[cfg(test)]
@@ -165,6 +166,9 @@ impl Collector for DockerCollector {
             .complete(Scope::Nodes(EntityKind::Container))
             .complete(Scope::Nodes(EntityKind::ContainerMount))
             .complete(Scope::Nodes(EntityKind::NetNamespace))
+            .complete(Scope::Nodes(EntityKind::ComposeProject))
+            .complete(Scope::Nodes(EntityKind::ComposeService))
+            .complete(Scope::Edges(EdgeKind::InstanceOf))
             .complete(Scope::Edges(EdgeKind::Contains))
             .complete(Scope::Edges(EdgeKind::BackedBy))
             .complete(Scope::Edges(EdgeKind::MemberOf));
@@ -175,6 +179,7 @@ impl Collector for DockerCollector {
                 namespaces.credit(&mut n, inode);
             }
             patch.node(n);
+            compose::relations(&mut patch, id, c);
             if let Some(ns) = inode {
                 patch.edge(EdgeUpdate::new(
                     EdgeKind::MemberOf,
@@ -212,14 +217,19 @@ fn listed(id: &EntityId, full_id: &str, c: &Value) -> NodeUpdate {
         .and_then(Value::as_str)
         .unwrap_or(full_id)
         .trim_start_matches('/');
-    NodeUpdate::new(EntityKind::Container, id.clone())
+    let mut n = NodeUpdate::new(EntityKind::Container, id.clone())
         .authoritative()
         .text("name", name)
         .text("image", s(c, "Image").unwrap_or(""))
         .text("state", s(c, "State").unwrap_or("unknown"))
         .text("status", s(c, "Status").unwrap_or(""))
         .attr("runtime", "docker")
-        .attr("container_id", full_id.to_owned())
+        .attr("container_id", full_id.to_owned());
+    let ports = compose::ports(c);
+    if !ports.is_empty() {
+        n.push_text("ports", &ports);
+    }
+    n
 }
 
 /// Adds what the inspection of a running container gave.

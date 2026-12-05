@@ -424,23 +424,23 @@ reason = "Container ids are runtime, engine and full id (container:docker:local:
 
 [[difference]]
 observation = "sessions/inspect.txt"
-reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room."
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image."
 
 [[difference]]
 observation = "shots/inspect-container-120x36.html"
-reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room."
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image."
 
 [[difference]]
 observation = "shots/inspect-container-160x48.html"
-reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room."
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image."
 
 [[difference]]
 observation = "shots/inspect-container-50x16.html"
-reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room."
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image."
 
 [[difference]]
 observation = "shots/inspect-container-80x24.html"
-reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room."
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image."
 
 [[difference]]
 observation = "capabilities.json"

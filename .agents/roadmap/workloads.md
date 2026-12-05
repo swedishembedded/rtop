@@ -17,12 +17,6 @@ implements it.
   and streaming reads with cancellation (with WP06): added with their first
   user.
 
-## WP03: complete inventory, remaining
-
-- From each listed container: Compose projects and services (canonical
-  labels), `instance_of` its image, `member_of` its networks with their
-  addresses, published ports.
-
 ## WP04: kernel correlation
 
 - Container metrics owned by cgroups, Docker's own by Docker (ownership
