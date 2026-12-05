@@ -60,6 +60,13 @@ interfaces covered by semantic versioning are the command-line options, the
   time without a report, and a stopped one restarts thirty seconds of
   sampling time after it started.
 
+### Added
+
+- Debian packages: `make deb` builds `dist/rtop_<version>_<arch>.deb` from
+  the static musl binary (no dependencies, any Debian or Ubuntu release),
+  `make deb/install` checks and installs it, and every release publishes
+  the amd64 and arm64 packages next to the tarballs.
+
 ## [1.4.0] - 2026-12-01
 
 ### Added

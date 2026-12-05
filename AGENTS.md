@@ -73,4 +73,5 @@ changes its status (`make generate/roadmap` regenerates the index).
 `make help` lists every target; `make hooks/install` once per clone. Before committing: `make check` and `make test`.
 Releases: `make release/patch|minor|major` bumps with bump2version, dates `CHANGELOG.md`, commits
 and tags; pushing the tag runs `.github/workflows/release.yml`, which publishes
-only when every check passes.
+the tarballs and the Debian packages only when every check passes. `make deb`
+packages the static musl build (`scripts/deb.sh`); `make deb/install` installs it.

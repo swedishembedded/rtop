@@ -4,7 +4,8 @@
 #
 # Pushing a semantic version tag (vMAJOR.MINOR.PATCH, created by
 # `make release/patch|minor|major`) runs every check and, only when all of
-# them pass, builds the binaries and publishes the GitHub release.
+# them pass, builds the binaries and the Debian packages (amd64 and arm64,
+# from the static musl builds) and publishes the GitHub release.
 
 name: Release
 run-name: >-
@@ -104,6 +105,19 @@ jobs:
           cp "target/${{ matrix.target }}/release/rtop" README.md LICENSE CHANGELOG.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           rm -r "dist/$name"
+      - name: Debian package (static musl targets)
+        if: endsWith(matrix.target, '-musl')
+        run: |
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
+          case "${{ matrix.target }}" in
+            x86_64-*) arch=amd64 ;;
+            aarch64-*)
+              arch=arm64
+              sudo apt-get install -y --no-install-recommends binutils-aarch64-linux-gnu
+              export STRIP=aarch64-linux-gnu-strip ;;
+          esac
+          scripts/deb.sh "target/${{ matrix.target }}/release/rtop" "$version" "$arch" dist
+          scripts/test-deb.sh "dist/rtop_${version}_${arch}.deb" "$version" "$arch"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: rtop-${{ matrix.target }}
@@ -124,7 +138,7 @@ jobs:
           merge-multiple: true
           path: dist
       - name: Checksums
-        run: cd dist && sha256sum rtop-*.tar.gz > SHA256SUMS && cat SHA256SUMS
+        run: cd dist && sha256sum rtop-*.tar.gz rtop_*.deb > SHA256SUMS && cat SHA256SUMS
       - name: Release notes from CHANGELOG.md
         run: |
           version=${GITHUB_REF_NAME#v}
@@ -140,6 +154,7 @@ jobs:
         with:
           files: |
             dist/*.tar.gz
+            dist/*.deb
             dist/SHA256SUMS
           body_path: notes.md
           fail_on_unmatched_files: true

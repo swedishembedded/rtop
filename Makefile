@@ -25,6 +25,15 @@ VERSION := $(shell sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
 TAG     := v$(VERSION)
 ARCH    := $(shell uname -m)
 DIST_NAME := rtop-$(VERSION)-$(ARCH)-linux
+# Debian packages carry the static musl build: no dependencies, every release.
+STATIC_TARGET ?= $(ARCH)-unknown-linux-musl
+DEB_ARCH_x86_64 := amd64
+DEB_ARCH_aarch64 := arm64
+# Recursive, so only the deb targets fail on a machine with no mapping.
+DEB_ARCH = $(or $(DEB_ARCH_$(ARCH)),$(error no Debian architecture for $(ARCH)))
+DEB = dist/rtop_$(VERSION)_$(DEB_ARCH).deb
+# Installing a package system-wide needs root; ask for it only when not root.
+SUDO := $(if $(filter 0,$(shell id -u)),,sudo)
 # Release bumps run these first; `make release/patch RELEASE_TESTS=` skips.
 RELEASE_TESTS ?= check test test/leak
 
@@ -35,7 +44,7 @@ RELEASE_TESTS ?= check test test/leak
 .PHONY: generate generate/roadmap check/roadmap all build build/debug build/release install uninstall run run/stats \
 	test test/unit test/e2e test/leak test/performance test/soak test/fuzz check check/arch check/arch/bless \
 	check/complexity verify verify/complexity verify/mcdc verify/mcdc/conformance verify/mutation verify/equivalence verify/baseline verify/bless hooks hooks/install check/fmt check/clippy check/doc check/privacy check/audit \
-	fmt shots package/dist release release/patch release/minor release/major \
+	fmt shots package/dist build/static deb deb/install deb/test release release/patch release/minor release/major \
 	_release clean help
 
 ##@ Build
@@ -53,6 +62,10 @@ build/debug:
 ## build/release - optimised release build (target/release/rtop)
 build/release:
 	$(CARGO) build --release --locked $(CARGO_FLAGS) -p rtop
+
+## build/static - static (musl) release build for STATIC_TARGET (needs `rustup target add $(STATIC_TARGET)`)
+build/static:
+	$(CARGO) build --release --locked $(CARGO_FLAGS) --target $(STATIC_TARGET) -p rtop
 
 ## install - build/release, then install rtop into PREFIX/bin (default ~/.local/bin; honours DESTDIR)
 install: build/release
@@ -225,6 +238,18 @@ package/dist: build/release
 	cd dist && sha256sum $(DIST_NAME).tar.gz > $(DIST_NAME).tar.gz.sha256
 	@echo "dist/$(DIST_NAME).tar.gz"
 
+## deb - build/static packaged as dist/rtop_VERSION_ARCH.deb (needs dpkg-deb)
+deb: build/static
+	scripts/deb.sh target/$(STATIC_TARGET)/release/rtop $(VERSION) $(DEB_ARCH) dist
+
+## deb/test - deb, then check its fields, contents and that its binary runs
+deb/test: deb
+	scripts/test-deb.sh $(DEB) $(VERSION) $(DEB_ARCH)
+
+## deb/install - deb/test, then install the package on this machine with dpkg (asks for sudo when not root)
+deb/install: deb/test
+	$(SUDO) dpkg -i $(DEB)
+
 ## release - lists the release targets; does nothing
 release:
 	@grep -E '^## release/' $(MAKEFILE_LIST) | sed 's/^## /  /'
@@ -262,7 +287,7 @@ _release:
 ## clean - remove build artefacts (target/ and dist/)
 clean:
 	$(CARGO) clean
-	rm -f dist/*.tar.gz dist/*.sha256
+	rm -f dist/*.tar.gz dist/*.sha256 dist/*.deb
 
 ## help - list every target
 help:

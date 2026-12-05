@@ -217,6 +217,19 @@ make install PREFIX=/usr DESTDIR=/tmp/pkg # staged install for packaging
 make uninstall
 ```
 
+As a Debian or Ubuntu package (amd64 or arm64), built from the fully static
+musl binary so that it depends on nothing and installs on every release:
+
+```sh
+rustup target add $(uname -m)-unknown-linux-musl   # once
+make deb                  # dist/rtop_<version>_<arch>.deb
+make deb/install          # checks the package, then installs it with dpkg (sudo when not root)
+sudo dpkg -r rtop         # removes it
+```
+
+Every GitHub release carries the same packages: `sudo apt install
+./rtop_<version>_amd64.deb`.
+
 Without `make`:
 
 ```sh
@@ -694,10 +707,13 @@ Pushing the tag starts `.github/workflows/release.yml`. It verifies that the
 tag matches the workspace version and that `CHANGELOG.md` has a section for
 it, runs every check, the full test suite and the RustSec advisory scan, and
 only when all of them pass builds x86_64 and aarch64 binaries (glibc and fully
-static musl), smoke-tests them and publishes a GitHub release with the
-tarballs, `SHA256SUMS` and the changelog section as release notes. Every push
-and pull request to `main` runs the same checks in `.github/workflows/ci.yml`,
-plus a build with the minimum supported Rust version.
+static musl), smoke-tests them, packages the musl builds as amd64 and arm64
+Debian packages (`scripts/deb.sh`, checked by `scripts/test-deb.sh`) and
+publishes a GitHub release with the tarballs, the `.deb` packages,
+`SHA256SUMS` and the changelog section as release notes. Every push and pull
+request to `main` runs the same checks in `.github/workflows/ci.yml`, plus a
+build with the minimum supported Rust version and a Debian package that is
+built, checked and installed.
 
 ## Limitations
 

@@ -46,6 +46,26 @@ jobs:
       - name: Unit, property, snapshot and end-to-end tests
         run: make test
 
+  deb:
+    name: Debian package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: x86_64-unknown-linux-musl
+      - name: Install musl tools
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build, check and install the package
+        run: make deb/install
+      - name: The installed rtop runs
+        run: |
+          /usr/bin/rtop --stats --demo --interval 200ms | head -1 | grep -q '^schema_version: 1$'
+
   performance:
     name: Performance budgets (informational on shared runners)
     runs-on: ubuntu-24.04
