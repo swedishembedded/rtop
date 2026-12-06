@@ -31,6 +31,8 @@ pub const ID: CollectorId = CollectorId("cgroups");
 const ROOT: &str = "/sys/fs/cgroup";
 const MAX_DEPTH: usize = 8;
 const MAX_GROUPS: usize = 8192;
+/// Processes linked to one workload; a group with more still counts them all.
+const MAX_MEMBERS: usize = 512;
 
 #[derive(Debug)]
 pub struct CgroupCollector {
@@ -207,6 +209,7 @@ fn container_of(path: &str) -> Option<ContainerIdentity> {
 /// The workload a group accounts for, if any: the container whose group it
 /// is (once, however many of its groups there are), or the systemd service.
 fn workload(
+    fs: &dyn KernelFs,
     patch: &mut GraphPatch,
     group: &EntityId,
     path: &str,
@@ -240,10 +243,30 @@ fn workload(
     patch.node(node);
     patch.edge(EdgeUpdate::new(
         EdgeKind::AccountedTo,
-        workload,
+        workload.clone(),
         group.clone(),
         Evidence::KernelConfirmed,
     ));
+    // Its processes, so a container leads to them (and their connections) at once.
+    let procs = fs
+        .read_string(
+            &format!("{ROOT}{}/cgroup.procs", path.trim_end_matches('/')),
+            SMALL,
+        )
+        .unwrap_or_default();
+    let mut buf = Vec::new();
+    let pids = procs.lines().filter_map(|l| l.trim().parse::<u32>().ok());
+    for p in pids
+        .take(MAX_MEMBERS)
+        .filter_map(|p| crate::identity_of(fs, p, &mut buf))
+    {
+        patch.edge(EdgeUpdate::new(
+            EdgeKind::Contains,
+            workload.clone(),
+            p.entity_id(),
+            Evidence::KernelConfirmed,
+        ));
+    }
 }
 
 impl Collector for CgroupCollector {
@@ -275,7 +298,8 @@ impl Collector for CgroupCollector {
             .complete(Scope::Nodes(EntityKind::Cgroup))
             .complete(Scope::Nodes(EntityKind::Container))
             .complete(Scope::Nodes(EntityKind::Service))
-            .complete(Scope::Edges(EdgeKind::AccountedTo));
+            .complete(Scope::Edges(EdgeKind::AccountedTo))
+            .complete(Scope::Edges(EdgeKind::Contains));
         self.rates.begin();
         let mut stack = vec![(String::from("/"), 0usize)];
         let (mut visited, mut containers) = (0usize, HashSet::new());
@@ -307,7 +331,14 @@ impl Collector for CgroupCollector {
                 n.push_metric(k, *m);
             }
             patch.node(n);
-            workload(&mut patch, &id, &path, &metrics, &mut containers);
+            workload(
+                self.env.fs.as_ref(),
+                &mut patch,
+                &id,
+                &path,
+                &metrics,
+                &mut containers,
+            );
         }
         self.rates.sweep();
         let degraded = (visited >= MAX_GROUPS)
@@ -427,6 +458,52 @@ mod tests {
         );
         let shown = g.node(&crate::docker::container_id(&a).unwrap()).unwrap();
         assert_eq!(shown.label(), "abababababab");
+    }
+
+    #[test]
+    fn a_workload_contains_the_processes_of_its_group() {
+        let fs = unified();
+        let id = "ab".repeat(32);
+        let stat = |pid: u32, start: u64| {
+            format!(
+                "{pid} (p) S 1 {pid} {pid} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 {start} 1000 10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n"
+            )
+        };
+        fs.file(
+            &format!("{ROOT}/system.slice/docker-{id}.scope/cgroup.procs"),
+            "10\n11\n99\n",
+        );
+        fs.file(
+            &format!("{ROOT}/system.slice/sshd.service/cgroup.procs"),
+            "12\n",
+        );
+        for (pid, start) in [(10, 5), (11, 6), (12, 7)] {
+            fs.file(&format!("/proc/{pid}/stat"), stat(pid, start));
+        }
+        let (g, _) = sample(&mut collector(fs), 1).unwrap();
+        let contained = |from: &EntityId| {
+            let mut to: Vec<(String, Evidence)> = g
+                .edges_of(EdgeKind::Contains)
+                .filter(|e| &e.key.source == from)
+                .map(|e| (e.key.target.to_string(), e.evidence))
+                .collect();
+            to.sort();
+            to
+        };
+        let container = crate::docker::container_id(&id).unwrap();
+        // 99 has gone: no process, no edge.
+        assert_eq!(
+            contained(&container),
+            [
+                ("process:10:5".to_owned(), Evidence::KernelConfirmed),
+                ("process:11:6".to_owned(), Evidence::KernelConfirmed)
+            ]
+        );
+        let sshd = EntityId::new(EntityKind::Service, "sshd.service");
+        assert_eq!(
+            contained(&sshd),
+            [("process:12:7".to_owned(), Evidence::KernelConfirmed)]
+        );
     }
 
     #[test]

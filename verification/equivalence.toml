@@ -412,35 +412,35 @@ reason = "A summary block is as tall as its lines wrapped at its text width: a l
 
 [[difference]]
 observation = "stats.json"
-reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2. Container traffic belongs to its network namespace (net_namespace nodes, member_of edges), and each demo container has namespaces of its own. A container's mounts are runtime_reported: the daemon says so. Mounts are container_mount entities backed by volumes or host filesystems, and the engine, images, every volume and networks are inventoried."
+reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2. Container traffic belongs to its network namespace (net_namespace nodes, member_of edges), and each demo container has namespaces of its own. A container's mounts are runtime_reported: the daemon says so. Mounts are container_mount entities backed by volumes or host filesystems, and the engine, images, every volume and networks are inventoried. A container and a service contain the processes of their cgroup."
 
 [[difference]]
 observation = "stats.yaml"
-reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2. Container traffic belongs to its network namespace (net_namespace nodes, member_of edges), and each demo container has namespaces of its own. A container's mounts are runtime_reported: the daemon says so. Mounts are container_mount entities backed by volumes or host filesystems, and the engine, images, every volume and networks are inventoried."
+reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2. Container traffic belongs to its network namespace (net_namespace nodes, member_of edges), and each demo container has namespaces of its own. A container's mounts are runtime_reported: the daemon says so. Mounts are container_mount entities backed by volumes or host filesystems, and the engine, images, every volume and networks are inventoried. A container and a service contain the processes of their cgroup."
 
 [[difference]]
 observation = "strict.yaml"
-reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2. Container traffic belongs to its network namespace (net_namespace nodes, member_of edges), and each demo container has namespaces of its own. A container's mounts are runtime_reported: the daemon says so. Mounts are container_mount entities backed by volumes or host filesystems, and the engine, images, every volume and networks are inventoried."
+reason = "Container ids are runtime, engine and full id (container:docker:local:<64 digits>), never a 12-digit prefix: the document is schema_version 2. Container traffic belongs to its network namespace (net_namespace nodes, member_of edges), and each demo container has namespaces of its own. A container's mounts are runtime_reported: the daemon says so. Mounts are container_mount entities backed by volumes or host filesystems, and the engine, images, every volume and networks are inventoried. A container and a service contain the processes of their cgroup."
 
 [[difference]]
 observation = "sessions/inspect.txt"
-reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image."
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image. A container and a service contain the processes of their cgroup."
 
 [[difference]]
 observation = "shots/inspect-container-120x36.html"
-reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image."
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image. A container and a service contain the processes of their cgroup."
 
 [[difference]]
 observation = "shots/inspect-container-160x48.html"
-reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image."
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image. A container and a service contain the processes of their cgroup."
 
 [[difference]]
 observation = "shots/inspect-container-50x16.html"
-reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image."
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image. A container and a service contain the processes of their cgroup."
 
 [[difference]]
 observation = "shots/inspect-container-80x24.html"
-reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image."
+reason = "The inspected container is named by its full id (container:docker:local:<64 digits>), on a line of its own where the title leaves no room, and relates to its mounts, Compose service, network namespace, networks and image. A container and a service contain the processes of their cgroup."
 
 [[difference]]
 observation = "capabilities.json"
@@ -452,7 +452,7 @@ reason = "The documents share one schema version, 2 since container ids are runt
 
 [[difference]]
 observation = "shots/inspect-process-160x48.html"
-reason = "Each demo container has namespaces of its own, so a container process shows its container's namespace ids; member_of reads \"member of\"."
+reason = "Each demo container has namespaces of its own, so a container process shows its container's namespace ids; member_of reads \"member of\". A container and a service contain the processes of their cgroup."
 
 [[difference]]
 observation = "sessions/binding-008-overview.txt"
@@ -488,11 +488,11 @@ reason = "member_of reads \"member of\": a container is a member of its network 
 
 [[difference]]
 observation = "shots/inspect-process-120x36.html"
-reason = "member_of reads \"member of\": a container is a member of its network namespace and networks as a process is of its cgroup, so the relation no longer says cgroup."
+reason = "member_of reads \"member of\": a container is a member of its network namespace and networks as a process is of its cgroup, so the relation no longer says cgroup. A container and a service contain the processes of their cgroup."
 
 [[difference]]
 observation = "shots/inspect-process-50x16.html"
-reason = "member_of reads \"member of\": a container is a member of its network namespace and networks as a process is of its cgroup, so the relation no longer says cgroup."
+reason = "member_of reads \"member of\": a container is a member of its network namespace and networks as a process is of its cgroup, so the relation no longer says cgroup. A container and a service contain the processes of their cgroup."
 
 [[difference]]
 observation = "sessions/binding-006-overview.txt"
@@ -601,3 +601,7 @@ reason = "New screen: the Events tab of the workload view (Docker lifecycle even
 [[difference]]
 observation = "shots/containers-events-80x24.html"
 reason = "New screen: the Events tab of the workload view (Docker lifecycle events), taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/inspect-process-80x24.html"
+reason = "A container process is inside its container: the container contains the processes of its cgroup (kernel confirmed), one more relationship."

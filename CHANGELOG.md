@@ -97,6 +97,10 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- A container and a systemd service `contain` the processes of their cgroup
+  (kernel confirmed, at most 512 each), so the inspector leads from a
+  container straight to its processes and on to their sockets and peers,
+  and a process to the container or service it runs in.
 - Workload insights, each naming its evidence and subject: a container
   that reports itself unhealthy, uses 90% of its memory limit, had
   out-of-memory kills or restarted three times or more; a volume on a
