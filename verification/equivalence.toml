@@ -673,3 +673,27 @@ reason = "New screen: the memory modules tab of the memory view (EDAC controller
 [[difference]]
 observation = "shots/memory-modules-80x24.html"
 reason = "New screen: the memory modules tab of the memory view (EDAC controllers, modules and their errors), taken after the baseline's screens."
+
+[[difference]]
+observation = "sessions/binding-005-overview.txt"
+reason = "The network view's lower pane is tabbed: Interfaces shares it with the new RDMA table (InfiniBand and RoCE devices and their ports), so a tab row stands above the interfaces."
+
+[[difference]]
+observation = "sessions/binding-005-rows.txt"
+reason = "The network view's lower pane is tabbed: Interfaces shares it with the new RDMA table (InfiniBand and RoCE devices and their ports), so a tab row stands above the interfaces."
+
+[[difference]]
+observation = "shots/network-120x36.html"
+reason = "The network view's lower pane is tabbed: Interfaces shares it with the new RDMA table (InfiniBand and RoCE devices and their ports), so a tab row stands above the interfaces."
+
+[[difference]]
+observation = "shots/network-160x48.html"
+reason = "The network view's lower pane is tabbed: Interfaces shares it with the new RDMA table (InfiniBand and RoCE devices and their ports), so a tab row stands above the interfaces."
+
+[[difference]]
+observation = "shots/network-50x16.html"
+reason = "The network view's lower pane is tabbed: Interfaces shares it with the new RDMA table (InfiniBand and RoCE devices and their ports), so a tab row stands above the interfaces."
+
+[[difference]]
+observation = "shots/network-80x24.html"
+reason = "The network view's lower pane is tabbed: Interfaces shares it with the new RDMA table (InfiniBand and RoCE devices and their ports), so a tab row stands above the interfaces."

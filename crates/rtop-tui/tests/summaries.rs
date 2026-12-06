@@ -254,7 +254,9 @@ fn the_network_view_adds_a_fabric_line_only_for_fabric_hosts_and_adapts_to_width
     // The summary needs 26 rows of body.
     assert!(w.draw(120, 28).has("╭ Network "));
     assert!(!w.draw(120, 27).has("╭ Network "));
-    // Narrow: communication above, sockets and interfaces side by side below; wide: two columns.
+    // Narrow: communication, then sockets, then the interfaces under their
+    // tab row (shared with RDMA); wide: communication and sockets side by
+    // side above the tabbed interfaces.
     let rect = |s: &Shot, p| s.hits.panel_rect(p).unwrap();
     let narrow = w.draw(139, 50);
     let (c, s, i) = (
@@ -263,7 +265,8 @@ fn the_network_view_adds_a_fabric_line_only_for_fabric_hosts_and_adapts_to_width
         rect(&narrow, Panel::Interfaces),
     );
     assert_eq!(c.width, 139);
-    assert!(c.y < s.y && s.y + s.height == i.y && s.width == 139);
+    assert!(c.y < s.y && s.y + s.height + 1 == i.y && s.width == 139);
+    assert!(narrow.has(" Interfaces   RDMA "), "{}", narrow.text());
     let wide = w.draw(140, 50);
     let (c, s, i) = (
         rect(&wide, Panel::Communication),

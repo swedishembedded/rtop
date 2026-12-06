@@ -352,6 +352,21 @@ fn ux_remove_the_unused_demo_image() {
     assert!(t.wait_exit(Duration::from_secs(5)).is_some());
 }
 
+#[test]
+fn ux_rdma_ports_share_the_network_views_lower_pane() {
+    let mut t = Tui::launch(&["--demo"], 160, 48);
+    t.expect("Memory");
+    t.send("5");
+    t.expect("Interfaces");
+    // The third focus step lands on RDMA, which replaces Interfaces below.
+    t.send("lll");
+    t.expect("mlx5_0 port 1");
+    t.expect("ACTIVE");
+    t.expect("200 Gb/sec (4X HDR)");
+    t.send(":q\r");
+    assert!(t.wait_exit(Duration::from_secs(5)).is_some());
+}
+
 /// A container of this test's own, removed when dropped.
 struct DockerScratch(String);
 

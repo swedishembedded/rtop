@@ -171,6 +171,14 @@ On HPE Slingshot nodes the interfaces table adds the NICs' hardware fabric
 counters (`FABRIC ↓/↑`), which include the RDMA traffic the IP counters never
 see, and the summary shows the host's fabric total.
 
+InfiniBand and RoCE adapters appear in the RDMA tab beside the interfaces:
+each device (its firmware and the PCI function it sits on) followed by its
+ports, with their state, link layer, signalling rate, traffic and packet
+rates, and the link errors they counted (symbol errors, receive errors,
+discards, recoveries, integrity errors, overruns; times the link went down
+separately). A RoCE port leads to the network interface it runs over. GUIDs
+are never read.
+
 **Accelerators.** Every GPU, NPU and PCI accelerator, whether or not a
 driver measures it. Intel integrated GPUs report load and clocks per GT,
 engine load, throttle reasons and their share of the processor package;
@@ -453,8 +461,8 @@ include the kernel-bypass RDMA traffic the IP counters miss.
 except processes and sockets), each measurement with its status (`available`,
 `estimated`, or why there is no value, such as `permission_denied`,
 `unsupported` or `not_collected`) and meaning. `unimplemented` lists kernel
-interfaces present on the machine that rtop does not collect yet (InfiniBand,
-FPGA, CXL, devfreq, video, DMA, EDAC and others), and `collectors` says how
+interfaces present on the machine that rtop does not collect yet (FPGA, CXL,
+devfreq, video, DMA, watchdogs and others), and `collectors` says how
 each source fared. Use `--json` for JSON.
 
 ```sh
@@ -606,6 +614,7 @@ rtop --stats --strict > snapshot.yaml || echo "incomplete snapshot"
 | Network | `/proc/net/dev`, `/proc/net/snmp`, Slingshot CXI telemetry | Interface rates, errors, drops; TCP and UDP protocol counters; fabric traffic including RDMA |
 | Sockets | netlink `sock_diag`, `/proc/PID/fd` | Owners, Unix peers, `tcp_info` byte counters, RTT, retransmits |
 | Containers, services | cgroup v2 | CPU, throttling, memory, working-set estimate, PIDs, I/O |
+| RDMA | `/sys/class/infiniband` (stable sysfs ABI) | Devices, port state, link layer and rate, traffic and packet rates (a saturated 32-bit counter reads as not measurable), link error totals, PCI function and RoCE interface |
 | PCI | `/sys/bus/pci/devices` | Every function: class, vendor, driver, NUMA node, IOMMU group, link speed and lanes against their maximum, AER errors, bridge topology |
 | Docker | Engine API over its Unix socket | Names, images, health, restarts, mounts; the engine, its images, every volume and its networks (every 10 s) |
 | Sensors and power | hwmon, thermal zones, RAPL, power supplies | Temperatures, fans, package power, battery energy and health |

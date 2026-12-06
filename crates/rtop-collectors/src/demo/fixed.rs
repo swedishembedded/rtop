@@ -252,7 +252,7 @@ type Function = (
 /// other demo files describe, and the NVMe drive; the discrete AMD GPU is in
 /// a slot that gives it 8 of its 16 lanes.
 pub(super) fn pci(fs: &MemoryKernelFs) {
-    let functions: [Function; 9] = [
+    let functions: [Function; 10] = [
         ("pci0000:00/0000:00:00.0", "0x060000", "0x8086", "", None),
         (
             "pci0000:00/0000:00:01.0",
@@ -310,6 +310,13 @@ pub(super) fn pci(fs: &MemoryKernelFs) {
             "amdgpu",
             Some(("16.0", "16.0", "8", "16")),
         ),
+        (
+            "pci0000:00/0000:00:1c.0/0000:05:00.0",
+            "0x020700",
+            "0x15b3",
+            "mlx5_core",
+            Some(("16.0", "16.0", "8", "8")),
+        ),
     ];
     for (path, class, vendor, driver, link) in functions {
         let address = path.rsplit('/').next().unwrap_or_default();
@@ -365,17 +372,59 @@ pub(super) fn edac(fs: &MemoryKernelFs) {
         for d in 0..2 {
             let dimm = format!("{dir}/dimm{d}");
             let ce = if mc == 1 && d == 0 { "3" } else { "0" };
-            for (f, v) in [
-                ("dimm_label", format!("MC#{mc}_DIMM#{d}")),
-                ("dimm_location", format!("channel {d} slot 0 ")),
-                ("dimm_mem_type", "DDR5".to_owned()),
-                ("dimm_edac_mode", "SECDED".to_owned()),
-                ("size", "8192".to_owned()),
-                ("dimm_ce_count", ce.to_owned()),
-                ("dimm_ue_count", "0".to_owned()),
-            ] {
-                fs.file(&format!("{dimm}/{f}"), format!("{v}\n"));
-            }
+            files(
+                fs,
+                &dimm,
+                &[
+                    ("dimm_label", format!("MC#{mc}_DIMM#{d}")),
+                    ("dimm_location", format!("channel {d} slot 0 ")),
+                    ("dimm_mem_type", "DDR5".to_owned()),
+                    ("dimm_edac_mode", "SECDED".to_owned()),
+                    ("size", "8192".to_owned()),
+                    ("dimm_ce_count", ce.to_owned()),
+                    ("dimm_ue_count", "0".to_owned()),
+                ],
+            );
         }
+    }
+}
+
+/// An InfiniBand adapter with one active HDR port that has seen a few
+/// symbol errors; its traffic counters advance with simulated time.
+pub(super) fn rdma(fs: &MemoryKernelFs) {
+    let dev = "/sys/class/infiniband/mlx5_0";
+    fs.link(&format!("{dev}/device"), "../../../0000:05:00.0");
+    files(
+        fs,
+        dev,
+        &[
+            ("node_type", "1: CA"),
+            ("fw_ver", "20.39.1002"),
+            ("hca_type", "MT4123"),
+            ("board_id", "DEMO_0000000001"),
+        ],
+    );
+    let port = format!("{dev}/ports/1");
+    files(
+        fs,
+        &port,
+        &[
+            ("state", "4: ACTIVE"),
+            ("phys_state", "5: LinkUp"),
+            ("link_layer", "InfiniBand"),
+            ("rate", "200 Gb/sec (4X HDR)"),
+            ("counters/symbol_error", "4"),
+            ("counters/port_rcv_errors", "0"),
+            ("counters/port_xmit_discards", "0"),
+            ("counters/link_downed", "0"),
+            ("counters/link_error_recovery", "1"),
+        ],
+    );
+}
+
+/// Writes each `(file, value)` under `dir`, one value per line as sysfs has it.
+fn files(fs: &MemoryKernelFs, dir: &str, entries: &[(&str, impl std::fmt::Display)]) {
+    for (f, v) in entries {
+        fs.file(&format!("{dir}/{f}"), format!("{v}\n"));
     }
 }

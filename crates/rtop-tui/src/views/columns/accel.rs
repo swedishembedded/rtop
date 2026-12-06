@@ -9,7 +9,7 @@ use rtop_app::project::label_of;
 use rtop_app::view::{RowId, SortKey};
 use rtop_core::{Node, SystemGraph};
 
-use super::{colored_pct, edge_endpoints, edge_metric, label, node, num, text};
+use super::{colored_pct, edge_endpoints, edge_metric, grouped_name, label, node, num, text};
 use crate::fmt::{self, Fmt};
 use crate::theme;
 use crate::widgets::Column;
@@ -358,18 +358,7 @@ pub fn memory_modules(g: &SystemGraph) -> Vec<Column<'_>> {
         }
     };
     vec![
-        Column::new("CONTROLLER / MODULE", 22, move |r, depth, _| {
-            let name = node(g, r).map_or("", |n| n.label());
-            match depth {
-                0 => (
-                    name.to_owned(),
-                    Style::default().add_modifier(Modifier::BOLD),
-                ),
-                _ => (format!("└ {name}"), Style::default()),
-            }
-        })
-        .flex()
-        .sort(SortKey::Name),
+        grouped_name(g, "CONTROLLER / MODULE", 22),
         Column::new("TYPE", 18, text(g, "memory_type")).prio(3),
         num(g, "SIZE", 9, "memory_size_bytes", Fmt::Bytes).prio(4),
         Column::new(

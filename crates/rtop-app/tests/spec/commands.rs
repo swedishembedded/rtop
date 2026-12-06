@@ -178,22 +178,22 @@ fn focus_moves_between_panels_around_the_ring() {
     assert_eq!(t.s.location.focus, 0);
     t.code(KeyCode::BackTab);
     assert_eq!(t.s.location.focus, 1);
-    // Three panels: forward and back visit each.
+    // Four panels: forward and back visit each.
     let mut t = Session::in_view(View::Network);
-    let seen: Vec<usize> = (0..4)
+    let seen: Vec<usize> = (0..5)
         .map(|_| {
             t.keys("l");
             t.s.location.focus
         })
         .collect();
-    assert_eq!(seen, [1, 2, 0, 1]);
-    let back: Vec<usize> = (0..3)
+    assert_eq!(seen, [1, 2, 3, 0, 1]);
+    let back: Vec<usize> = (0..4)
         .map(|_| {
             t.keys("h");
             t.s.location.focus
         })
         .collect();
-    assert_eq!(back, [0, 2, 1]);
+    assert_eq!(back, [0, 3, 2, 1]);
 }
 
 #[test]

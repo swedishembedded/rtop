@@ -113,7 +113,12 @@ impl View {
             View::Cpu => &[Panel::Cpus, Panel::Processes],
             View::Memory => &[Panel::Processes, Panel::MemoryModules],
             View::Storage => &[Panel::BlockDevices, Panel::Mounts],
-            View::Network => &[Panel::Communication, Panel::Sockets, Panel::Interfaces],
+            View::Network => &[
+                Panel::Communication,
+                Panel::Sockets,
+                Panel::Interfaces,
+                Panel::Rdma,
+            ],
             View::Containers => &[
                 Panel::Containers,
                 Panel::Compose,
@@ -127,6 +132,15 @@ impl View {
             View::Security => &[Panel::Events, Panel::Firewall, Panel::Collectors],
             View::Sensors => &[Panel::Sensors, Panel::Batteries],
             View::Nodes => &[Panel::ClusterNodes, Panel::Gpus],
+        }
+    }
+
+    /// The first of the panels that share one pane, shown one at a time
+    /// under tabs; those before it are always shown.
+    pub fn tabs_from(self) -> usize {
+        match self {
+            View::Network => 2,
+            _ => 1,
         }
     }
 
@@ -168,6 +182,9 @@ pub enum Panel {
     PciDevices,
     /// Memory controllers, each followed by its modules, with their errors.
     MemoryModules,
+    /// RDMA devices, each followed by its ports, with their traffic and
+    /// link errors.
+    Rdma,
     ClusterNodes,
     Sensors,
     Batteries,
@@ -199,6 +216,7 @@ impl Panel {
             Panel::GpuClients => "Accelerator processes",
             Panel::PciDevices => "PCI devices",
             Panel::MemoryModules => "Memory modules",
+            Panel::Rdma => "RDMA",
             Panel::ClusterNodes => "Slurm job nodes",
             Panel::Sensors => "Sensors",
             Panel::Batteries => "Power",
@@ -217,7 +235,7 @@ impl Panel {
             Panel::Cpus => &[Name, Cpu],
             Panel::BlockDevices => &[Io, Name],
             Panel::Mounts => &[Mem, Name],
-            Panel::Interfaces => &[Net, Name],
+            Panel::Interfaces | Panel::Rdma => &[Net, Name],
             Panel::Sockets => &[Net, Name],
             Panel::Communication => &[Net, Name],
             Panel::Containers | Panel::Compose | Panel::Services => &[Cpu, Mem, Io, Net, Name],

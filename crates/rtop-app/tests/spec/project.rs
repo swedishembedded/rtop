@@ -827,3 +827,30 @@ fn memory_lists_each_controller_followed_by_its_modules() {
         [mc("mc0"), dimm("mc0/dimm0"), mc("mc1"), dimm("mc1/dimm0")].map(RowId::Node)
     );
 }
+
+#[test]
+fn rdma_lists_each_device_followed_by_its_ports() {
+    let dev = |k: &str| EntityId::new(EntityKind::RdmaDevice, k);
+    let port = |k: &str| EntityId::new(EntityKind::RdmaPort, k);
+    let mut g = graph(vec![
+        node(EntityKind::RdmaDevice, "mlx5_1", "mlx5_1"),
+        node(EntityKind::RdmaDevice, "mlx5_0", "mlx5_0"),
+        node(EntityKind::RdmaPort, "mlx5_0/1", "mlx5_0 port 1"),
+        node(EntityKind::RdmaPort, "mlx5_1/1", "mlx5_1 port 1"),
+    ]);
+    patched(&mut g, 2, |patch| {
+        patch.edge(edge(EdgeKind::Contains, dev("mlx5_0"), port("mlx5_0/1")));
+        patch.edge(edge(EdgeKind::Contains, dev("mlx5_1"), port("mlx5_1/1")));
+    });
+    let t = table(Panel::Rdma, SortKey::Name, false, "");
+    assert_eq!(
+        rows_of(&g, &t),
+        [
+            dev("mlx5_0"),
+            port("mlx5_0/1"),
+            dev("mlx5_1"),
+            port("mlx5_1/1")
+        ]
+        .map(RowId::Node)
+    );
+}

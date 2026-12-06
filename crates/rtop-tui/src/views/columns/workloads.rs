@@ -10,7 +10,7 @@ use ratatui::style::{Modifier, Style};
 use rtop_app::view::{RowId, SortKey};
 use rtop_core::{EdgeKind, EntityKind, SystemGraph, workload};
 
-use super::{colored_pct, disk_io, label, node, num, num_pair, text};
+use super::{colored_pct, disk_io, grouped_name, label, node, num, num_pair, text};
 use crate::fmt::Fmt;
 use crate::theme;
 use crate::widgets::Column;
@@ -72,18 +72,7 @@ pub fn workloads(g: &SystemGraph) -> Vec<Column<'_>> {
 /// Compose projects and their services, with their containers' totals.
 pub fn compose(g: &SystemGraph) -> Vec<Column<'_>> {
     vec![
-        Column::new("PROJECT / SERVICE", 18, move |r, depth, _| {
-            let name = node(g, r).map_or("", |n| n.label());
-            match depth {
-                0 => (
-                    name.to_owned(),
-                    Style::default().add_modifier(Modifier::BOLD),
-                ),
-                _ => (format!("└ {name}"), Style::default()),
-            }
-        })
-        .flex()
-        .sort(SortKey::Name),
+        grouped_name(g, "PROJECT / SERVICE", 18),
         Column::new("RUNNING", 7, move |r, _, _| {
             let Some(id) = r.entity() else {
                 return (String::new(), Style::default());

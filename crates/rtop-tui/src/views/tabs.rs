@@ -2,9 +2,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! A view's other tables shared in one pane, chosen by a row of tabs: the
-//! tab shown is the table that had focus last ([`rtop_app::state::Location::alternate`]),
-//! so focusing the first table keeps it in view; a click on a tab focuses it.
+//! A view's tables from [`rtop_app::View::tabs_from`] on, shared in one
+//! pane and chosen by a row of tabs: the tab shown is the one that had focus
+//! last ([`rtop_app::state::Location::alternate`]), so focusing a table shown
+//! elsewhere keeps it in view; a click on a tab focuses it.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -17,20 +18,21 @@ use super::{Ctx, panel_table};
 use crate::hits::HitMap;
 use crate::theme;
 
-/// Tabs for every table but the first, and the one shown, in `area`.
+/// Tabs for the view's tabbed tables, and the one shown, in `area`.
 pub fn tabbed(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
     let tables = &c.s.location.tables;
+    let first = c.s.location.view.tabs_from();
     let shown =
         c.s.location
             .alternate
-            .clamp(1, tables.len().saturating_sub(1).max(1));
+            .clamp(first, tables.len().saturating_sub(1).max(first));
     if area.height <= 1 {
         return;
     }
     let tabs = Rect { height: 1, ..area };
     let mut x = tabs.x;
     let mut spans = Vec::new();
-    for (i, t) in tables.iter().enumerate().skip(1) {
+    for (i, t) in tables.iter().enumerate().skip(first) {
         let title = format!(" {} ", t.panel.title());
         let width = title.chars().count() as u16;
         let style = if i == shown {

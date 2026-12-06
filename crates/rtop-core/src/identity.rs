@@ -84,6 +84,8 @@ string_enum!(
         PciDevice => "pci_device",
         MemoryController => "memory_controller",
         MemoryModule => "memory_module",
+        RdmaDevice => "rdma_device",
+        RdmaPort => "rdma_port",
         Gpu => "gpu",
         GpuClient => "gpu_client",
         Sensor => "sensor",

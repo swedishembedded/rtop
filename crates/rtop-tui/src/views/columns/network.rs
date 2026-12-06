@@ -2,14 +2,14 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Tables of interfaces, sockets and who talks to whom.
+//! Tables of interfaces, RDMA ports, sockets and who talks to whom.
 
 use ratatui::style::Style;
 use rtop_app::project::label_of;
 use rtop_app::view::{RowId, SortKey};
 use rtop_core::{EdgeKind, SystemGraph};
 
-use super::{edge_endpoints, edge_metric, label, node, num, num_pair, text};
+use super::{edge_endpoints, edge_metric, grouped_name, label, m, node, num, num_pair, text};
 use crate::fmt::{self, Fmt};
 use crate::theme;
 use crate::widgets::Column;
@@ -213,5 +213,68 @@ pub fn communication(g: &SystemGraph) -> Vec<Column<'_>> {
             _ => (String::new(), Style::default()),
         })
         .prio(3),
+    ]
+}
+
+/// Error counters of an RDMA port that each mean a degraded link.
+const RDMA_ERRORS: [&str; 6] = [
+    "rdma_symbol_errors_total",
+    "rdma_receive_errors_total",
+    "rdma_transmit_discards_total",
+    "rdma_link_recoveries_total",
+    "rdma_link_integrity_errors_total",
+    "rdma_buffer_overruns_total",
+];
+
+/// RDMA devices, each followed by its ports.
+pub fn rdma(g: &SystemGraph) -> Vec<Column<'_>> {
+    // Traffic is counted per port: a device row leaves it blank.
+    let port = |title, width, key, f| {
+        let value = m(g, key, f);
+        Column::new(title, width, move |r: &RowId, depth, w| match depth {
+            0 => (String::new(), Style::default()),
+            _ => value(r, depth, w),
+        })
+        .right()
+    };
+    let total = move |r: &RowId, _: usize, _: usize| {
+        let n = node(g, r);
+        let counts: Vec<f64> = RDMA_ERRORS
+            .iter()
+            .filter_map(|k| n.and_then(|n| n.f64(k)))
+            .collect();
+        match counts.iter().sum::<f64>() {
+            _ if counts.is_empty() => (String::new(), Style::default()),
+            0.0 => ("0".into(), theme::dim()),
+            v => (format!("{v:.0}"), Style::default().fg(theme::WARN)),
+        }
+    };
+    let downed = move |r: &RowId, _: usize, _: usize| match node(g, r)
+        .and_then(|n| n.f64("rdma_link_downed_total"))
+    {
+        Some(v) if v > 0.0 => (format!("{v:.0}"), Style::default().fg(theme::BAD)),
+        Some(_) => ("0".into(), theme::dim()),
+        None => (String::new(), Style::default()),
+    };
+    vec![
+        grouped_name(g, "DEVICE / PORT", 16),
+        Column::new("STATE", 8, move |r, _, _| {
+            let s = node(g, r).and_then(|n| n.text("state")).unwrap_or("");
+            let st = match s {
+                "ACTIVE" => Style::default().fg(theme::GOOD),
+                "" => Style::default(),
+                _ => Style::default().fg(theme::WARN),
+            };
+            (s.to_owned(), st)
+        }),
+        Column::new("LINK", 10, text(g, "link_layer")).prio(3),
+        Column::new("RATE", 20, text(g, "rate")).prio(2),
+        port("RX", 10, "rx_bytes_per_second", Fmt::Rate).sort(SortKey::Net),
+        port("TX", 10, "tx_bytes_per_second", Fmt::Rate),
+        port("RX PKT", 8, "rx_packets_per_second", Fmt::PerSecond).prio(4),
+        port("TX PKT", 8, "tx_packets_per_second", Fmt::PerSecond).prio(4),
+        Column::new("ERRORS", 7, total).right().prio(5),
+        Column::new("DOWNED", 7, downed).right().prio(5),
+        Column::new("FIRMWARE", 12, text(g, "firmware")).prio(1),
     ]
 }

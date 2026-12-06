@@ -97,6 +97,17 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- RDMA devices and their ports (an `rdma` collector, every second, from the
+  stable `/sys/class/infiniband` ABI): each port's state, physical state,
+  link layer and rate, receive and transmit bytes (the data counters count
+  four-octet units) and packets per second, and its link error totals. A
+  device is `observed_on` its PCI function and `contains` its ports; a RoCE
+  port is `backed_by` its network interface. The network view (`5`) shows
+  them in an RDMA tab that shares the lower pane with the interfaces. A
+  32-bit counter that saturated reads as not measurable rather than as no
+  traffic; node and port GUIDs are never read. The demo machine has an
+  InfiniBand adapter; `--capabilities` no longer lists InfiniBand as
+  uncollected.
 - Memory controllers and their modules (an `edac` collector, every 30 s):
   each module's label, slot, type, ECC mode and size, and the errors ECC
   corrected and could not correct, for controllers and modules alike. The

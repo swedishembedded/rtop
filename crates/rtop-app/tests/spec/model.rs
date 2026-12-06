@@ -85,7 +85,12 @@ fn every_view_has_its_panels_and_its_default_sort() {
         ),
         (
             View::Network,
-            vec![Panel::Communication, Panel::Sockets, Panel::Interfaces],
+            vec![
+                Panel::Communication,
+                Panel::Sockets,
+                Panel::Interfaces,
+                Panel::Rdma,
+            ],
             SortKey::Net,
         ),
         (
@@ -488,5 +493,28 @@ fn a_view_remembers_which_of_its_other_panels_had_focus_last() {
     assert_eq!(
         t.s.location.tables[t.s.location.alternate].panel,
         Panel::Volumes
+    );
+}
+
+#[test]
+fn the_network_views_lower_pane_keeps_the_tab_last_focused() {
+    let mut t = Session::in_view(View::Network);
+    // Communication and Connections are always shown; Interfaces and RDMA
+    // share the lower pane, Interfaces until RDMA had focus.
+    assert_eq!(
+        t.s.location.tables[t.s.location.alternate].panel,
+        Panel::Interfaces
+    );
+    for _ in 0..3 {
+        t.run(Cmd::FocusNext);
+    }
+    assert_eq!(t.s.location.table().panel, Panel::Rdma);
+    // Back to the connections: RDMA stays in the lower pane.
+    t.run(Cmd::FocusNext);
+    t.run(Cmd::FocusNext);
+    assert_eq!(t.s.location.table().panel, Panel::Sockets);
+    assert_eq!(
+        t.s.location.tables[t.s.location.alternate].panel,
+        Panel::Rdma
     );
 }

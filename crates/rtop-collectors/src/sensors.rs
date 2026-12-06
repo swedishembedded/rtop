@@ -21,6 +21,7 @@ use rtop_core::{
 use rtop_linux::fs::{KernelFs, KernelFsExt};
 
 use crate::rapl;
+use crate::sysfs::sorted_dir;
 use crate::{Collector, CollectorError, Descriptor, Env, Isolation, Sample, SampleContext};
 
 pub const ID: CollectorId = CollectorId("sensors");
@@ -150,12 +151,6 @@ impl SensorCollector {
             specs_age: 0,
         }
     }
-}
-
-pub(crate) fn sorted_dir(fs: &dyn KernelFs, path: &str) -> Vec<String> {
-    let mut v = fs.read_dir(path).unwrap_or_default();
-    v.sort_by_key(|s| (s.len(), s.clone()));
-    v
 }
 
 impl Collector for SensorCollector {

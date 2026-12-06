@@ -69,8 +69,10 @@ Memory:
 - resctrl occupancy and bandwidth, CXL and persistent memory.
 
 Networking and fabrics:
-- RDMA: `/sys/class/infiniband` port counters (data counters count 4-byte
-  words), state, speed, errors, congestion; QP and resource inventory; owners.
+- RDMA, remaining (devices, port state, rate, traffic and link errors are
+  collected): driver `hw_counters` (congestion, retransmissions, CNPs), QP
+  and resource inventory through the `rdma` netlink, and their owning
+  processes.
 - ethtool and devlink: per-queue traffic, PHY/CRC/FEC errors, pause frames,
   firmware, health, optics.
 - softnet_stat, snmp6, TcpExt, sockstat, TCP_INFO detail, qdisc and XDP

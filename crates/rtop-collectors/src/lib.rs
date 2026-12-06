@@ -50,12 +50,14 @@ pub mod pci;
 pub mod pressure;
 pub mod processes;
 pub mod rapl;
+pub mod rdma;
 pub mod security;
 pub mod sensors;
 pub mod sockets;
 pub mod storage;
 #[cfg(test)]
 mod support_tests;
+mod sysfs;
 pub mod thermal;
 mod totals;
 
@@ -277,6 +279,7 @@ pub fn all(env: &Env) -> Vec<Box<dyn Collector>> {
         Box::new(gpu::GpuCollector::new(env.clone())),
         Box::new(pci::PciCollector::new(env.clone())),
         Box::new(edac::EdacCollector::new(env.clone())),
+        Box::new(rdma::RdmaCollector::new(env.clone())),
         Box::new(security::SecurityCollector::new(env.clone())),
         Box::new(firewall::FirewallCollector::new(env.clone())),
         Box::new(cluster::ClusterCollector::new(env.clone())),

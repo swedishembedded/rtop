@@ -342,9 +342,9 @@ fn capabilities_say_what_each_resource_measures_and_why_not() {
     );
     assert_eq!(
         doc["unimplemented"][0]["interface"],
-        "/sys/class/infiniband"
+        "/sys/class/fpga_region"
     );
-    assert_eq!(doc["unimplemented"][0]["entries"][0], "demo_ib0");
+    assert_eq!(doc["unimplemented"][0]["entries"][0], "region0");
     assert!(doc["collectors"]["gpu"]["status"].is_string());
 }
 

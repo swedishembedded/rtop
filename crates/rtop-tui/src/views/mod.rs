@@ -678,10 +678,10 @@ pub fn network(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
             hits,
         );
         panel_table(f, low[0], c, 1, hits);
-        panel_table(f, low[1], c, 2, hits);
+        tabs::tabbed(f, low[1], c, hits);
         return;
     }
-    panel_table(f, r[2], c, 2, hits);
+    tabs::tabbed(f, r[2], c, hits);
 }
 
 pub fn security(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {

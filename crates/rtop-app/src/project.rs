@@ -253,6 +253,7 @@ pub fn project(g: &SystemGraph, t: &TableState, ctx: ProjectionContext<'_>) -> R
         Panel::MemoryModules => {
             grouped(g, t, EntityKind::MemoryController, EntityKind::MemoryModule)
         }
+        Panel::Rdma => grouped(g, t, EntityKind::RdmaDevice, EntityKind::RdmaPort),
         Panel::Services => Rows::flat(sorted_nodes(g, EntityKind::Service, t)),
         Panel::Images => Rows::flat(sorted_nodes(g, EntityKind::ContainerImage, t)),
         Panel::PciDevices => Rows::flat(sorted_nodes(g, EntityKind::PciDevice, t)),

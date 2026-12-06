@@ -345,3 +345,20 @@ pub(super) fn fabric(fs: &MemoryKernelFs, s: &State) {
     );
     fs.file("/proc/net/stat/nf_conntrack", format!("entries clashres found new invalid ignore delete delete_list insert insert_failed drop early_drop\n{:08x} 0 0 0 {:08x} 0 0 0 0 0 {:08x} 0\n", ct, (t * 3.0) as u64, (t * 18.0) as u64));
 }
+
+/// The demo InfiniBand port's traffic: about 1.2 GB/s in, 0.8 GB/s out,
+/// counted in units of four octets as the hardware does.
+pub(super) fn rdma(fs: &MemoryKernelFs, t: f64) {
+    let counters = "/sys/class/infiniband/mlx5_0/ports/1/counters";
+    for (f, base, per_second) in [
+        ("port_rcv_data", 4.0e9, 1.2e9 / 4.0),
+        ("port_xmit_data", 3.0e9, 0.8e9 / 4.0),
+        ("port_rcv_packets", 2.0e8, 300_000.0),
+        ("port_xmit_packets", 1.5e8, 200_000.0),
+    ] {
+        fs.file(
+            &format!("{counters}/{f}"),
+            format!("{:.0}\n", base + per_second * t),
+        );
+    }
+}

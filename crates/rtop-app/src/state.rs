@@ -62,8 +62,9 @@ pub struct Location {
     pub inspect: Option<EntityId>,
     pub tables: Vec<TableState>,
     pub focus: usize,
-    /// The panel other than the first that had focus last (1 until one
-    /// had): a view that shows one of its other panels at a time shows it.
+    /// The tabbed panel ([`View::tabs_from`] on) that had focus last (the
+    /// first of them until one had): a view that shows one of them at a
+    /// time shows it.
     pub alternate: usize,
     pub detail: DetailScroll,
 }
@@ -106,7 +107,7 @@ impl Location {
             inspect: None,
             tables,
             focus: 0,
-            alternate: 1,
+            alternate: view.tabs_from(),
             detail: DetailScroll::default(),
         }
     }
@@ -122,10 +123,10 @@ impl Location {
         }
     }
 
-    /// Focuses table `i`, remembering it as the alternate when it is not the first.
+    /// Focuses table `i`, remembering it as the alternate when it is tabbed.
     pub fn set_focus(&mut self, i: usize) {
         self.focus = i;
-        if i > 0 {
+        if i >= self.view.tabs_from() {
             self.alternate = i;
         }
     }

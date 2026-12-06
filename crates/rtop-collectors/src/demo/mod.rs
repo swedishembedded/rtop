@@ -633,6 +633,7 @@ impl DemoMachine {
         fixed::platform(fs);
         fixed::pci(fs);
         fixed::edac(fs);
+        fixed::rdma(fs);
     }
 
     fn write_dynamic(&self) {
@@ -645,6 +646,7 @@ impl DemoMachine {
         dynamic::cgroups(fs, &s);
         dynamic::sensors(fs, &s);
         dynamic::fabric(fs, &s);
+        dynamic::rdma(fs, s.t);
     }
 }
 

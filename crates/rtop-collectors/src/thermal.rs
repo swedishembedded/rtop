@@ -22,7 +22,7 @@ use rtop_core::{
 };
 use rtop_linux::fs::{KernelFs, KernelFsExt};
 
-use crate::sensors::sorted_dir;
+use crate::sysfs::sorted_dir;
 
 /// Zones (without a hwmon twin) and cooling devices.
 pub fn thermal(fs: &dyn KernelFs, patch: &mut GraphPatch) {

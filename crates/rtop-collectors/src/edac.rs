@@ -16,12 +16,10 @@
 
 use std::time::Duration;
 
-use rtop_core::{
-    CollectorId, EdgeKind, EdgeUpdate, EntityId, EntityKind, Evidence, Metric, NodeUpdate, Scope,
-};
+use rtop_core::{CollectorId, EdgeKind, EntityId, EntityKind, Metric, NodeUpdate, Scope};
 use rtop_linux::fs::{KernelFs, KernelFsExt};
 
-use crate::sensors::sorted_dir;
+use crate::sysfs::{contains, push_texts, sorted_dir};
 use crate::{Collector, CollectorError, Descriptor, Env, Isolation, Sample, SampleContext};
 
 pub const ID: CollectorId = CollectorId("edac");
@@ -95,29 +93,22 @@ impl Collector for EdacCollector {
                 .filter(|d| d.starts_with("dimm") || d.starts_with("rank"))
             {
                 let ddir = format!("{dir}/{dimm}");
-                let attr = |f: &str| fs.read_attr(&format!("{ddir}/{f}")).ok();
                 let module = EntityId::new(EntityKind::MemoryModule, format_args!("{mc}/{dimm}"));
-                let label = attr("dimm_label").unwrap_or_else(|| format!("{mc} {dimm}"));
+                let label = fs
+                    .read_attr(&format!("{ddir}/dimm_label"))
+                    .unwrap_or_else(|_| format!("{mc} {dimm}"));
                 let mut m = NodeUpdate::new(EntityKind::MemoryModule, module.clone())
                     .authoritative()
                     .text("name", &label);
-                for (key, file) in [
+                let texts = [
                     ("location", "dimm_location"),
                     ("memory_type", "dimm_mem_type"),
                     ("ecc", "dimm_edac_mode"),
-                ] {
-                    if let Some(v) = attr(file) {
-                        m.push_text(key, v.trim());
-                    }
-                }
+                ];
+                push_texts(fs, &mut m, &ddir, &texts, str::trim);
                 counts(fs, &mut m, &ddir, "dimm_", Some("size"));
                 patch.node(m);
-                patch.edge(EdgeUpdate::new(
-                    EdgeKind::Contains,
-                    id.clone(),
-                    module,
-                    Evidence::KernelConfirmed,
-                ));
+                patch.edge(contains(id.clone(), module));
             }
         }
         Ok(Sample {

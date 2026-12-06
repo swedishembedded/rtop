@@ -10,7 +10,7 @@ mod security;
 mod workloads;
 
 pub use accel::{cluster_nodes, gpu_clients, gpus, memory_modules, pci_devices};
-pub use network::{communication, interfaces, sockets};
+pub use network::{communication, interfaces, rdma, sockets};
 pub use security::{collectors, events, firewall};
 pub use workloads::{compose, images, networks, volumes, workloads};
 
@@ -51,6 +51,24 @@ fn label<'g>(
 }
 
 /// A right-aligned column of one metric of the row's node.
+/// The name column of a table whose parents are each followed by their
+/// children (a Compose project and its services, a device and its ports):
+/// a parent in bold, a child marked under it.
+fn grouped_name<'g>(g: &'g SystemGraph, title: &'static str, width: u16) -> Column<'g> {
+    Column::new(title, width, move |r, depth, _| {
+        let name = node(g, r).map_or("", |n| n.label());
+        match depth {
+            0 => (
+                name.to_owned(),
+                Style::default().add_modifier(ratatui::style::Modifier::BOLD),
+            ),
+            _ => (format!("└ {name}"), Style::default()),
+        }
+    })
+    .flex()
+    .sort(SortKey::Name)
+}
+
 fn num<'g>(
     g: &'g SystemGraph,
     title: &'static str,
@@ -524,6 +542,7 @@ pub fn for_panel<'g>(
         Panel::GpuClients => gpu_clients(g),
         Panel::PciDevices => pci_devices(g),
         Panel::MemoryModules => memory_modules(g),
+        Panel::Rdma => rdma(g),
         Panel::ClusterNodes => cluster_nodes(g),
         Panel::Sensors => sensors(g),
         Panel::Batteries => power(g),
@@ -544,6 +563,7 @@ pub fn empty_text(p: Panel) -> &'static str {
         Panel::Gpus => "No supported GPU or accelerator found",
         Panel::PciDevices => "No PCI functions (no /sys/bus/pci; see Telemetry sources)",
         Panel::MemoryModules => "No memory controller reports errors here (no EDAC driver)",
+        Panel::Rdma => "No RDMA device (no /sys/class/infiniband)",
         Panel::GpuClients => "No process is using a GPU (or per-process accounting is unavailable)",
         Panel::ClusterNodes => "Not running inside a Slurm job (or scontrol is unavailable)",
         Panel::Communication => "No process-to-process connections observed",
