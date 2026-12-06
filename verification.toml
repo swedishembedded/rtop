@@ -55,23 +55,23 @@ panics = 6
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 3484
-decisions = 176
-conditions = 239
-cyclomatic = 784
-cognitive = 444
+lines = 3509
+decisions = 177
+conditions = 240
+cyclomatic = 788
+cognitive = 450
 duplicate_tokens = 346
 panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 10498
-decisions = 403
-conditions = 486
-cyclomatic = 1462
-cognitive = 1170
-duplicate_tokens = 797
-panics = 100
+lines = 10570
+decisions = 407
+conditions = 492
+cyclomatic = 1477
+cognitive = 1186
+duplicate_tokens = 873
+panics = 101
 unsafe_blocks = 0
 
 [totals.rtop-core]

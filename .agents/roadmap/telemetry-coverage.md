@@ -78,8 +78,7 @@ Networking and fabrics:
 
 Power, thermal, reliability:
 - Powercap limits, time windows and energy totals.
-- hwmon average power, energy, PWM, emergency and fault attributes; thermal
-  trips and cooling devices; IIO, IPMI, Redfish, PMBus, UPS, USB-C.
+- hwmon average power, energy, PWM, emergency and fault attributes; IIO, IPMI, Redfish, PMBus, UPS, USB-C.
 - RAS view: machine checks, EDAC, AER, GPU resets, watchdog, PSU and fan
   failures, intrusion.
 

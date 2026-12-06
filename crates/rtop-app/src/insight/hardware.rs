@@ -9,6 +9,34 @@ use rtop_core::{EntityKind, Severity, SystemGraph};
 use super::{Insight, push};
 
 pub(super) fn insights(g: &SystemGraph, out: &mut Vec<Insight>) {
+    // A cooling device above 0 is throttling what it cools, named by what it
+    // is observed on when the kernel says (a PCIe link), else by its type.
+    for c in g
+        .nodes_of(EntityKind::Sensor)
+        .filter(|s| s.text("sensor_kind") == Some("cooling"))
+    {
+        let (Some(v), Some(max)) = (c.f64("value"), c.f64("max_cooling_state")) else {
+            continue;
+        };
+        if v <= 0.0 {
+            continue;
+        }
+        let what = g
+            .outgoing(&c.id)
+            .find(|e| e.key.kind == rtop_core::EdgeKind::ObservedOn)
+            .map(|e| format!("PCI function {}", e.key.target.key()));
+        let text = match what {
+            Some(w) => {
+                format!("{w} is thermally throttled: its cooling device is at {v:.0} of {max:.0}")
+            }
+            None => format!(
+                "{} throttles at {v:.0} of {max:.0} to stay within its thermal limits",
+                c.label()
+            ),
+        };
+        push(out, Severity::Info, text, Some(c.id.clone()));
+    }
+
     // Lanes do not change with load, unlike link speed (which drops at idle
     // to save power): a link with fewer lanes than both ends support is a
     // slot or riser limit, or a link that trained down.

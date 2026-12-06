@@ -55,6 +55,7 @@ pub mod sockets;
 pub mod storage;
 #[cfg(test)]
 mod support_tests;
+pub mod thermal;
 mod totals;
 
 /// How a collector must be isolated from the rest of the runtime.

@@ -554,3 +554,40 @@ fn a_pci_link_with_fewer_lanes_than_it_could_have_is_named() {
         Some(EntityId::new(EntityKind::PciDevice, "0000:03:00.0"))
     );
 }
+
+#[test]
+fn a_cooling_device_that_throttles_is_named_with_what_it_throttles() {
+    let cd = |key: &str, name: &str, v: f64| {
+        node(EntityKind::Sensor, key, name)
+            .attr("sensor_kind", "cooling")
+            .metric("value", Metric::f64(v))
+            .metric("max_cooling_state", Metric::f64(3.0))
+    };
+    let mut g = graph(
+        &[],
+        vec![
+            cd(
+                "thermal/cooling_device0",
+                "PCIe_Port_Link_Speed_0000:00:06.0",
+                3.0,
+            ),
+            cd("thermal/cooling_device3", "Processor", 0.0),
+        ],
+    );
+    let mut p = GraphPatch::new(CollectorId("t"), 2, Timestamp(2));
+    p.edge(EdgeUpdate::new(
+        EdgeKind::ObservedOn,
+        EntityId::new(EntityKind::Sensor, "thermal/cooling_device0"),
+        EntityId::new(EntityKind::PciDevice, "0000:00:06.0"),
+        Evidence::KernelConfirmed,
+    ));
+    g.apply(p);
+    assert_eq!(
+        texts(&insights(&g)),
+        [(
+            Severity::Info,
+            "PCI function 0000:00:06.0 is thermally throttled: its cooling device is at 3 of 3"
+                .to_string()
+        )]
+    );
+}

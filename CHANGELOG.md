@@ -97,6 +97,11 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- Thermal zones carry their trip points (critical, hot, passive), so the
+  near-critical insight covers them; every cooling device is a sensor whose
+  value is how hard it throttles now against the most it can, and one that
+  throttles a PCIe link is `observed_on` that PCI function. An insight says
+  what is being thermally throttled.
 - A container's TCP and UDP connections, read from its own network
   namespace's tables through its verified init process: the `net_namespace`
   it is a `member_of` `contains` them, and they are listed with every other

@@ -152,7 +152,7 @@ impl SensorCollector {
     }
 }
 
-fn sorted_dir(fs: &dyn KernelFs, path: &str) -> Vec<String> {
+pub(crate) fn sorted_dir(fs: &dyn KernelFs, path: &str) -> Vec<String> {
     let mut v = fs.read_dir(path).unwrap_or_default();
     v.sort_by_key(|s| (s.len(), s.clone()));
     v
@@ -176,10 +176,11 @@ impl Collector for SensorCollector {
             .complete(Scope::Nodes(EntityKind::Sensor))
             .complete(Scope::Nodes(EntityKind::Battery))
             .complete(Scope::Nodes(EntityKind::PowerSupply))
-            .complete(Scope::Edges(EdgeKind::Measures));
+            .complete(Scope::Edges(EdgeKind::Measures))
+            .complete(Scope::Edges(EdgeKind::ObservedOn));
         self.rates.begin();
         let hottest = self.hwmon(&mut patch);
-        thermal_zones(self.env.fs.as_ref(), &mut patch);
+        crate::thermal::thermal(self.env.fs.as_ref(), &mut patch);
         let package_power = self.rapl(&mut patch, ctx.now);
         self.rates.sweep();
         let on_battery = power_supplies(self.env.fs.as_ref(), &mut patch);
@@ -285,35 +286,6 @@ impl SensorCollector {
 
 /// Thermal zones without a hwmon device of their own (those are hwmon
 /// sensors already; reading them twice doubles a slow ACPI/EC query).
-fn thermal_zones(fs: &dyn KernelFs, patch: &mut GraphPatch) {
-    let zones = sorted_dir(fs, "/sys/class/thermal");
-    for z in zones.iter().filter(|z| z.starts_with("thermal_zone")) {
-        let base = format!("/sys/class/thermal/{z}");
-        if sorted_dir(fs, &base).iter().any(|e| e.starts_with("hwmon")) {
-            continue;
-        }
-        let ty = fs
-            .read_attr(&format!("{base}/type"))
-            .unwrap_or_else(|_| z.clone());
-        let id = EntityId::new(EntityKind::Sensor, format_args!("thermal/{z}"));
-        let mut n = NodeUpdate::new(EntityKind::Sensor, id)
-            .text("name", &ty)
-            .text("chip", "thermal")
-            .text("label", &ty)
-            .attr("sensor_kind", "temperature")
-            .attr("unit", "celsius");
-        let temp = fs.read_i64(&format!("{base}/temp"));
-        n.push_metric(
-            "value",
-            temp.map_or_else(
-                |e| Metric::unavailable(crate::unavailable_from(&e)),
-                |v| Metric::f64(v as f64 / 1000.0),
-            ),
-        );
-        patch.node(n);
-    }
-}
-
 /// Batteries and mains or USB supplies; whether the last battery seen is
 /// discharging.
 fn power_supplies(fs: &dyn KernelFs, patch: &mut GraphPatch) -> Option<bool> {
