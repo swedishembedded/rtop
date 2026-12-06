@@ -28,8 +28,6 @@ implements it.
 - Detail sections for the selected container (overview, processes,
   network, mounts) beside the tables on wide terminals; `:view` aliases
   for the tabs (`:view images`).
-- Screenshots in `docs/screenshots/` refreshed with the new view (with the
-  owner's confirmation).
 
 ## WP06: logs and events, remaining
 
