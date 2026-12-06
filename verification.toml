@@ -55,21 +55,21 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 3268
+lines = 3277
 decisions = 165
 conditions = 226
-cyclomatic = 735
-cognitive = 425
+cyclomatic = 737
+cognitive = 423
 duplicate_tokens = 408
 panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 9937
-decisions = 380
-conditions = 455
-cyclomatic = 1370
-cognitive = 1089
+lines = 9989
+decisions = 381
+conditions = 456
+cyclomatic = 1380
+cognitive = 1093
 duplicate_tokens = 797
 panics = 96
 unsafe_blocks = 0
@@ -95,13 +95,13 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-linux]
-lines = 4172
-decisions = 150
-conditions = 177
-cyclomatic = 873
-cognitive = 393
+lines = 4241
+decisions = 156
+conditions = 183
+cyclomatic = 886
+cognitive = 409
 duplicate_tokens = 588
-panics = 125
+panics = 134
 unsafe_blocks = 50
 
 [totals.rtop-runtime]
@@ -214,15 +214,6 @@ nesting = 4
 statements = 21
 conditions = 2
 params = 2
-
-[[allow.function]]
-id = "rtop_app::reducer::reduce"
-cyclomatic = 16
-cognitive = 11
-nesting = 3
-statements = 26
-conditions = 2
-params = 5
 
 [[allow.function]]
 id = "rtop_app::reducer::run"

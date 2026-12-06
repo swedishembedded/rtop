@@ -5,11 +5,13 @@
 //! The deterministic event reducer.
 
 mod act;
+mod detail;
 mod mouse;
 mod workload;
 
 pub use act::filtered_signals;
 use act::*;
+use detail::*;
 use mouse::mouse;
 use workload::*;
 
@@ -48,13 +50,7 @@ pub fn reduce(s: &mut AppState, g: &SystemGraph, ev: Event, now: Timestamp, fx: 
         Event::GraphChanged => {
             refresh(s, g);
             record_history(s, g);
-            if let Some(Detail::Ready(d)) = &s.detail {
-                s.detail_age += 1;
-                if s.detail_age >= 3 {
-                    s.detail_age = 0;
-                    fx.push(Effect::Inspect(Some(d.identity)));
-                }
-            }
+            age_detail(s, fx);
             s.dirty = true;
         }
         Event::Tick => {
@@ -94,13 +90,6 @@ pub fn reduce(s: &mut AppState, g: &SystemGraph, ev: Event, now: Timestamp, fx: 
         }
     }
     sync_subscriptions(s, fx);
-}
-
-fn current_process(s: &AppState) -> Option<ProcessIdentity> {
-    s.location
-        .inspect
-        .as_ref()
-        .and_then(ProcessIdentity::from_entity_id)
 }
 
 // ----- rows and selection ------------------------------------------------
@@ -222,19 +211,7 @@ fn entered(s: &mut AppState, g: &SystemGraph, fx: &mut Vec<Effect>) {
     s.mode = Mode::Normal;
     s.selection.clear();
     refresh(s, g);
-    let p = current_process(s);
-    let wanted = p.map(Detail::Loading);
-    let changed = match (&s.detail, p) {
-        (Some(Detail::Ready(d)), Some(id)) => d.identity != id,
-        (Some(Detail::Loading(a) | Detail::Failed(a, _)), Some(id)) => *a != id,
-        (None, None) => false,
-        _ => true,
-    };
-    if changed {
-        s.detail = wanted;
-        s.detail_age = 0;
-        fx.push(Effect::Inspect(p));
-    }
+    sync_detail(s, fx);
 }
 
 fn switch_view(s: &mut AppState, g: &SystemGraph, v: View, fx: &mut Vec<Effect>) {
