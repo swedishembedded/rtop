@@ -1175,6 +1175,8 @@ mod tests {
             (EventCategory::Device, "device"),
             (EventCategory::Collector, "collector"),
             (EventCategory::Kernel, "kernel"),
+            (EventCategory::Workload, "workload"),
+            (EventCategory::Hardware, "hardware"),
         ];
         for (v, name) in categories {
             assert_eq!(v.as_str(), name);

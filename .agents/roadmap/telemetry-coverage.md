@@ -81,8 +81,10 @@ Networking and fabrics:
 Power, thermal, reliability:
 - Powercap limits, time windows and energy totals.
 - hwmon average power, energy, PWM, emergency and fault attributes; IIO, IPMI, Redfish, PMBus, UPS, USB-C.
-- RAS view: machine checks, AER, GPU resets, watchdog, PSU and fan
-  failures, intrusion.
+- RAS, remaining (kernel-log machine checks, AER and EDAC reports are
+  events linked to their CPU, PCI function or controller, and counted):
+  per-bank MCE counts (`/proc/interrupts` MCE/MCP, `mcelog`/rasdaemon),
+  GPU resets, watchdog, PSU and fan failures, intrusion.
 
 Processes and scheduler:
 - schedstat, scheduling policy, migrations, voluntary and involuntary

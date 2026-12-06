@@ -108,6 +108,7 @@ impl SecurityCollector {
     ) -> TelemetryEvent {
         use kmsg::KernelEventKind as K;
         let severity = match kind {
+            K::HardwareError if kmsg::hardware_corrected(&rec.message) => Severity::Warning,
             K::OomKill | K::HardwareError => Severity::Critical,
             K::Segfault | K::FirewallLog | K::AuditOther => Severity::Info,
             _ => Severity::Warning,
@@ -115,6 +116,7 @@ impl SecurityCollector {
         let category = match kind {
             k if k.is_security() => EventCategory::Security,
             K::OomKill => EventCategory::Oom,
+            K::HardwareError => EventCategory::Hardware,
             _ => EventCategory::Kernel,
         };
         let text = format!("{}: {}", kind.describe(), rec.message);
@@ -126,6 +128,10 @@ impl SecurityCollector {
             .and_then(|p| identity_of(self.env.fs.as_ref(), p, &mut Vec::new()))
         {
             ev.subjects.push(subject.entity_id());
+        }
+        if kind == K::HardwareError {
+            ev.subjects
+                .extend(kmsg::hardware_source(&rec.message).map(hardware_id));
         }
         ev
     }
@@ -173,11 +179,24 @@ impl SecurityCollector {
     }
 }
 
-/// Security and out-of-memory events counted since rtop started.
+/// The entity a hardware error report names.
+fn hardware_id(source: kmsg::HardwareSource) -> EntityId {
+    match source {
+        kmsg::HardwareSource::Pci(address) => crate::pci::device_id(&address),
+        kmsg::HardwareSource::MemoryController(n) => {
+            EntityId::new(EntityKind::MemoryController, format_args!("mc{n}"))
+        }
+        kmsg::HardwareSource::Cpu(n) => EntityId::new(EntityKind::LogicalCpu, n),
+    }
+}
+
+/// Security, out-of-memory and hardware error events counted since rtop
+/// started.
 #[derive(Debug, Default)]
 struct Totals {
     security: u64,
     oom: u64,
+    hardware: u64,
 }
 
 impl Collector for SecurityCollector {
@@ -216,6 +235,7 @@ impl Collector for SecurityCollector {
                     self.recent.push_back(ctx.now);
                 }
                 EventCategory::Oom => self.totals.oom += 1,
+                EventCategory::Hardware => self.totals.hardware += 1,
                 _ => {}
             }
             patch.events.push(ev);
@@ -232,6 +252,7 @@ impl Collector for SecurityCollector {
             ("security_events_total", self.totals.security),
             ("security_events_per_minute", self.recent.len() as u64),
             ("kernel_oom_events_total", self.totals.oom),
+            ("hardware_errors_total", self.totals.hardware),
         ];
         for (k, v) in counts {
             h.push_metric(
@@ -272,6 +293,45 @@ mod tests {
     }
 
     #[test]
+    fn hardware_errors_are_counted_and_lead_to_the_hardware_they_name() {
+        let fs = Arc::new(MemoryKernelFs::new());
+        fs.file("/proc/stat", "cpu 1 0 0 0\nbtime 1000\n");
+        let log = [
+            "4,1,1000000,-;pcieport 0000:00:1c.0: AER: Corrected error received: 0000:05:00.0",
+            "4,2,2000000,-;EDAC MC1: 1 CE memory read error on DIMM#0",
+            "2,3,3000000,-;mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 5: be00",
+            "2,4,4000000,-;mce: [Hardware Error]: Machine check events logged",
+        ];
+        fs.file("/dev/kmsg", log.join("\n"));
+        let mut c = SecurityCollector::new(Env::simulated(fs, Arc::default()));
+        let (g, _) = sample(&mut c, 10);
+        let events: Vec<_> = g.events().collect();
+        assert!(events.iter().all(|e| e.category == EventCategory::Hardware));
+        // Corrected errors warn; anything else may have lost data.
+        let severities: Vec<_> = events.iter().map(|e| e.severity).collect();
+        assert_eq!(
+            severities,
+            [
+                Severity::Warning,
+                Severity::Warning,
+                Severity::Critical,
+                Severity::Critical
+            ]
+        );
+        let subjects: Vec<_> = events.iter().map(|e| e.subjects.clone()).collect();
+        assert_eq!(
+            subjects,
+            [
+                vec![crate::pci::device_id("0000:05:00.0")],
+                vec![EntityId::new(EntityKind::MemoryController, "mc1")],
+                vec![EntityId::new(EntityKind::LogicalCpu, 3)],
+                vec![],
+            ]
+        );
+        assert_eq!(host(&g).f64("hardware_errors_total"), Some(4.0));
+    }
+
+    #[test]
     fn kernel_log_events_are_classified_counted_and_attributed() {
         let fs = Arc::new(MemoryKernelFs::new());
         fs.file("/proc/stat", "cpu 1 0 0 0\nbtime 1000\n");
@@ -309,7 +369,7 @@ mod tests {
                 (Severity::Critical, EventCategory::Oom),
                 (Severity::Info, EventCategory::Kernel),
                 (Severity::Info, EventCategory::Security),
-                (Severity::Critical, EventCategory::Kernel),
+                (Severity::Critical, EventCategory::Hardware),
             ]
         );
         assert!(

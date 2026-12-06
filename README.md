@@ -226,7 +226,11 @@ memory, threads, open descriptors, namespaces and resource limits.
 
 **Security and telemetry health** (`8`). Kernel-log denials, OOM kills and
 firewall log matches, conntrack counters, per-rule nftables hit rates, and the
-state of every collector.
+state of every collector. Hardware error reports in the kernel log (machine
+checks, PCIe AER, EDAC) are events of their own: each leads to the PCI
+function, memory controller or CPU it names (Enter opens it), corrected
+errors warn and others are critical, and an insight counts them and points
+at the hardware the latest concerns.
 
 ![Security events and telemetry sources](docs/screenshots/security.webp)
 
@@ -619,7 +623,7 @@ rtop --stats --strict > snapshot.yaml || echo "incomplete snapshot"
 | Docker | Engine API over its Unix socket | Names, images, health, restarts, mounts; the engine, its images, every volume and its networks (every 10 s) |
 | Sensors and power | hwmon, thermal zones, RAPL, power supplies | Temperatures, fans, package power, battery energy and health |
 | GPU, NPU, accelerators | DRM and accel sysfs, PCI sysfs, DRM/accel fdinfo, i915 PMU, RAPL, NVML, `/proc/driver/nvidia` | Utilisation, memory, thermals, power and limits, clocks and throttle reasons, PCIe/NVLink links, ECC and row remapping, identity; per-process engine time (NVIDIA: SM utilisation) and memory |
-| Security | `/dev/kmsg`, conntrack statistics | LSM denials, OOM kills, firewall log matches, conntrack drops |
+| Security | `/dev/kmsg`, conntrack statistics | LSM denials, OOM kills, firewall log matches, hardware error reports (machine checks, AER, EDAC) and the hardware they name, conntrack drops |
 | Firewall | nftables over `NETLINK_NETFILTER` (read-only dump) | Per-rule packet and byte totals and rates for rules that have a `counter`; rules without one are `N/A`, never zero; needs `CAP_NET_ADMIN` |
 | rtop itself | procfs | Its own CPU, memory, threads and nice value |
 

@@ -10,6 +10,9 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Fixed
 
+- Machine-check detail lines (`mce: [Hardware Error]: CPU 3: Machine Check:
+  …`) and `PCIe Bus Error` lines were not recognised as hardware errors;
+  reports with the kernel's `[Hardware Error]` prefix now are.
 - A `DOCKER_HOST` that was not a `unix://` socket (`tcp://`, `ssh://`)
   was silently replaced by the local socket, showing another daemon than
   the one named. It is refused, and the Docker collector says why.
@@ -97,6 +100,15 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- Hardware error reports in the kernel log are `hardware` events (they were
+  generic kernel events) that lead to what they name: a PCIe AER or bus
+  error to its PCI function (a root port's report to the source after
+  `received:`), an EDAC report to its memory controller, a machine check to
+  its CPU. Corrected errors are warnings, others critical. The host counts
+  them (`hardware_errors_total`, shown in the security view), and an
+  insight says how many there were and what the latest concerns. The
+  insights also name an RDMA port whose link is up but which is not active,
+  or whose link went down after errors.
 - RDMA devices and their ports (an `rdma` collector, every second, from the
   stable `/sys/class/infiniband` ABI): each port's state, physical state,
   link layer and rate, receive and transmit bytes (the data counters count

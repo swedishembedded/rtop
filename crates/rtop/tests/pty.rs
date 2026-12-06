@@ -367,6 +367,22 @@ fn ux_rdma_ports_share_the_network_views_lower_pane() {
     assert!(t.wait_exit(Duration::from_secs(5)).is_some());
 }
 
+#[test]
+fn ux_a_hardware_error_leads_to_the_pci_function_it_names() {
+    let mut t = Tui::launch(&["--demo"], 160, 48);
+    t.expect("Memory");
+    t.send("8");
+    t.expect("hardware errors 1");
+    t.send("FAER\rgg");
+    t.expect("Hardware error: pcieport");
+    // Enter opens the event's subject: the function that had the error.
+    t.send("\r");
+    t.expect("0000:01:00.0");
+    t.expect("display controller");
+    t.send(":q\r");
+    assert!(t.wait_exit(Duration::from_secs(5)).is_some());
+}
+
 /// A container of this test's own, removed when dropped.
 struct DockerScratch(String);
 

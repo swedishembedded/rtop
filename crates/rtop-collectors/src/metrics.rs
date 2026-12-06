@@ -364,6 +364,7 @@ specs! {
     "security_events_total" => "Security-related kernel log events since rtop started",
     "security_events_per_minute" => "Security-related kernel log events in the last minute",
     "kernel_oom_events_total" => "OOM kill messages in the kernel log",
+    "hardware_errors_total" => "Hardware error reports in the kernel log since rtop started (machine checks, PCIe AER, EDAC)",
     "conntrack_entries" => "Tracked connections",
     "conntrack_max" => "Connection tracking table size",
     "conntrack_drops_per_second" => "Packets dropped by connection tracking",

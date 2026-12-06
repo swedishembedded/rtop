@@ -694,6 +694,7 @@ pub fn security(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
             ),
             ("since start", "security_events_total", Fmt::Count),
             ("OOM kills", "oom_kills_total", Fmt::Count),
+            ("hardware errors", "hardware_errors_total", Fmt::Count),
         ]),
         kv_line(vec![
             (

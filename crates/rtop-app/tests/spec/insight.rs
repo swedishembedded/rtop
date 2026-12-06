@@ -611,3 +611,91 @@ fn memory_errors_are_named_by_the_module_that_had_them() {
         ]
     );
 }
+
+#[test]
+fn an_rdma_port_that_is_not_active_or_lost_its_link_is_named() {
+    let port = |key: &str, state: &str, downed: u64| {
+        node(EntityKind::RdmaPort, key, &format!("{key} port 1"))
+            .text("state", state)
+            .text("physical_state", "LinkUp")
+            .text("link_layer", "InfiniBand")
+            .metric("rdma_link_downed_total", Metric::u64(downed))
+    };
+    let g = graph(
+        &[],
+        vec![
+            port("mlx5_0/1", "INIT", 0),
+            port("mlx5_1/1", "ACTIVE", 2),
+            port("mlx5_2/1", "ACTIVE", 0),
+        ],
+    );
+    assert_eq!(
+        texts(&insights(&g)),
+        [
+            (
+                Severity::Warning,
+                "RDMA port mlx5_0/1 port 1 has its link up but is INIT, not active (on InfiniBand: no subnet manager has configured it)".to_string()
+            ),
+            (
+                Severity::Warning,
+                "RDMA port mlx5_1/1 port 1 lost its link 2 times after errors it could not recover from".to_string()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn hardware_errors_lead_to_the_hardware_the_latest_names() {
+    let mut g = graph(&[("hardware_errors_total", 2.0)], vec![]);
+    let pci = EntityId::new(EntityKind::PciDevice, "0000:05:00.0");
+    let mut p = GraphPatch::new(CollectorId("t"), 2, Timestamp(2));
+    for (text, subject) in [
+        ("Hardware error: mce: Machine check events logged", None),
+        (
+            "Hardware error: pcieport 0000:00:1c.0: AER: Corrected error received: 0000:05:00.0",
+            Some(pci.clone()),
+        ),
+    ] {
+        let mut e = rtop_core::TelemetryEvent::new(
+            Timestamp(2),
+            Severity::Critical,
+            rtop_core::EventCategory::Hardware,
+            CollectorId("security"),
+            text,
+        );
+        e.subjects.extend(subject);
+        p.events.push(e);
+    }
+    g.apply(p);
+    let found = insights(&g);
+    assert_eq!(
+        texts(&found),
+        [(
+            Severity::Critical,
+            "the kernel reported 2 hardware errors; the latest concerns PCI function 0000:05:00.0"
+                .to_string()
+        )]
+    );
+    assert_eq!(found[0].subject, Some(pci));
+}
+
+#[test]
+fn corrected_hardware_errors_only_warn() {
+    let mut g = graph(&[("hardware_errors_total", 1.0)], vec![]);
+    let mut p = GraphPatch::new(CollectorId("t"), 2, Timestamp(2));
+    p.events.push(rtop_core::TelemetryEvent::new(
+        Timestamp(2),
+        Severity::Warning,
+        rtop_core::EventCategory::Hardware,
+        CollectorId("security"),
+        "Hardware error: EDAC MC1: 1 CE memory read error",
+    ));
+    g.apply(p);
+    assert_eq!(
+        texts(&insights(&g)),
+        [(
+            Severity::Warning,
+            "the kernel reported 1 hardware error, corrected".to_string()
+        )]
+    );
+}

@@ -55,32 +55,32 @@ panics = 6
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 3635
-decisions = 182
-conditions = 245
-cyclomatic = 812
-cognitive = 460
+lines = 3708
+decisions = 185
+conditions = 249
+cyclomatic = 831
+cognitive = 472
 duplicate_tokens = 346
 panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 10977
-decisions = 419
-conditions = 506
-cyclomatic = 1526
-cognitive = 1229
+lines = 10997
+decisions = 421
+conditions = 508
+cyclomatic = 1534
+cognitive = 1231
 duplicate_tokens = 993
 panics = 101
 unsafe_blocks = 0
 
 [totals.rtop-core]
-lines = 1775
+lines = 1777
 decisions = 48
 conditions = 59
-cyclomatic = 346
+cyclomatic = 347
 cognitive = 121
-duplicate_tokens = 364
+duplicate_tokens = 363
 panics = 6
 unsafe_blocks = 0
 
@@ -95,11 +95,11 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-linux]
-lines = 4414
-decisions = 161
-conditions = 191
-cyclomatic = 926
-cognitive = 419
+lines = 4451
+decisions = 167
+conditions = 204
+cyclomatic = 945
+cognitive = 426
 duplicate_tokens = 728
 panics = 136
 unsafe_blocks = 50
@@ -115,7 +115,7 @@ panics = 1
 unsafe_blocks = 0
 
 [totals.rtop-tui]
-lines = 6256
+lines = 6257
 decisions = 235
 conditions = 283
 cyclomatic = 888
@@ -150,15 +150,6 @@ cognitive = 18
 nesting = 4
 statements = 16
 conditions = 5
-params = 2
-
-[[allow.function]]
-id = "rtop_app::insight::hardware::insights"
-cyclomatic = 14
-cognitive = 17
-nesting = 3
-statements = 21
-conditions = 3
 params = 2
 
 [[allow.function]]
@@ -456,6 +447,15 @@ cognitive = 2
 nesting = 2
 statements = 7
 conditions = 1
+params = 1
+
+[[allow.function]]
+id = "rtop_linux::parse::kmsg::hardware_corrected"
+cyclomatic = 5
+cognitive = 2
+nesting = 0
+statements = 1
+conditions = 5
 params = 1
 
 [[allow.function]]

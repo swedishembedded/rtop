@@ -233,7 +233,8 @@ pub(super) fn platform(fs: &MemoryKernelFs) {
         "4,1001,8200000,-;audit: type=1400 apparmor=\"DENIED\" operation=\"open\" profile=\"browser\" name=\"/proc/3000/mountinfo\" pid=3000 comm=\"browser\"\n\
          4,1002,9100000,-;[UFW BLOCK] IN=wlan0 OUT= MAC=00:00:00:00:00:00 SRC=198.51.100.99 DST=192.0.2.15 PROTO=TCP SPT=40404 DPT=23\n\
          3,1003,9600000,-;Out of memory: Killed process 4100 (test-runner) total-vm:9000000kB\n\
-         4,1004,9900000,-;[UFW BLOCK] IN=wlan0 OUT= MAC=00:00:00:00:00:00 SRC=198.51.100.99 DST=192.0.2.15 PROTO=TCP SPT=40405 DPT=3389\n",
+         4,1004,9900000,-;[UFW BLOCK] IN=wlan0 OUT= MAC=00:00:00:00:00:00 SRC=198.51.100.99 DST=192.0.2.15 PROTO=TCP SPT=40405 DPT=3389\n\
+         4,1005,10200000,-;pcieport 0000:00:01.0: AER: Corrected error received: 0000:01:00.0\n",
     );
     fs.file("/proc/sys/net/netfilter/nf_conntrack_max", "262144\n");
 }

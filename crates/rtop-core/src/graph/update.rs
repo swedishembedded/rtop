@@ -153,6 +153,9 @@ pub enum EventCategory {
     Kernel,
     /// Containers, images, networks and volumes, as their runtime reports them.
     Workload,
+    /// Errors the hardware reported: machine checks, PCIe (AER) and memory
+    /// (EDAC) errors.
+    Hardware,
 }
 
 impl EventCategory {
@@ -165,6 +168,7 @@ impl EventCategory {
             EventCategory::Collector => "collector",
             EventCategory::Kernel => "kernel",
             EventCategory::Workload => "workload",
+            EventCategory::Hardware => "hardware",
         }
     }
 }

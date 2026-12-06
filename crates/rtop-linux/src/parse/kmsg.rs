@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! `/dev/kmsg` records and classification of security-relevant kernel
-//! messages.
+//! `/dev/kmsg` records, classification of security-relevant kernel
+//! messages, and the hardware a hardware error report names.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KmsgRecord {
@@ -84,10 +84,64 @@ const RULES: &[(&[&str], KernelEventKind)] = {
         (&[" segfault at "], Segfault),
         (&[" IN=", " OUT=", " PROTO="], FirewallLog),
         (&["Machine check"], HardwareError),
+        // The kernel's HW_ERR prefix: machine checks, APEI/GHES reports.
+        (&["[Hardware Error]"], HardwareError),
         (&["EDAC", "error"], HardwareError),
         (&["AER:"], HardwareError),
+        (&["PCIe Bus Error"], HardwareError),
     ]
 };
+
+/// The hardware a hardware error report is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HardwareSource {
+    /// A PCI function, by its `dddd:bb:dd.f` address.
+    Pci(String),
+    /// An EDAC memory controller, by its number (`mc<n>` in sysfs).
+    MemoryController(u32),
+    /// A logical CPU that took a machine check.
+    Cpu(u32),
+}
+
+/// What a hardware error report names: the PCI function a PCIe error came
+/// from (for a root port's AER report, the source after `received:`), the
+/// memory controller of an EDAC report, or the CPU of a machine check.
+pub fn hardware_source(message: &str) -> Option<HardwareSource> {
+    if let Some(rest) = message.strip_prefix("EDAC MC") {
+        let (n, _) = rest.split_once(':')?;
+        return n.parse().ok().map(HardwareSource::MemoryController);
+    }
+    if message.starts_with("mce:") {
+        let (_, rest) = message.split_once(" CPU ")?;
+        let (n, _) = rest.split_once(':')?;
+        return n.parse().ok().map(HardwareSource::Cpu);
+    }
+    let pci = |s: &str| is_pci_address(s).then(|| HardwareSource::Pci(s.to_owned()));
+    if let Some((_, source)) = message.split_once("error received: ") {
+        return pci(source.split_whitespace().next()?);
+    }
+    // `<driver> <address>: AER: …` or `<driver> <address>: PCIe Bus Error: …`.
+    let (prefix, _) = message.split_once(": ")?;
+    pci(prefix.rsplit(' ').next()?)
+}
+
+/// Whether a hardware error report says the error was corrected (no data
+/// was lost): AER's `Corrected` and EDAC's `CE`. Anything else may have
+/// lost data.
+pub fn hardware_corrected(message: &str) -> bool {
+    message.contains("AER: Corrected")
+        || message.contains("AER: Multiple Corrected")
+        || message.contains("severity=Corrected")
+        || (message.starts_with("EDAC MC") && message.contains(" CE "))
+}
+
+/// `dddd:bb:dd.f`, hexadecimal.
+fn is_pci_address(s: &str) -> bool {
+    let shape: Vec<usize> = s.split([':', '.']).map(str::len).collect();
+    shape == [4, 2, 2, 1]
+        && s.chars()
+            .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
+}
 
 /// Classifies a kernel message; `None` for ordinary log noise.
 pub fn classify(message: &str) -> Option<KernelEventKind> {
@@ -306,6 +360,72 @@ mod tests {
             ("é Killed process 9 é", Some(9)),
         ] {
             assert_eq!(subject_pid(message), want, "{message:?}");
+        }
+    }
+
+    #[test]
+    fn a_hardware_error_names_the_pci_function_controller_or_cpu_it_concerns() {
+        use HardwareSource::*;
+        for (message, want) in [
+            // The root port reports; the source after "received:" erred.
+            (
+                "pcieport 0000:00:1c.0: AER: Corrected error received: 0000:05:00.0",
+                Some(Pci("0000:05:00.0".into())),
+            ),
+            (
+                "nvme 0000:04:00.0: PCIe Bus Error: severity=Corrected, type=Physical Layer, (Receiver ID)",
+                Some(Pci("0000:04:00.0".into())),
+            ),
+            (
+                "pcieport 0000:00:1c.0: AER: Multiple Uncorrected (Fatal) error received: 0000:00:1c.0",
+                Some(Pci("0000:00:1c.0".into())),
+            ),
+            (
+                "EDAC MC1: 1 CE memory read error on CPU_SrcID#0_Ha#0_Chan#1_DIMM#0",
+                Some(MemoryController(1)),
+            ),
+            (
+                "mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 5: be00000000800400",
+                Some(Cpu(3)),
+            ),
+            ("mce: [Hardware Error]: Machine check events logged", None),
+            ("pcieport 0000:zz:1c.0: AER: Corrected error received", None),
+            ("EDAC MCx: error", None),
+        ] {
+            assert_eq!(hardware_source(message), want, "{message}");
+        }
+        for (message, corrected) in [
+            (
+                "pcieport 0000:00:1c.0: AER: Corrected error received: 0000:05:00.0",
+                true,
+            ),
+            (
+                "nvme 0000:04:00.0: PCIe Bus Error: severity=Corrected, type=Physical Layer",
+                true,
+            ),
+            ("EDAC MC1: 1 CE memory read error on DIMM#0", true),
+            ("EDAC MC1: 1 UE memory read error on DIMM#0", false),
+            (
+                "pcieport 0000:00:1c.0: AER: Uncorrected (Fatal) error received: 0000:05:00.0",
+                false,
+            ),
+            (
+                "mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 5: be00",
+                false,
+            ),
+        ] {
+            assert_eq!(hardware_corrected(message), corrected, "{message}");
+        }
+        for message in [
+            "nvme 0000:04:00.0: PCIe Bus Error: severity=Corrected",
+            "mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 5: be00",
+            "{1}[Hardware Error]: Hardware error from APEI Generic Hardware Error Source: 0",
+        ] {
+            assert_eq!(
+                classify(message),
+                Some(KernelEventKind::HardwareError),
+                "{message}"
+            );
         }
     }
 }
