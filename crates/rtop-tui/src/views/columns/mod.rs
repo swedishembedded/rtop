@@ -7,10 +7,12 @@
 mod accel;
 mod network;
 mod security;
+mod workloads;
 
 pub use accel::{cluster_nodes, gpu_clients, gpus};
 pub use network::{communication, interfaces, sockets};
 pub use security::{collectors, events, firewall};
+pub use workloads::{compose, images, networks, volumes, workloads};
 
 use ratatui::style::{Modifier, Style};
 use rtop_app::project::label_of;
@@ -79,7 +81,7 @@ fn colored_pct<'g>(
     move |r, _, _| match node(g, r) {
         Some(n) => {
             let (t, st) = fmt::metric(g, n, key, Fmt::Percent);
-            match n.f64(key) {
+            match rtop_core::workload::value(g, n, key) {
                 Some(v) if st == Style::default() => {
                     (t, Style::default().fg(theme::level(v / scale)))
                 }
@@ -337,60 +339,6 @@ fn edge_metric<'g>(
     }
 }
 
-pub fn workloads(g: &SystemGraph) -> Vec<Column<'_>> {
-    vec![
-        Column::new(
-            "NAME",
-            16,
-            label(g, Style::default().add_modifier(Modifier::BOLD)),
-        )
-        .flex()
-        .sort(SortKey::Name),
-        Column::new("STATE", 9, move |r, _, _| {
-            let n = node(g, r);
-            let s = n
-                .and_then(|n| n.text("health").or_else(|| n.text("state")))
-                .unwrap_or("—")
-                .to_owned();
-            let st = match s.as_str() {
-                "running" | "healthy" => Style::default().fg(theme::GOOD),
-                "unhealthy" | "exited" | "dead" => Style::default().fg(theme::BAD),
-                _ => theme::dim(),
-            };
-            (s, st)
-        })
-        .prio(6),
-        Column::new("CPU%", 6, colored_pct(g, "cpu_usage_percent", 1.0))
-            .right()
-            .sort(SortKey::Cpu),
-        num(g, "MEMORY", 9, "memory_current_bytes", Fmt::Bytes).sort(SortKey::Mem),
-        num(g, "WORKSET", 9, "memory_working_set_bytes", Fmt::Bytes).prio(3),
-        num(g, "LIMIT", 9, "memory_limit_bytes", Fmt::Bytes).prio(2),
-        num(g, "THROTTLE", 8, "cpu_throttled_percent", Fmt::Percent).prio(4),
-        num_pair(
-            g,
-            "NET",
-            10,
-            ("network_rx_bytes_per_second", "network_tx_bytes_per_second"),
-            Fmt::Rate,
-        )
-        .prio(5)
-        .sort(SortKey::Net),
-        disk_io(g),
-        num(g, "PIDS", 5, "pids_current", Fmt::Count).prio(1),
-        Column::new("IMAGE / UNIT", 14, move |r, _, _| {
-            (
-                node(g, r)
-                    .and_then(|n| n.text("image").or_else(|| n.text("unit")))
-                    .unwrap_or("")
-                    .to_owned(),
-                theme::dim(),
-            )
-        })
-        .prio(1),
-    ]
-}
-
 pub fn sensors(g: &SystemGraph) -> Vec<Column<'_>> {
     vec![
         Column::new("SENSOR", 20, label(g, Style::default()))
@@ -568,6 +516,10 @@ pub fn for_panel<'g>(
         Panel::Sockets => sockets(g),
         Panel::Communication => communication(g),
         Panel::Containers | Panel::Services => workloads(g),
+        Panel::Compose => compose(g),
+        Panel::Images => images(g),
+        Panel::Volumes => volumes(g),
+        Panel::Networks => networks(g),
         Panel::Gpus => gpus(g),
         Panel::GpuClients => gpu_clients(g),
         Panel::ClusterNodes => cluster_nodes(g),
@@ -583,6 +535,10 @@ pub fn for_panel<'g>(
 pub fn empty_text(p: Panel) -> &'static str {
     match p {
         Panel::Containers => "No containers: no Docker/Podman/containerd cgroups found",
+        Panel::Compose => "No Compose project among the containers",
+        Panel::Images | Panel::Volumes | Panel::Networks => {
+            "No Docker engine inventory (see Telemetry sources)"
+        }
         Panel::Gpus => "No supported GPU or accelerator found",
         Panel::GpuClients => "No process is using a GPU (or per-process accounting is unavailable)",
         Panel::ClusterNodes => "Not running inside a Slurm job (or scontrol is unavailable)",

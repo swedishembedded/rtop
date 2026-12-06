@@ -10,6 +10,7 @@ pub mod gpu;
 pub mod inspect;
 pub mod modals;
 mod overview;
+mod workloads;
 
 use overview::insight_lines;
 pub use overview::{emergency, overview};
@@ -769,7 +770,7 @@ pub fn body(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
         View::Memory => memory(f, area, c, hits),
         View::Storage => storage(f, area, c, hits),
         View::Network => network(f, area, c, hits),
-        View::Containers => generic(f, area, c, hits, 60, SplitId("containers.tables")),
+        View::Containers => workloads::view(f, area, c, hits),
         View::Gpu => gpu::view(f, area, c, hits),
         View::Security => security(f, area, c, hits),
         View::Sensors => generic(f, area, c, hits, 60, SplitId("sensors.tables")),

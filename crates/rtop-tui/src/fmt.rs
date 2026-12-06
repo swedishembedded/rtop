@@ -16,7 +16,7 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 use rtop_core::graph::MetricEntry;
 use rtop_core::units::{format_bytes, format_duration_secs, format_rate};
-use rtop_core::{Metric, Node, SystemGraph};
+use rtop_core::{Metric, Node, SystemGraph, workload};
 
 use crate::theme;
 
@@ -71,11 +71,15 @@ pub fn value(v: f64, f: Fmt) -> String {
 
 /// Formats one metric entry with availability markers.
 pub fn entry(g: &SystemGraph, e: Option<&MetricEntry>, f: Fmt) -> (String, Style) {
-    let Some(e) = e else {
+    shown(e.map(|e| (e.metric, g.is_stale(e.source))), f)
+}
+
+/// A metric's text and style: stale values carry `*`, estimates `~`.
+fn shown(m: Option<(Metric, bool)>, f: Fmt) -> (String, Style) {
+    let Some((metric, stale)) = m else {
         return ("N/A".into(), theme::faint());
     };
-    let stale = g.is_stale(e.source);
-    match e.metric {
+    match metric {
         Metric::Valid(v) => {
             let s = value(v.as_f64(), f);
             if stale {
@@ -92,7 +96,11 @@ pub fn entry(g: &SystemGraph, e: Option<&MetricEntry>, f: Fmt) -> (String, Style
     }
 }
 
+/// A metric of `n`; a Compose service's or project's is its containers' total.
 pub fn metric(g: &SystemGraph, n: &Node, key: &str, f: Fmt) -> (String, Style) {
+    if workload::is_derived(n.kind) {
+        return shown(workload::metric(g, n, key).map(|m| (m, false)), f);
+    }
     entry(g, n.metrics.get(key), f)
 }
 
@@ -103,7 +111,7 @@ pub fn span(g: &SystemGraph, n: &Node, key: &str, f: Fmt) -> Span<'static> {
 
 /// Sum of two rate metrics (read + write); unavailable only if both are.
 pub fn pair(g: &SystemGraph, n: &Node, a: &str, b: &str, f: Fmt) -> (String, Style) {
-    match (n.f64(a), n.f64(b)) {
+    match (workload::value(g, n, a), workload::value(g, n, b)) {
         (None, None) => metric(g, n, a, f),
         (x, y) => (
             value(x.unwrap_or(0.0) + y.unwrap_or(0.0), f),

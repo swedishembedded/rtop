@@ -62,6 +62,9 @@ pub struct Location {
     pub inspect: Option<EntityId>,
     pub tables: Vec<TableState>,
     pub focus: usize,
+    /// The panel other than the first that had focus last (1 until one
+    /// had): a view that shows one of its other panels at a time shows it.
+    pub alternate: usize,
     pub detail: DetailScroll,
 }
 
@@ -103,6 +106,7 @@ impl Location {
             inspect: None,
             tables,
             focus: 0,
+            alternate: 1,
             detail: DetailScroll::default(),
         }
     }
@@ -113,7 +117,16 @@ impl Location {
             inspect: Some(id),
             tables: vec![TableState::new(Panel::Relations, SortKey::Name)],
             focus: 0,
+            alternate: 1,
             detail: DetailScroll::default(),
+        }
+    }
+
+    /// Focuses table `i`, remembering it as the alternate when it is not the first.
+    pub fn set_focus(&mut self, i: usize) {
+        self.focus = i;
+        if i > 0 {
+            self.alternate = i;
         }
     }
 

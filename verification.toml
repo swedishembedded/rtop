@@ -55,12 +55,12 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 2910
-decisions = 148
-conditions = 203
-cyclomatic = 667
-cognitive = 391
-duplicate_tokens = 394
+lines = 2978
+decisions = 151
+conditions = 208
+cyclomatic = 683
+cognitive = 397
+duplicate_tokens = 348
 panics = 20
 unsafe_blocks = 0
 
@@ -75,11 +75,11 @@ panics = 97
 unsafe_blocks = 0
 
 [totals.rtop-core]
-lines = 1752
-decisions = 46
-conditions = 57
-cyclomatic = 338
-cognitive = 120
+lines = 1768
+decisions = 48
+conditions = 59
+cyclomatic = 345
+cognitive = 121
 duplicate_tokens = 300
 panics = 6
 unsafe_blocks = 0
@@ -115,13 +115,13 @@ panics = 1
 unsafe_blocks = 0
 
 [totals.rtop-tui]
-lines = 5696
-decisions = 213
-conditions = 257
-cyclomatic = 788
-cognitive = 632
-duplicate_tokens = 2229
-panics = 108
+lines = 5917
+decisions = 218
+conditions = 263
+cyclomatic = 815
+cognitive = 651
+duplicate_tokens = 2662
+panics = 109
 unsafe_blocks = 2
 
 [totals.xtask]
@@ -163,7 +163,7 @@ params = 1
 
 [[allow.function]]
 id = "rtop_app::project::project"
-cyclomatic = 26
+cyclomatic = 30
 cognitive = 12
 nesting = 5
 statements = 24
@@ -235,7 +235,7 @@ params = 4
 
 [[allow.function]]
 id = "rtop_app::view::Panel::title"
-cyclomatic = 18
+cyclomatic = 22
 cognitive = 1
 nesting = 1
 statements = 1
@@ -487,7 +487,7 @@ params = 1
 
 [[allow.function]]
 id = "rtop_tui::views::columns::for_panel"
-cyclomatic = 17
+cyclomatic = 21
 cognitive = 1
 nesting = 1
 statements = 1

@@ -97,6 +97,14 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- The workload view (`6`): containers above, and below them Compose,
+  services, images, volumes or networks, chosen by a row of tabs (the one
+  that had focus last stays shown). Compose projects list their services
+  with their running containers' totals (`RUNNING 2/3`, health, CPU,
+  memory, traffic, disk I/O), each shown only when every running replica
+  has the value and counting a shared network namespace once; images,
+  volumes and networks show how many containers, mounts or members use
+  them, `unused` when none do.
 - Compose projects and services, discovered from the canonical labels of
   running and stopped containers: a project `contains` its services, a
   service its containers. A container is an `instance_of` its image and a

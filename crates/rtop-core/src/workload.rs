@@ -115,6 +115,28 @@ fn sum<'m>(parts: impl Iterator<Item = Option<&'m Metric>>) -> Option<Metric> {
     })
 }
 
+/// Whether `kind`'s metrics are derived from its containers rather than observed.
+pub fn is_derived(kind: EntityKind) -> bool {
+    matches!(
+        kind,
+        EntityKind::ComposeProject | EntityKind::ComposeService
+    )
+}
+
+/// `key` of `n`: as observed, or for a Compose service or project, its total.
+pub fn metric(g: &SystemGraph, n: &Node, key: &str) -> Option<Metric> {
+    match n.kind {
+        k if !is_derived(k) => n.metric(key).copied(),
+        _ if key.starts_with("network_") => network_total(g, &n.id, key),
+        _ => total(g, &n.id, key),
+    }
+}
+
+/// [`metric`] as a number, when it has one.
+pub fn value(g: &SystemGraph, n: &Node, key: &str) -> Option<f64> {
+    metric(g, n, key).and_then(|m| m.as_f64())
+}
+
 /// The worst health among the containers of `id` that report one:
 /// unhealthy, then starting, then healthy.
 pub fn health<'g>(g: &'g SystemGraph, id: &EntityId) -> Option<&'g str> {

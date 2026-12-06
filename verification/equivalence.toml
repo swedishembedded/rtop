@@ -493,3 +493,91 @@ reason = "member_of reads \"member of\": a container is a member of its network 
 [[difference]]
 observation = "shots/inspect-process-50x16.html"
 reason = "member_of reads \"member of\": a container is a member of its network namespace and networks as a process is of its cgroup, so the relation no longer says cgroup."
+
+[[difference]]
+observation = "sessions/binding-006-overview.txt"
+reason = "The workload view (6) shows the containers above a row of tabs (Compose, Services, Images, Volumes, Networks) and the tab that had focus last below them, instead of containers above services."
+
+[[difference]]
+observation = "sessions/binding-006-rows.txt"
+reason = "The workload view (6) shows the containers above a row of tabs (Compose, Services, Images, Volumes, Networks) and the tab that had focus last below them, instead of containers above services."
+
+[[difference]]
+observation = "shots/containers-120x36.html"
+reason = "The workload view (6) shows the containers above a row of tabs (Compose, Services, Images, Volumes, Networks) and the tab that had focus last below them, instead of containers above services."
+
+[[difference]]
+observation = "shots/containers-160x48.html"
+reason = "The workload view (6) shows the containers above a row of tabs (Compose, Services, Images, Volumes, Networks) and the tab that had focus last below them, instead of containers above services."
+
+[[difference]]
+observation = "shots/containers-50x16.html"
+reason = "The workload view (6) shows the containers above a row of tabs (Compose, Services, Images, Volumes, Networks) and the tab that had focus last below them, instead of containers above services."
+
+[[difference]]
+observation = "shots/containers-80x24.html"
+reason = "The workload view (6) shows the containers above a row of tabs (Compose, Services, Images, Volumes, Networks) and the tab that had focus last below them, instead of containers above services."
+
+[[difference]]
+observation = "sessions/binding-081-rows.txt"
+reason = "The help names view 6 Workloads: containers, Compose, services, images, volumes, networks."
+
+[[difference]]
+observation = "shots/help-50x16.html"
+reason = "The help names view 6 Workloads: containers, Compose, services, images, volumes, networks."
+
+[[difference]]
+observation = "shots/help-80x24.html"
+reason = "The help names view 6 Workloads: containers, Compose, services, images, volumes, networks."
+
+[[difference]]
+observation = "shots/containers-images-120x36.html"
+reason = "New screens: the Images, Volumes and Networks tabs of the workload view, taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/containers-images-160x48.html"
+reason = "New screens: the Images, Volumes and Networks tabs of the workload view, taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/containers-images-50x16.html"
+reason = "New screens: the Images, Volumes and Networks tabs of the workload view, taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/containers-images-80x24.html"
+reason = "New screens: the Images, Volumes and Networks tabs of the workload view, taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/containers-volumes-120x36.html"
+reason = "New screens: the Images, Volumes and Networks tabs of the workload view, taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/containers-volumes-160x48.html"
+reason = "New screens: the Images, Volumes and Networks tabs of the workload view, taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/containers-volumes-50x16.html"
+reason = "New screens: the Images, Volumes and Networks tabs of the workload view, taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/containers-volumes-80x24.html"
+reason = "New screens: the Images, Volumes and Networks tabs of the workload view, taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/containers-networks-120x36.html"
+reason = "New screens: the Images, Volumes and Networks tabs of the workload view, taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/containers-networks-160x48.html"
+reason = "New screens: the Images, Volumes and Networks tabs of the workload view, taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/containers-networks-50x16.html"
+reason = "New screens: the Images, Volumes and Networks tabs of the workload view, taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/containers-networks-80x24.html"
+reason = "New screens: the Images, Volumes and Networks tabs of the workload view, taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/index.txt"
+reason = "New screens: the Images, Volumes and Networks tabs of the workload view, taken after the baseline's screens."

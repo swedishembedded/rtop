@@ -174,8 +174,14 @@ full detail (see [Slurm jobs and GPU clusters](#slurm-jobs-and-gpu-clusters)).
 
 ![Nodes view: the Slurm job's nodes with GPU and fabric load](docs/screenshots/nodes.webp)
 
-**Containers and services** (`6`). cgroup v2 accounting joined with Docker
-metadata. `WORKSET` values carry `~` because they are estimates; an unlimited
+**Workloads** (`6`). Containers above; below them, one of Compose,
+services, images, volumes and networks, chosen by tabs (`Tab`/`l` moves
+focus to the next, a click on a tab shows it). Compose projects list their
+services with their running containers' totals (`RUNNING 2/3`, CPU, memory,
+traffic, disk I/O), each shown only when every running replica has the
+value; images, volumes and networks show how many containers, mounts or
+members use them, `unused` when none do. cgroup v2 accounting joined with
+Docker metadata. `WORKSET` values carry `~` because they are estimates; an unlimited
 memory limit is `N/A`, not `0`. A container's traffic is its network
 namespace's: containers that share one, or use the host's, show it as not
 measurable rather than each claiming all of it, and the namespace itself is
@@ -271,7 +277,7 @@ process removes it from the simulation and sends no real signal.
 | `3` | Memory |
 | `4` | Storage and filesystems |
 | `5` | Networking and sockets |
-| `6` | Containers and services |
+| `6` | Workloads: containers, Compose, services, images, volumes, networks |
 | `7` | GPUs and accelerators |
 | `8` | Security, events and telemetry health |
 | `9` | Sensors and power |

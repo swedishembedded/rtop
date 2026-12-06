@@ -110,7 +110,7 @@ bindings! {
     ['3'] => Cmd::View(View::Memory), "Views", "Memory";
     ['4'] => Cmd::View(View::Storage), "Views", "Storage and filesystems";
     ['5'] => Cmd::View(View::Network), "Views", "Networking and sockets";
-    ['6'] => Cmd::View(View::Containers), "Views", "Containers and services";
+    ['6'] => Cmd::View(View::Containers), "Views", "Workloads: containers, Compose, services, images, volumes, networks";
     ['7'] => Cmd::View(View::Gpu), "Views", "GPUs and accelerators";
     ['8'] => Cmd::View(View::Security), "Views", "Security, events and telemetry health";
     ['9'] => Cmd::View(View::Sensors), "Views", "Sensors and power";

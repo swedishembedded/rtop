@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use rtop_core::{EdgeKind, EntityId, EntityKind, Node, SystemGraph};
+use rtop_core::{EdgeKind, EntityId, EntityKind, Node, SystemGraph, workload};
 
 use crate::filter::Filter;
 use crate::state::TableState;
@@ -67,8 +67,11 @@ enum SortVal {
     Missing,
 }
 
-fn sum(n: &Node, keys: &[&str]) -> Option<f64> {
-    let vals: Vec<f64> = keys.iter().filter_map(|k| n.f64(k)).collect();
+fn sum(g: &SystemGraph, n: &Node, keys: &[&str]) -> Option<f64> {
+    let vals: Vec<f64> = keys
+        .iter()
+        .filter_map(|k| workload::value(g, n, k))
+        .collect();
     (!vals.is_empty()).then(|| vals.iter().sum())
 }
 
@@ -90,15 +93,16 @@ fn node_value(g: &SystemGraph, n: &Node, key: SortKey) -> SortVal {
             .and_then(|p| p.as_u64())
             .map(|p| p as f64)
             .or_else(|| n.attr("index").and_then(|p| p.as_u64()).map(|p| p as f64))),
-        SortKey::Cpu => num(n.f64("cpu_usage_percent")),
+        SortKey::Cpu => num(workload::value(g, n, "cpu_usage_percent")),
         SortKey::Mem => num(n
             .f64("rss_bytes")
-            .or_else(|| n.f64("memory_current_bytes"))
+            .or_else(|| workload::value(g, n, "memory_current_bytes"))
             .or_else(|| n.f64("vram_used_bytes"))
             .or_else(|| n.f64("used_percent"))),
         SortKey::Pss => num(n.f64("pss_bytes")),
         SortKey::Virt => num(n.f64("virtual_bytes")),
         SortKey::Io => num(sum(
+            g,
             n,
             &[
                 "io_read_bytes_per_second",
@@ -108,6 +112,7 @@ fn node_value(g: &SystemGraph, n: &Node, key: SortKey) -> SortVal {
             ],
         )),
         SortKey::Net => num(sum(
+            g,
             n,
             &[
                 "tcp_rx_bytes_per_second",
@@ -244,7 +249,11 @@ pub fn project(g: &SystemGraph, t: &TableState, ctx: ProjectionContext<'_>) -> R
         Panel::Sockets => Rows::flat(sorted_nodes(g, EntityKind::Socket, t)),
         Panel::Communication => Rows::flat(sorted(g, edges(g, EdgeKind::CommunicatesWith, f), t)),
         Panel::Containers => Rows::flat(sorted_nodes(g, EntityKind::Container, t)),
+        Panel::Compose => compose(g, t),
         Panel::Services => Rows::flat(sorted_nodes(g, EntityKind::Service, t)),
+        Panel::Images => Rows::flat(sorted_nodes(g, EntityKind::ContainerImage, t)),
+        Panel::Volumes => Rows::flat(sorted_nodes(g, EntityKind::Volume, t)),
+        Panel::Networks => Rows::flat(sorted_nodes(g, EntityKind::ContainerNetwork, t)),
         Panel::Gpus => Rows::flat(sorted_nodes(g, EntityKind::Gpu, t)),
         Panel::GpuClients => Rows::flat(sorted(g, edges(g, EdgeKind::UsesGpu, f), t)),
         Panel::ClusterNodes => Rows::flat(sorted_nodes(g, EntityKind::ClusterNode, t)),
@@ -332,6 +341,44 @@ pub fn label_of(g: &SystemGraph, id: &EntityId) -> String {
         },
         None => id.to_string(),
     }
+}
+
+/// Compose projects, each followed by the services it contains, both in the
+/// table's order. A filter keeps a matching project with all its services,
+/// and a matching service with its project.
+fn compose(g: &SystemGraph, t: &TableState) -> Rows {
+    let f = &t.filter;
+    let matches = |r: &RowId| {
+        r.entity()
+            .and_then(|id| g.node(id))
+            .is_some_and(|n| f.matches(n))
+    };
+    let all = Filter::default();
+    let (mut ids, mut depth, mut kids) = (Vec::new(), Vec::new(), Vec::new());
+    for project in sorted(g, nodes(g, EntityKind::ComposeProject, &all), t) {
+        let services = project.entity().map_or_else(Vec::new, |id| {
+            g.outgoing(id)
+                .filter(|e| e.key.kind == EdgeKind::Contains)
+                .filter(|e| e.key.target.kind() == Some(EntityKind::ComposeService))
+                .map(|e| RowId::Node(e.key.target.clone()))
+                .collect()
+        });
+        let whole = matches(&project);
+        let shown: Vec<RowId> = sorted(g, services, t)
+            .into_iter()
+            .filter(|s| whole || matches(s))
+            .collect();
+        if !whole && shown.is_empty() {
+            continue;
+        }
+        ids.push(project);
+        depth.push(0);
+        kids.push(!shown.is_empty());
+        depth.extend(shown.iter().map(|_| 1));
+        kids.extend(shown.iter().map(|_| false));
+        ids.extend(shown);
+    }
+    Rows::from(ids, depth, kids)
 }
 
 fn process_tree(g: &SystemGraph, t: &TableState, collapsed: &HashSet<EntityId>) -> Rows {

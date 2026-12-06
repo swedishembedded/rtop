@@ -88,6 +88,26 @@ fn every_panel_gets_its_columns_and_its_empty_text() {
             "No containers: no Docker/Podman/containerd cgroups found",
         ),
         (Panel::Services, "NAME", "Nothing to show"),
+        (
+            Panel::Compose,
+            "PROJECT / SERVICE",
+            "No Compose project among the containers",
+        ),
+        (
+            Panel::Images,
+            "IMAGE",
+            "No Docker engine inventory (see Telemetry sources)",
+        ),
+        (
+            Panel::Volumes,
+            "VOLUME",
+            "No Docker engine inventory (see Telemetry sources)",
+        ),
+        (
+            Panel::Networks,
+            "NETWORK",
+            "No Docker engine inventory (see Telemetry sources)",
+        ),
         (Panel::Gpus, "GPU", "No supported GPU or accelerator found"),
         (
             Panel::GpuClients,
@@ -1896,4 +1916,79 @@ fn a_load_that_comes_from_a_stale_collector_is_dimmed_not_coloured_by_level() {
         cell(&cols, "%", &r(EntityKind::LogicalCpu, "0")),
         ("95.0%*".into(), theme::dim())
     );
+}
+
+// ----- workloads -------------------------------------------------------------
+
+#[test]
+fn compose_rows_show_their_containers_totals_and_inventories_their_users() {
+    let svc = nid(EntityKind::ComposeService, "p/web");
+    let [a, b] = ["a", "b"].map(|k| nid(EntityKind::Container, k));
+    let image = nid(
+        EntityKind::ContainerImage,
+        "docker:local:aa11aa11aa11aa11ffff",
+    );
+    let unused = nid(EntityKind::ContainerImage, "docker:local:bb22");
+    let volume = nid(EntityKind::Volume, "docker:local:db");
+    let mount = nid(EntityKind::ContainerMount, "x:/data");
+    let mut build = Build::new();
+    build.nodes(vec![
+        nu(EntityKind::ComposeService, "p/web").text("name", "web"),
+        nu(EntityKind::Container, "a")
+            .attr("state", "running")
+            .attr("health", "healthy")
+            .metric("cpu_usage_percent", Metric::f64(30.0))
+            .metric("memory_current_bytes", Metric::u64(1 << 20)),
+        nu(EntityKind::Container, "b")
+            .attr("state", "exited")
+            .attr("health", "unhealthy"),
+        NodeUpdate::new(EntityKind::ContainerImage, image.clone()).text("name", "web:1"),
+        NodeUpdate::new(EntityKind::ContainerImage, unused.clone()).text("name", "web:0"),
+        NodeUpdate::new(EntityKind::Volume, volume.clone()).text("name", "db"),
+        NodeUpdate::new(EntityKind::ContainerMount, mount.clone()),
+    ]);
+    let e = |kind, from: &EntityId, to: &EntityId| {
+        rtop_core::EdgeUpdate::new(
+            kind,
+            from.clone(),
+            to.clone(),
+            rtop_core::Evidence::RuntimeReported,
+        )
+    };
+    build.edges(vec![
+        e(EdgeKind::Contains, &svc, &a),
+        e(EdgeKind::Contains, &svc, &b),
+        e(EdgeKind::InstanceOf, &a, &image),
+        e(EdgeKind::BackedBy, &mount, &volume),
+    ]);
+    let g = build.g;
+    let cols = columns::compose(&g);
+    let web = RowId::Node(svc);
+    assert_eq!(
+        cell(&cols, "RUNNING", &web),
+        ("1/2".into(), fg(theme::WARN))
+    );
+    assert_eq!(
+        cell(&cols, "HEALTH", &web),
+        ("unhealthy".into(), fg(theme::BAD))
+    );
+    assert_eq!(cell(&cols, "CPU%", &web).0, "30.0%");
+    assert_eq!(cell(&cols, "MEMORY", &web).0, "1.00 MiB");
+    // A service's own name is bold at the top level and marked as a child below it.
+    assert_eq!(
+        (col(&cols, "PROJECT / SERVICE", 0).cell)(&web, 1, 20).0,
+        "└ web"
+    );
+    let cols = columns::images(&g);
+    assert_eq!(
+        cell(&cols, "CONTAINERS", &RowId::Node(image.clone())).0,
+        "1"
+    );
+    assert_eq!(
+        cell(&cols, "CONTAINERS", &RowId::Node(unused)),
+        ("unused".into(), theme::faint())
+    );
+    assert_eq!(cell(&cols, "ID", &RowId::Node(image)).0, "aa11aa11aa11");
+    let cols = columns::volumes(&g);
+    assert_eq!(cell(&cols, "MOUNTS", &RowId::Node(volume)).0, "1");
 }

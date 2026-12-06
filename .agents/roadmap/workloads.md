@@ -23,11 +23,13 @@ implements it.
   weights, cpusets, pids.max, full PSI): items of the telemetry coverage
   ledger's Containers section, closed there.
 
-## WP05: workload workspace (view 6)
+## WP05: workload workspace, remaining
 
-- Containers, Services, Compose, Images, Volumes, Networks, Events
-  subsections of the existing view; detail sections; navigation Project →
-  Service → Container → Process/Image/Volume/Network/Cgroup; compact layout.
+- Detail sections for the selected container (overview, processes,
+  network, mounts) beside the tables on wide terminals; `:view` aliases
+  for the tabs (`:view images`).
+- Screenshots in `docs/screenshots/` refreshed with the new view (with the
+  owner's confirmation).
 
 ## WP06: logs and events
 

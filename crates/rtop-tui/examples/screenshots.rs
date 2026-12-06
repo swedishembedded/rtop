@@ -209,6 +209,10 @@ fn scripts() -> Vec<(&'static str, Script)> {
         ("signal-menu", |s| s.keys("1jgs")),
         ("help", |s| s.key(KeyCode::F(1))),
         ("emergency", |s| s.keys("!")),
+        // Added after the screens of the baseline release, so their demo clock is unchanged.
+        ("containers-images", |s| s.keys("6lll")),
+        ("containers-volumes", |s| s.keys("6llll")),
+        ("containers-networks", |s| s.keys("6lllll")),
     ]
 }
 

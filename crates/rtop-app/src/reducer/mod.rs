@@ -213,7 +213,7 @@ fn move_cursor(s: &mut AppState, panel_idx: usize, delta: i64) {
 
 fn focus_panel(s: &mut AppState, panel: Panel) -> Option<usize> {
     let i = s.location.tables.iter().position(|t| t.panel == panel)?;
-    s.location.focus = i;
+    s.location.set_focus(i);
     Some(i)
 }
 
@@ -629,7 +629,7 @@ pub fn run(s: &mut AppState, g: &SystemGraph, cmd: Cmd, fx: &mut Vec<Effect>) {
         Cmd::Up => move_cursor(s, f, -1),
         Cmd::FocusNext | Cmd::FocusPrev => {
             let by = if cmd == Cmd::FocusNext { 1 } else { -1 };
-            s.location.focus = step(f, s.location.tables.len(), by);
+            s.location.set_focus(step(f, s.location.tables.len(), by));
         }
         Cmd::Top => select_index(s, f, 0),
         Cmd::Bottom => select_index(s, f, usize::MAX),

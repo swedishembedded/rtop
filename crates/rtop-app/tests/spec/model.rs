@@ -86,7 +86,14 @@ fn every_view_has_its_panels_and_its_default_sort() {
         ),
         (
             View::Containers,
-            vec![Panel::Containers, Panel::Services],
+            vec![
+                Panel::Containers,
+                Panel::Compose,
+                Panel::Services,
+                Panel::Images,
+                Panel::Volumes,
+                Panel::Networks,
+            ],
             SortKey::Cpu,
         ),
         (
@@ -447,4 +454,33 @@ fn every_binding_is_documented_and_reaches_its_command() {
             );
         }
     }
+}
+
+#[test]
+fn a_view_remembers_which_of_its_other_panels_had_focus_last() {
+    let mut t = Session::in_view(View::Containers);
+    // Until another panel had focus, the second panel is the one shown beside the first.
+    assert_eq!(t.s.location.alternate, 1);
+    t.run(Cmd::FocusNext);
+    t.run(Cmd::FocusNext);
+    t.run(Cmd::FocusNext);
+    assert_eq!(t.s.location.table().panel, Panel::Images);
+    // Tab past the last panel wraps to the first; the last other panel stays shown beside it.
+    t.run(Cmd::FocusNext);
+    t.run(Cmd::FocusNext);
+    t.run(Cmd::FocusNext);
+    assert_eq!(t.s.location.focus, 0);
+    assert_eq!(
+        t.s.location.tables[t.s.location.alternate].panel,
+        Panel::Networks
+    );
+    // A click focuses too.
+    t.click_row(
+        Panel::Volumes,
+        rtop_app::RowId::Node(rtop_core::EntityId::host()),
+    );
+    assert_eq!(
+        t.s.location.tables[t.s.location.alternate].panel,
+        Panel::Volumes
+    );
 }

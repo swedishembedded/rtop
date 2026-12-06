@@ -210,16 +210,18 @@ fn storage_and_the_other_two_table_views_split_their_height_by_a_fixed_proportio
     );
     assert_eq!(devices.y + devices.height, mounts.y);
     assert_eq!(shot.fg_of("Latency"), theme::FAINT);
-    // The workload and sensor views have no summary, only their two tables, 60 / 40.
+    // The workload view: containers above, a row of tabs, and the tab shown below it.
     w.keys("6");
     let shot = w.draw(100, 40);
     let (a, b) = (
         shot.hits.panel_rect(Panel::Containers).unwrap(),
-        shot.hits.panel_rect(Panel::Services).unwrap(),
+        shot.hits.panel_rect(Panel::Compose).unwrap(),
     );
     assert!(a.height > b.height, "{a:?} {b:?}");
-    assert_eq!(a.y + a.height, b.y);
+    assert_eq!(a.y + a.height + 1, b.y, "the tab row lies between them");
+    assert!(shot.has(" Compose   Services   Images   Volumes   Networks "));
     assert!(!shot.has("Storage"));
+    // The sensor view has no summary, only its two tables, 60 / 40.
     w.keys("9");
     let shot = w.draw(100, 40);
     let (a, b) = (

@@ -362,6 +362,9 @@ fn each_panel_lists_the_entities_of_its_kind() {
         (Panel::Sockets, EntityKind::Socket),
         (Panel::Containers, EntityKind::Container),
         (Panel::Services, EntityKind::Service),
+        (Panel::Images, EntityKind::ContainerImage),
+        (Panel::Volumes, EntityKind::Volume),
+        (Panel::Networks, EntityKind::ContainerNetwork),
         (Panel::Gpus, EntityKind::Gpu),
         (Panel::ClusterNodes, EntityKind::ClusterNode),
         (Panel::Sensors, EntityKind::Sensor),
@@ -714,4 +717,67 @@ fn a_filter_turns_the_tree_into_a_flat_table() {
     assert_eq!(r.position(&row(33)), None);
     assert_eq!(r.len(), 2);
     assert!(!r.is_empty());
+}
+
+#[test]
+fn compose_lists_projects_with_their_services_by_their_containers_totals() {
+    let p = |k: &str| EntityId::new(EntityKind::ComposeProject, k);
+    let sv = |k: &str| EntityId::new(EntityKind::ComposeService, k);
+    let c = |k: &str| EntityId::new(EntityKind::Container, k);
+    let running = |k: &str, cpu: f64| {
+        node(EntityKind::Container, k, k)
+            .attr("state", "running")
+            .metric("cpu_usage_percent", Metric::f64(cpu))
+    };
+    let mut g = graph(vec![
+        node(EntityKind::ComposeProject, "shop", "shop"),
+        node(EntityKind::ComposeProject, "blog", "blog"),
+        node(EntityKind::ComposeService, "shop/web", "web"),
+        node(EntityKind::ComposeService, "shop/db", "db"),
+        node(EntityKind::ComposeService, "blog/app", "app"),
+        running("w1", 10.0),
+        running("w2", 10.0),
+        running("d1", 50.0),
+        running("a1", 5.0),
+    ]);
+    patched(&mut g, 2, |patch| {
+        for (from, to) in [
+            (p("shop"), sv("shop/web")),
+            (p("shop"), sv("shop/db")),
+            (p("blog"), sv("blog/app")),
+            (sv("shop/web"), c("w1")),
+            (sv("shop/web"), c("w2")),
+            (sv("shop/db"), c("d1")),
+            (sv("blog/app"), c("a1")),
+        ] {
+            patch.edge(edge(EdgeKind::Contains, from, to));
+        }
+    });
+    // By CPU: the busiest project first, each followed by its services, busiest first.
+    let t = table(Panel::Compose, SortKey::Cpu, true, "");
+    let collapsed = HashSet::new();
+    let ctx = ProjectionContext {
+        tree: false,
+        collapsed: &collapsed,
+        inspect: None,
+    };
+    let rows = project(&g, &t, ctx);
+    assert_eq!(
+        rows.ids,
+        [
+            p("shop"),
+            sv("shop/db"),
+            sv("shop/web"),
+            p("blog"),
+            sv("blog/app")
+        ]
+        .map(RowId::Node)
+    );
+    assert_eq!(rows.depth, [0, 1, 1, 0, 1]);
+    // A filter keeps a matching service with its project, and a matching project whole.
+    let t = table(Panel::Compose, SortKey::Name, false, "web");
+    assert_eq!(
+        rows_of(&g, &t),
+        [p("shop"), sv("shop/web")].map(RowId::Node)
+    );
 }
