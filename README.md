@@ -738,12 +738,20 @@ make shots       # render every view from the demo machine into target/shots/
 - **`make check/audit`** needs `cargo-audit`; CI runs it on every push.
 
 
-`make test/docker` runs one test against the local Docker daemon: it
-starts a uniquely named container from an image already present
-(`RTOP_TEST_IMAGE`, default `alpine:3.24`; nothing is pulled), checks that
-rtop observes it, reads its stdout and stderr, pauses, unpauses, stops,
-starts, kills and removes it, and removes it however the test ends. No
-other container is touched.
+`make test/docker` runs the tests that need the local Docker daemon. Each
+creates uniquely named resources from an image already present
+(`RTOP_TEST_IMAGE`, default `alpine:3.24`; nothing is pulled) and removes
+them however it ends; nothing else is touched. They check that rtop
+observes a container, reads its stdout and stderr, and pauses, unpauses,
+stops, starts, kills and removes it; removes a volume only once no
+container uses it; brings a Compose project up and down, by the
+controller and through the interface; opens a shell in a container; and,
+behind a proxy that answers control requests as a denying authorization
+plugin does, reports the denial while still observing the container. They
+pass against a rootless daemon, where container processes live in another
+PID namespace, so their connections are checked only where rtop can see
+the daemon's processes.
+
 ## Releases
 
 rtop follows semantic versioning with one version shared by all crates.

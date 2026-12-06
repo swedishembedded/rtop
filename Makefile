@@ -99,7 +99,7 @@ test/unit:
 test/e2e:
 	$(CARGO) test $(CARGO_FLAGS) --workspace --test '*'
 
-## test/docker - against the local Docker daemon: observe, read the log of, manage and open a shell in disposable containers it creates and removes (needs RTOP_TEST_IMAGE, default alpine:3.24, present locally; nothing is pulled)
+## test/docker - against the local Docker daemon: observe, read the log of, manage and open a shell in disposable containers, volumes and Compose projects it creates and removes, also behind a denying authorization proxy (needs RTOP_TEST_IMAGE, default alpine:3.24, present locally; nothing is pulled)
 test/docker:
 	$(CARGO) test $(CARGO_FLAGS) -p rtop --test live_docker -- --ignored --nocapture
 	$(CARGO) test $(CARGO_FLAGS) -p rtop --test pty -- --ignored --nocapture docker

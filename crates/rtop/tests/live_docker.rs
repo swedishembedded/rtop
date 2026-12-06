@@ -38,9 +38,11 @@ struct Disposable {
 }
 
 impl Disposable {
-    fn start() -> Disposable {
+    /// A running container named after `test`, so tests running at once
+    /// never share one.
+    fn start(test: &str) -> Disposable {
         let image = std::env::var("RTOP_TEST_IMAGE").unwrap_or_else(|_| "alpine:3.24".into());
-        let name = format!("rtop-live-test-{}", std::process::id());
+        let name = format!("rtop-live-{test}-{}", std::process::id());
         let script = "echo hello from rtop; echo oops >&2; exec sleep 300";
         let out = docker(&[
             "run",
@@ -90,7 +92,7 @@ fn eventually(what: &str, mut ok: impl FnMut() -> bool) {
 #[test]
 #[ignore = "needs a Docker daemon and a local image (make test/docker)"]
 fn a_real_container_is_observed_its_log_read_and_its_lifecycle_managed() {
-    let c = Disposable::start();
+    let c = Disposable::start("lifecycle");
     let identity =
         ContainerIdentity::new(ContainerRuntime::Docker, EngineScope::Local, &c.id).unwrap();
     let endpoint =
@@ -318,4 +320,83 @@ fn a_named_compose_project_is_brought_up_and_down() {
     );
     assert_eq!(running(), 0);
     drop(scratch);
+}
+
+/// An authorization plugin's answer in front of the real daemon: reads are
+/// forwarded, anything else is refused with the 403 Docker returns when a
+/// plugin denies a request. Serves until the test ends.
+fn authorization_proxy(upstream: String, socket: &std::path::Path) {
+    use std::io::{Read, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let listener = UnixListener::bind(socket).unwrap();
+    std::thread::spawn(move || {
+        for mut client in listener.incoming().map_while(Result::ok) {
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && client.read(&mut byte).unwrap_or(0) == 1 {
+                head.push(byte[0]);
+            }
+            if head.starts_with(b"GET ") {
+                let mut daemon = UnixStream::connect(&upstream).unwrap();
+                daemon.write_all(&head).unwrap();
+                let _ = std::io::copy(&mut daemon, &mut client);
+            } else {
+                let body = r#"{"message":"authorization denied by plugin rtop-test-authz: control is not allowed"}"#;
+                let _ = write!(
+                    client,
+                    "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "needs a Docker daemon and a local image (make test/docker)"]
+fn a_daemon_that_denies_control_is_reported_and_still_observed() {
+    let c = Disposable::start("authz");
+    let identity =
+        ContainerIdentity::new(ContainerRuntime::Docker, EngineScope::Local, &c.id).unwrap();
+    let real = Endpoint::from_docker_host(std::env::var("DOCKER_HOST").ok().as_deref()).unwrap();
+    let dir = std::env::temp_dir().join(format!("rtop-live-authz-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("docker.sock");
+    authorization_proxy(real.socket().to_owned(), &socket);
+    let host = format!("unix://{}", socket.display());
+    let client = std::sync::Arc::new(DockerClient::new(
+        Endpoint::from_docker_host(Some(&host)).unwrap(),
+    ));
+    let w = DockerWorkloads::new(client.clone(), client.clone());
+    let target = WorkloadTarget {
+        entity: identity.entity_id(),
+        container: identity.clone(),
+        name: c.name.clone(),
+    };
+    let outcome = w.act(&target, WorkloadAction::Stop);
+    assert!(
+        matches!(&outcome, WorkloadOutcome::PermissionDenied(why) if why.contains("authorization denied by plugin rtop-test-authz")),
+        "{outcome:?}"
+    );
+    assert_eq!(c.state().as_deref(), Some("running"), "nothing was done");
+    // Reads are still allowed: the container is observed through the same
+    // daemon, with its log.
+    let out = Command::new(env!("CARGO_BIN_EXE_rtop"))
+        .args(["--stats", "--json", "--no-cluster", "--interval", "1s"])
+        .env("DOCKER_HOST", &host)
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("a JSON document");
+    let entity = identity.entity_id().to_string();
+    assert!(
+        doc["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["id"] == entity.as_str()),
+        "{entity} observed through the authorizing daemon"
+    );
+    let lines = rtop_collectors::docker::logs::logs(client.as_ref(), &identity).unwrap();
+    assert!(!lines.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
 }
