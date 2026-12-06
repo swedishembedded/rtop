@@ -100,8 +100,11 @@ interfaces covered by semantic versioning are the command-line options, the
 - A container's TCP and UDP connections, read from its own network
   namespace's tables through its verified init process: the `net_namespace`
   it is a `member_of` `contains` them, and they are listed with every other
-  connection in the network view. rtop's own namespace stays the socket
-  collector's; a daemon whose processes rtop cannot see (one in another PID
+  connection in the network view. The processes in that namespace that
+  hold them `own` them, and two containers' ends of one TCP connection over
+  a Docker network are matched by their mirrored endpoints, so their
+  processes `communicate_with` each other. rtop's own namespace stays the
+  socket collector's; a daemon whose processes rtop cannot see (one in another PID
   namespace) gets none, since its PIDs cannot be verified.
 - Every PCI function (a `pci` collector, every 15 s): what it is, its
   vendor, driver, NUMA node and IOMMU group, its link speed and lane count

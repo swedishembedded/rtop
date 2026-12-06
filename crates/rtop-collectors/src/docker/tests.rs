@@ -779,3 +779,54 @@ fn a_containers_connections_are_those_of_its_network_namespace() {
         Some("172.18.0.3:40000")
     );
 }
+
+#[test]
+fn processes_in_two_containers_are_seen_talking_to_each_other() {
+    let (fs, api, mut c) = machine();
+    const CLIENT: &str = RUNNING;
+    const SERVER: &str = NEVER_RESTARTED;
+    init(&fs, 100, 5, CLIENT, "4026532401", 0, 0);
+    init(&fs, 200, 6, SERVER, "4026532402", 0, 0);
+    api.answer(CLIENT, 100, None, 0);
+    api.answer(SERVER, 200, None, 0);
+    api.running(&[CLIENT, SERVER]);
+    let head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+    // 172.18.0.4:40000 → 172.18.0.2:5432, seen from both ends.
+    fs.file("/proc/100/net/tcp", format!("{head}   0: 040012AC:9C40 020012AC:1538 01 00000000:00000000 00:00000000 00000000  1000        0 9001 1\n"));
+    fs.file("/proc/200/net/tcp", format!("{head}   0: 020012AC:1538 040012AC:9C40 01 00000000:00000000 00:00000000 00000000   999        0 9002 1\n"));
+    fs.link("/proc/100/fd/3", "socket:[9001]");
+    fs.link("/proc/200/fd/7", "socket:[9002]");
+    let (g, _) = sample(&mut c, 1);
+    let (client_sock, server_sock) = (
+        crate::sockets::socket_id("4026532401", 9001),
+        crate::sockets::socket_id("4026532402", 9002),
+    );
+    let (client, server) = (
+        rtop_core::ProcessIdentity {
+            pid: 100,
+            start_time_ticks: 5,
+        }
+        .entity_id(),
+        rtop_core::ProcessIdentity {
+            pid: 200,
+            start_time_ticks: 6,
+        }
+        .entity_id(),
+    );
+    let has = |kind, from: &EntityId, to: &EntityId| {
+        g.edges_of(kind)
+            .any(|e| &e.key.source == from && &e.key.target == to)
+    };
+    assert!(has(EdgeKind::OwnsSocket, &client, &client_sock));
+    assert!(has(EdgeKind::OwnsSocket, &server, &server_sock));
+    assert!(has(EdgeKind::ConnectedTo, &client_sock, &server_sock));
+    let talk = g
+        .edges_of(EdgeKind::CommunicatesWith)
+        .find(|e| e.key.source == client && e.key.target == server)
+        .expect("the client talks to the server");
+    assert_eq!(
+        (talk.evidence, talk.attr("protocol").and_then(Attr::as_text)),
+        (Evidence::EndpointMatched, Some("tcp"))
+    );
+    assert!(has(EdgeKind::CommunicatesWith, &server, &client));
+}

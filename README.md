@@ -763,8 +763,10 @@ built, checked and installed.
   of being guessed from interface totals.
 - **TCP peers are matched only within the observed network namespace.** A
   connection whose other end is elsewhere appears as a remote endpoint. A
-  container's connections in its own namespace are listed (as its
-  namespace's), but not yet owned by its processes or matched to peers.
+  container's connections in its own namespace are listed with the
+  processes that hold them, and connections between two containers are
+  matched by their endpoints; a container's connection to a process in
+  rtop's own namespace is not matched yet.
 - **Firewall counters come from existing instrumentation only.** rtop reads
   nftables rules and their `counter` expressions but never adds counters or
   enables tracing; rules without a counter show `N/A`. Reading the ruleset

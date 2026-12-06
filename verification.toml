@@ -65,11 +65,11 @@ panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 10385
-decisions = 399
-conditions = 481
-cyclomatic = 1446
-cognitive = 1147
+lines = 10498
+decisions = 403
+conditions = 486
+cyclomatic = 1462
+cognitive = 1170
 duplicate_tokens = 797
 panics = 100
 unsafe_blocks = 0

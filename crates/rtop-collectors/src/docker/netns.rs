@@ -39,6 +39,18 @@ pub(super) fn namespace_id(inode: u64) -> EntityId {
     EntityId::new(EntityKind::NetNamespace, inode)
 }
 
+/// A socket of a container namespace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct NsSocket {
+    pub ns: u64,
+    pub inode: u64,
+    /// An established TCP connection, whose other end may be in another
+    /// container.
+    pub established: bool,
+    pub local: std::net::SocketAddr,
+    pub remote: std::net::SocketAddr,
+}
+
 /// The namespaces of one sample: their members and traffic.
 #[derive(Debug, Default)]
 pub(super) struct Namespaces {
@@ -103,7 +115,8 @@ impl Namespaces {
     /// the socket collector's), read from a member's `/proc/<pid>/net`
     /// tables: a container leads to its connections through the namespace
     /// that `contains` them. At most [`MAX_SOCKETS`] per namespace.
-    pub fn sockets(&self, fs: &dyn KernelFs, patch: &mut GraphPatch) {
+    pub fn sockets(&self, fs: &dyn KernelFs, patch: &mut GraphPatch) -> Vec<NsSocket> {
+        let mut found = Vec::new();
         for (inode, (_, pid, _)) in &self.seen {
             if Some(*inode) == self.own {
                 continue;
@@ -146,8 +159,16 @@ impl Namespaces {
                     id,
                     Evidence::KernelConfirmed,
                 ));
+                found.push(NsSocket {
+                    ns: *inode,
+                    inode: r.inode,
+                    established: proto == "tcp" && r.state == 1,
+                    local: r.local,
+                    remote: r.remote,
+                });
             }
         }
+        found
     }
 
     /// One node per namespace with its member count and traffic.

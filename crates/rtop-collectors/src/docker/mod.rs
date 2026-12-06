@@ -28,6 +28,7 @@ use serde_json::Value;
 use crate::{Collector, CollectorError, Descriptor, Env, Isolation, Sample, SampleContext};
 
 pub mod compose;
+mod connections;
 mod events;
 mod inspect;
 pub mod inventory;
@@ -222,6 +223,9 @@ impl Collector for DockerCollector {
             .complete(Scope::Nodes(EntityKind::ComposeProject))
             .complete(Scope::Nodes(EntityKind::ComposeService))
             .complete(Scope::Edges(EdgeKind::InstanceOf))
+            .complete(Scope::Edges(EdgeKind::OwnsSocket))
+            .complete(Scope::Edges(EdgeKind::ConnectedTo))
+            .complete(Scope::Edges(EdgeKind::CommunicatesWith))
             .complete(Scope::Edges(EdgeKind::Contains))
             .complete(Scope::Edges(EdgeKind::BackedBy))
             .complete(Scope::Edges(EdgeKind::MemberOf));
@@ -251,7 +255,8 @@ impl Collector for DockerCollector {
             }
         }
         namespaces.nodes().for_each(|n| patch.node(n));
-        namespaces.sockets(fs, &mut patch);
+        let sockets = namespaces.sockets(fs, &mut patch);
+        connections::link(fs, &sockets, &mut patch);
         patch.events = polled.events;
         degraded.extend(short.errors);
         if short.deferred > 0 {
