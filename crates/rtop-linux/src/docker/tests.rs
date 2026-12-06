@@ -508,3 +508,15 @@ fn an_unused_image_or_volume_is_removed_by_its_own_name_never_forced() {
         ("DELETE", "/volumes/db-data".to_owned())
     );
 }
+
+#[test]
+fn a_stop_is_given_longer_than_the_daemon_waits_before_killing() {
+    let id = ContainerId::new(ID).unwrap();
+    for r in [
+        ControlRequest::Stop(id.clone()),
+        ControlRequest::Restart(id.clone()),
+    ] {
+        assert!(r.grace() > Duration::from_secs(STOP_SECONDS), "{r:?}");
+    }
+    assert_eq!(ControlRequest::Kill(id).grace(), Duration::ZERO);
+}

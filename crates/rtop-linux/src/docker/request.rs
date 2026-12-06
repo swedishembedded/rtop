@@ -93,11 +93,12 @@ impl ControlRequest {
     }
 
     /// How long the daemon may take beyond an ordinary request: a stop waits
-    /// for the container.
+    /// for the container, then kills it and reaps it, which takes a moment
+    /// more (a main process that ignores the stop signal takes all of it).
     pub(super) fn grace(&self) -> std::time::Duration {
         match self {
             ControlRequest::Stop(_) | ControlRequest::Restart(_) => {
-                std::time::Duration::from_secs(STOP_SECONDS)
+                std::time::Duration::from_secs(STOP_SECONDS + 10)
             }
             _ => std::time::Duration::ZERO,
         }
