@@ -178,6 +178,8 @@ pub enum MenuAction {
     Workload(rtop_actions::WorkloadAction),
     /// Remove the selected images or volumes no container uses.
     Cleanup,
+    /// A Compose operation on the selected trusted project.
+    Compose(rtop_linux::docker::ComposeAction),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -198,6 +200,11 @@ pub enum Modal {
         targets: Vec<Target>,
         signal: i32,
         signal_name: &'static str,
+    },
+    /// Confirm a Compose operation that removes containers (down).
+    ConfirmCompose {
+        project: String,
+        action: rtop_linux::docker::ComposeAction,
     },
     /// Confirm removing images or volumes no container uses.
     ConfirmCleanup {
@@ -224,7 +231,10 @@ impl Modal {
     pub fn is_confirm(&self) -> bool {
         matches!(
             self,
-            Modal::Confirm { .. } | Modal::ConfirmWorkload { .. } | Modal::ConfirmCleanup { .. }
+            Modal::Confirm { .. }
+                | Modal::ConfirmWorkload { .. }
+                | Modal::ConfirmCleanup { .. }
+                | Modal::ConfirmCompose { .. }
         )
     }
 }
@@ -292,6 +302,9 @@ pub struct AppState {
     /// Whether container actions are possible: only when asked for with
     /// `--manage-containers`, never with `--read-only`. Off by default.
     pub manage_containers: bool,
+    /// Compose projects whose file the operator named (`--compose-file`):
+    /// only these are brought up, pulled, built or taken down.
+    pub trusted_compose: Vec<String>,
     pub quit: bool,
     pub dirty: bool,
     pub width: u16,
@@ -337,6 +350,7 @@ impl AppState {
             interval_scale: 1.0,
             actions_enabled,
             manage_containers: false,
+            trusted_compose: Vec::new(),
             quit: false,
             dirty: true,
             width: 120,

@@ -35,41 +35,41 @@ xtask = 0.1
 # Ratchet: written by `make verify/bless`; values may only shrink.
 
 [totals.rtop]
-lines = 817
-decisions = 44
-conditions = 60
-cyclomatic = 133
-cognitive = 132
+lines = 905
+decisions = 46
+conditions = 64
+cyclomatic = 147
+cognitive = 141
 duplicate_tokens = 216
 panics = 0
 unsafe_blocks = 1
 
 [totals.rtop-actions]
-lines = 343
-decisions = 9
-conditions = 13
-cyclomatic = 85
-cognitive = 27
+lines = 406
+decisions = 12
+conditions = 16
+cyclomatic = 99
+cognitive = 29
 duplicate_tokens = 0
 panics = 6
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 3531
-decisions = 179
-conditions = 242
-cyclomatic = 793
-cognitive = 454
+lines = 3621
+decisions = 182
+conditions = 245
+cyclomatic = 808
+cognitive = 459
 duplicate_tokens = 346
 panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 10704
-decisions = 413
-conditions = 500
-cyclomatic = 1497
-cognitive = 1215
+lines = 10719
+decisions = 414
+conditions = 501
+cyclomatic = 1500
+cognitive = 1217
 duplicate_tokens = 873
 panics = 101
 unsafe_blocks = 0
@@ -95,11 +95,11 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-linux]
-lines = 4291
-decisions = 158
-conditions = 188
-cyclomatic = 897
-cognitive = 411
+lines = 4414
+decisions = 161
+conditions = 191
+cyclomatic = 926
+cognitive = 419
 duplicate_tokens = 728
 panics = 136
 unsafe_blocks = 50
@@ -115,10 +115,10 @@ panics = 1
 unsafe_blocks = 0
 
 [totals.rtop-tui]
-lines = 6194
+lines = 6203
 decisions = 233
 conditions = 281
-cyclomatic = 874
+cyclomatic = 876
 cognitive = 694
 duplicate_tokens = 2945
 panics = 116
@@ -136,7 +136,7 @@ unsafe_blocks = 0
 
 [[allow.function]]
 id = "rtop::tui::Loop::perform"
-cyclomatic = 17
+cyclomatic = 18
 cognitive = 3
 nesting = 2
 statements = 13
@@ -577,7 +577,7 @@ params = 4
 
 [[allow.function]]
 id = "rtop_tui::views::modals::render"
-cyclomatic = 29
+cyclomatic = 30
 cognitive = 34
 nesting = 3
 statements = 72

@@ -115,6 +115,81 @@ pub(super) fn request_cleanup(s: &mut AppState, targets: Vec<CleanupTarget>) {
     s.modal = Some(Modal::ConfirmCleanup { targets });
 }
 
+/// The results of container, removal and Compose work, announced.
+pub(super) fn workload_event(s: &mut AppState, ev: Event) {
+    match ev {
+        Event::CleanupDone { target, outcome } => cleaned(s, &target, &outcome),
+        Event::WorkloadDone {
+            target,
+            action,
+            outcome,
+        } => done(s, &target, action, &outcome),
+        Event::ComposeDone {
+            project,
+            action,
+            outcome,
+        } => {
+            let text = format!(
+                "compose {} {project}: {}",
+                action.verb(),
+                outcome.describe()
+            );
+            s.notice(text, !outcome.is_success());
+        }
+        _ => {}
+    }
+}
+
+/// The selected Compose project, when its file was named (trusted).
+fn trusted_project(s: &AppState, g: &SystemGraph) -> Option<String> {
+    let id = s.location.table().selected.as_ref()?.entity()?;
+    let name = g
+        .node(id)
+        .filter(|n| n.kind == EntityKind::ComposeProject)?
+        .label();
+    s.trusted_compose.iter().find(|t| *t == name).cloned()
+}
+
+/// Compose operations on the selected project, if it is trusted.
+pub(super) fn compose_items(s: &AppState, g: &SystemGraph) -> Vec<MenuItem> {
+    use rtop_linux::docker::ComposeAction as A;
+    if trusted_project(s, g).is_none() {
+        return Vec::new();
+    }
+    [
+        (A::Up, "Compose up"),
+        (A::Pull, "Compose pull"),
+        (A::Build, "Compose build"),
+        (A::Down, "Compose down…"),
+    ]
+    .map(|(action, label)| MenuItem {
+        label: label.into(),
+        hint: "",
+        action: MenuAction::Compose(action),
+    })
+    .to_vec()
+}
+
+pub(super) fn request_compose(
+    s: &mut AppState,
+    g: &SystemGraph,
+    action: rtop_linux::docker::ComposeAction,
+    fx: &mut Vec<Effect>,
+) {
+    let Some(project) = trusted_project(s, g) else {
+        return s.notice(
+            "Compose operations need the project's file: start rtop with --compose-file",
+            true,
+        );
+    };
+    if action == rtop_linux::docker::ComposeAction::Down {
+        s.modal = Some(Modal::ConfirmCompose { project, action });
+    } else {
+        s.notice(format!("compose {} {project}…", action.verb()), false);
+        fx.push(Effect::Compose { project, action });
+    }
+}
+
 /// A container action or removal confirmed (entry 0) or cancelled.
 pub(super) fn confirmed(s: &mut AppState, modal: Modal, i: usize, fx: &mut Vec<Effect>) {
     match modal {
@@ -122,6 +197,10 @@ pub(super) fn confirmed(s: &mut AppState, modal: Modal, i: usize, fx: &mut Vec<E
             send_workload(s, targets, action, fx)
         }
         Modal::ConfirmWorkload { action, .. } => cancelled(s, action.verb()),
+        Modal::ConfirmCompose { project, action } if i == 0 => {
+            s.notice(format!("compose {} {project}…", action.verb()), false);
+            fx.push(Effect::Compose { project, action });
+        }
         Modal::ConfirmCleanup { targets } if i == 0 => {
             let who = match targets.as_slice() {
                 [one] => one.name.clone(),

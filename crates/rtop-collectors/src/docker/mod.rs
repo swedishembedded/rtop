@@ -229,6 +229,9 @@ impl Collector for DockerCollector {
             .complete(Scope::Edges(EdgeKind::Contains))
             .complete(Scope::Edges(EdgeKind::BackedBy))
             .complete(Scope::Edges(EdgeKind::MemberOf));
+        for name in &self.env.compose_projects {
+            compose::named(&mut patch, name);
+        }
         for ((full_id, id, c), inode) in containers.iter().zip(inodes) {
             let mut n = listed(id, full_id, c);
             if let Some(i) = self.inspections.get(full_id) {

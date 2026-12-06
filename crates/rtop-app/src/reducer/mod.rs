@@ -74,12 +74,9 @@ pub fn reduce(s: &mut AppState, g: &SystemGraph, ev: Event, now: Timestamp, fx: 
             s.notice(text, !outcome.is_success());
         }
         Event::Logs { container, lines } => logs_read(s, container, lines),
-        Event::CleanupDone { target, outcome } => cleaned(s, &target, &outcome),
-        Event::WorkloadDone {
-            target,
-            action,
-            outcome,
-        } => done(s, &target, action, &outcome),
+        ev @ (Event::CleanupDone { .. }
+        | Event::WorkloadDone { .. }
+        | Event::ComposeDone { .. }) => workload_event(s, ev),
         Event::Detail(r) => detail_read(s, r),
     }
     sync_subscriptions(s, fx);
@@ -881,9 +878,9 @@ pub(super) fn activate(
             signal_name,
         } if i == 0 => send(s, targets, signal, signal_name, fx),
         Modal::Confirm { signal_name, .. } => cancelled(s, signal_name),
-        m @ (Modal::ConfirmWorkload { .. } | Modal::ConfirmCleanup { .. }) => {
-            confirmed(s, m, i, fx)
-        }
+        m @ (Modal::ConfirmWorkload { .. }
+        | Modal::ConfirmCleanup { .. }
+        | Modal::ConfirmCompose { .. }) => confirmed(s, m, i, fx),
         Modal::Signals { targets, query, .. } if i < filtered_signals(&query).len() => {
             choose(s, targets, filtered_signals(&query)[i], fx)
         }

@@ -50,6 +50,18 @@ pub fn service_id(project: &str, name: &str) -> Option<EntityId> {
     })
 }
 
+/// A project whose file the operator named, which exists whether or not
+/// any of its containers does.
+pub(super) fn named(patch: &mut GraphPatch, name: &str) {
+    if let Some(p) = project_id(name) {
+        patch.node(
+            NodeUpdate::new(EntityKind::ComposeProject, p)
+                .text("name", name)
+                .text("compose_file", "named"),
+        );
+    }
+}
+
 /// The project and service container `id` (listed as `c`) belongs to, its
 /// image and its networks.
 pub(super) fn relations(patch: &mut GraphPatch, id: &EntityId, c: &Value) {

@@ -48,12 +48,6 @@ implements it.
 - Report the observed result after the daemon's answer (requested,
   accepted, running, healthy) instead of the daemon's answer alone.
 
-## WP10: Compose operations, remaining
-
-- `up`, `build` and `pull` for an explicitly trusted Compose file the
-  operator names (never one found in a label), on a bounded job runner
-  with captured output.
-
 ## WP11: verification and release
 
 - Fuzz runs of the HTTP decoder (target exists; needs nightly) and a

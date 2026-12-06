@@ -128,7 +128,15 @@ interfaces covered by semantic versioning are the command-line options, the
   containers it holds: the container keys and menu act on all of them,
   each captured by its full identity and listed in the confirmation.
   Operations that need the project's configuration (`up`, `build`, `pull`)
-  are not offered: rtop never runs a Compose file it found in a label.
+  are offered only for a file the operator named: rtop never runs a
+  Compose file it found in a label.
+- `--compose-file FILE` (with `--manage-containers`, repeatable) names a
+  trusted Compose file: rtop resolves its project with `docker compose
+  config` at startup (exiting if it does not resolve), lists the project
+  in the Compose tab even while down, and offers Compose up, pull, build
+  and down (confirmed; volumes kept) in its context menu. They run one at
+  a time on a thread of their own, as an argument vector, keeping the last
+  16 KiB of output for the failure notice.
 - Removing an image or volume no container uses (with
   `--manage-containers`): `x` or the context menu on a selected image or
   volume asks for confirmation, warning that a volume's data is deleted

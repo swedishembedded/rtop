@@ -401,6 +401,77 @@ fn ux_docker_shell_in_a_real_container_and_back() {
     assert!(t.wait_exit(Duration::from_secs(5)).is_some());
 }
 
+/// A Compose project of this test's own, taken down when dropped.
+struct ComposeScratch(std::path::PathBuf);
+
+impl Drop for ComposeScratch {
+    fn drop(&mut self) {
+        let file = self.0.join("compose.yaml");
+        let _ = Command::new("docker")
+            .args(["compose", "--file"])
+            .arg(&file)
+            .arg("down")
+            .output();
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+#[ignore = "needs a Docker daemon, Compose and a local image (make test/docker)"]
+fn ux_docker_compose_up_and_down_a_named_project() {
+    let image = std::env::var("RTOP_TEST_IMAGE").unwrap_or_else(|_| "alpine:3.24".into());
+    let name = format!("rtop-pty-compose-{}", std::process::id());
+    let dir = std::env::temp_dir().join(&name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let _scratch = ComposeScratch(dir.clone());
+    let file = dir.join("compose.yaml");
+    std::fs::write(
+        &file,
+        format!("name: {name}\nservices:\n  sleeper:\n    image: {image}\n    pull_policy: never\n    command: [\"sleep\", \"300\"]\n"),
+    )
+    .unwrap();
+    let file = file.to_str().unwrap();
+    let args = [
+        "--manage-containers",
+        "--no-cluster",
+        "--compose-file",
+        file,
+    ];
+    let mut t = Tui::launch(&args, 160, 48);
+    t.expect("Memory");
+    // Listed while down: nothing of it runs yet.
+    t.send("6l");
+    t.expect(&name);
+    t.send(&format!("Fname:{name}\rgg"));
+    // After Inspect, Show relationships and Copy information.
+    t.send("m");
+    t.expect("Compose up");
+    t.send("jjj\r");
+    let slow = |t: &Tui, needle: &str| {
+        let seen = t.wait_for(needle, Duration::from_secs(60));
+        assert!(seen, "'{needle}' never appeared; screen:\n{}", t.text());
+    };
+    slow(&t, &format!("compose up {name}: done"));
+    t.expect("sleeper");
+    // Down asks first; it is the last of the four operations.
+    t.send("ggm");
+    t.expect("Compose down");
+    t.send("jjjjjj\r");
+    t.expect("Compose down");
+    t.expect("volumes are kept");
+    t.send("y");
+    // Stopping waits out the stop grace of a `sleep` that ignores SIGTERM.
+    slow(&t, &format!("compose down {name}: done"));
+    t.send(":q\r");
+    assert!(t.wait_exit(Duration::from_secs(5)).is_some());
+    let left = Command::new("docker")
+        .args(["ps", "-a", "--quiet", "--filter"])
+        .arg(format!("label=com.docker.compose.project={name}"))
+        .output()
+        .unwrap();
+    assert!(left.stdout.is_empty(), "containers left behind");
+}
+
 /// Row of the first screen line containing `needle`.
 fn line_of(t: &Tui, needle: &str) -> Option<u16> {
     t.text()

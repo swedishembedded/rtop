@@ -49,6 +49,17 @@ against the same daemon). Off by default;
 .B \-\-read\-only
 overrides it. Stop, restart, kill and remove are confirmed first.
 .TP
+.BI \-\-compose\-file " FILE"
+With
+.BR \-\-manage\-containers ,
+the Compose project of
+.I FILE
+is listed in the Compose tab even while down, and its context menu offers
+Compose up (detached), pull, build and down (confirmed first; volumes are
+kept). The file is resolved with docker compose config at startup and rtop
+exits if it does not resolve. May be given more than once; only files named
+here are ever run.
+.TP
 .B \-\-no\-mouse
 Do not capture the mouse.
 .TP

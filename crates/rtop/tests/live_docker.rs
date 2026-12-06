@@ -265,3 +265,57 @@ fn a_real_volume_is_removed_only_once_no_container_uses_it() {
     );
     drop(volume);
 }
+
+/// A Compose project of this test's own, taken down when dropped.
+struct ScratchProject(std::path::PathBuf);
+
+impl Drop for ScratchProject {
+    fn drop(&mut self) {
+        let file = self.0.join("compose.yaml");
+        let _ = Command::new("docker")
+            .args(["compose", "--file"])
+            .arg(&file)
+            .arg("down")
+            .output();
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+#[ignore = "needs a Docker daemon with Compose and a local image (make test/docker)"]
+fn a_named_compose_project_is_brought_up_and_down() {
+    use rtop_actions::{ComposeController, DockerCompose};
+    use rtop_linux::docker::{ComposeAction, ComposeFile};
+    let image = std::env::var("RTOP_TEST_IMAGE").unwrap_or_else(|_| "alpine:3.24".into());
+    let name = format!("rtop-live-compose-{}", std::process::id());
+    let dir = std::env::temp_dir().join(&name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = ScratchProject(dir.clone());
+    let file = dir.join("compose.yaml");
+    std::fs::write(
+        &file,
+        format!("name: {name}\nservices:\n  sleeper:\n    image: {image}\n    pull_policy: never\n    command: [\"sleep\", \"300\"]\n"),
+    )
+    .unwrap();
+    let endpoint =
+        Endpoint::from_docker_host(std::env::var("DOCKER_HOST").ok().as_deref()).unwrap();
+    let compose = DockerCompose::new(endpoint);
+    let project = compose.resolve(ComposeFile::new(&file).unwrap()).unwrap();
+    assert_eq!(project.name, name);
+    let running = || {
+        let filter = format!("label=com.docker.compose.project={name}");
+        let out = docker(&["ps", "--quiet", "--filter", &filter]);
+        String::from_utf8_lossy(&out.stdout).lines().count()
+    };
+    assert_eq!(
+        compose.run(&project, ComposeAction::Up),
+        WorkloadOutcome::Done
+    );
+    assert_eq!(running(), 1);
+    assert_eq!(
+        compose.run(&project, ComposeAction::Down),
+        WorkloadOutcome::Done
+    );
+    assert_eq!(running(), 0);
+    drop(scratch);
+}

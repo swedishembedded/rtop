@@ -56,6 +56,36 @@ fn a_shell_is_an_argument_vector_for_the_observed_endpoint_and_the_full_id() {
 }
 
 #[test]
+fn compose_runs_on_a_named_file_against_the_observed_endpoint() {
+    let dir = std::env::temp_dir().join(format!("rtop-compose-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("compose.yaml");
+    std::fs::write(&file, "services: {}\n").unwrap();
+    let named = ComposeFile::new(&file).unwrap();
+    let e = Endpoint::from_docker_host(None).unwrap();
+    assert_eq!(
+        compose_command(&e, &named, ComposeAction::Up),
+        [
+            "docker",
+            "--host",
+            "unix:///var/run/docker.sock",
+            "compose",
+            "--file",
+            &file.canonicalize().unwrap().display().to_string(),
+            "up",
+            "--detach"
+        ]
+    );
+    assert!(
+        ComposeFile::new(&dir)
+            .unwrap_err()
+            .contains("not a regular file")
+    );
+    assert!(ComposeFile::new(&dir.join("missing.yaml")).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn requests_name_only_what_they_are_for() {
     let id = ContainerId::new(ID).unwrap();
     assert_eq!(ReadRequest::Ping.path(), "/_ping");

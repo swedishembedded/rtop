@@ -34,6 +34,11 @@ pub enum Event {
         container: rtop_core::ContainerIdentity,
         lines: Result<Vec<rtop_linux::docker::LogLine>, String>,
     },
+    ComposeDone {
+        project: String,
+        action: rtop_linux::docker::ComposeAction,
+        outcome: rtop_actions::WorkloadOutcome,
+    },
     CleanupDone {
         target: rtop_actions::CleanupTarget,
         outcome: rtop_actions::WorkloadOutcome,
@@ -57,6 +62,11 @@ pub enum Effect {
     Workload {
         targets: Vec<rtop_actions::WorkloadTarget>,
         action: WorkloadAction,
+    },
+    /// A Compose operation on a trusted project.
+    Compose {
+        project: String,
+        action: rtop_linux::docker::ComposeAction,
     },
     /// Remove each image or volume, once no container uses it.
     Cleanup(Vec<rtop_actions::CleanupTarget>),

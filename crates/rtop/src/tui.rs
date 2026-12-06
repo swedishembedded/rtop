@@ -20,13 +20,14 @@ use crossbeam_channel::{Receiver, Sender, bounded, select};
 use rtop_actions::{
     CleanupTarget, Outcome, ProcessController, WorkloadAction, WorkloadController, WorkloadTarget,
 };
+use rtop_actions::{ComposeController, ComposeProject};
 use rtop_app::state::Target;
 use rtop_app::{AppState, Effect, Event, reduce};
 use rtop_collectors::Subscriptions;
 use rtop_collectors::inspect::{self, ProcessDetail};
 use rtop_core::{Clock, ContainerIdentity, MonotonicClock, ProcessIdentity, SystemGraph};
 use rtop_linux::KernelFs;
-use rtop_linux::docker::{ContainerId, DockerRead, Endpoint, LogLine, exec_shell};
+use rtop_linux::docker::{ComposeAction, ContainerId, DockerRead, Endpoint, LogLine, exec_shell};
 use rtop_runtime::Runtime;
 use rtop_tui::HitMap;
 use rtop_tui::terminal::{Input, MouseTracker, Term, spawn_held_input};
@@ -46,6 +47,8 @@ pub struct Session {
     /// Where shells in containers are opened: only on the live system with
     /// --manage-containers.
     pub shell: Option<Endpoint>,
+    /// Compose projects whose files the operator named, and who runs them.
+    pub compose: (Vec<ComposeProject>, Box<dyn ComposeController>),
     pub mouse: bool,
     /// Simulated machine to advance in real time (demo mode).
     pub tick: Option<Box<dyn Fn() + Send>>,
@@ -115,6 +118,31 @@ fn spawn_actions(
                     if done_tx.send((t, name, outcome)).is_err() {
                         return;
                     }
+                }
+            }
+        });
+    (tx, done_rx)
+}
+
+/// Runs Compose operations one at a time on a thread of their own: a long
+/// build or pull never delays container actions.
+fn spawn_compose(
+    controller: Box<dyn ComposeController>,
+) -> (Sender<(ComposeProject, ComposeAction)>, Receiver<Event>) {
+    let (tx, rx) = bounded::<(ComposeProject, ComposeAction)>(1);
+    let (done_tx, done_rx) = bounded::<Event>(4);
+    let _ = std::thread::Builder::new()
+        .name("rtop-compose".into())
+        .spawn(move || {
+            for (project, action) in rx {
+                let outcome = controller.run(&project, action);
+                let done = Event::ComposeDone {
+                    project: project.name,
+                    action,
+                    outcome,
+                };
+                if done_tx.send(done).is_err() {
+                    return;
                 }
             }
         });
@@ -237,6 +265,7 @@ struct Inbox {
     actions: Receiver<ActionResult>,
     workloads: Receiver<Event>,
     logs: Receiver<LogResult>,
+    compose: Receiver<Event>,
     details: Receiver<DetailResult>,
     signals: Receiver<i32>,
     /// The demo machine advanced; the next sample shows it.
@@ -257,6 +286,8 @@ struct Loop {
     actions: Sender<ActionRequest>,
     workloads: Sender<WorkloadRequest>,
     follow: Sender<Option<ContainerIdentity>>,
+    compose: Sender<(ComposeProject, ComposeAction)>,
+    projects: Vec<ComposeProject>,
     /// Set while a shell has the terminal: the input thread reads nothing.
     held: Arc<AtomicBool>,
     shell: Option<Endpoint>,
@@ -340,6 +371,10 @@ impl Loop {
                 self.urgent = true;
                 events.push(done);
             },
+            recv(inbox.compose) -> r => if let Ok(done) = r {
+                self.urgent = true;
+                events.push(done);
+            },
             recv(inbox.logs) -> r => if let Ok((container, lines)) = r {
                 events.push(Event::Logs { container, lines });
             },
@@ -389,6 +424,20 @@ impl Loop {
     }
 
     /// Hands the terminal to a shell in `t` until it exits.
+    /// Hands a Compose operation to its thread, unless one is running.
+    fn compose(&mut self, project: &str, action: ComposeAction) {
+        let found = self.projects.iter().find(|p| p.name == project).cloned();
+        match found.map(|p| self.compose.try_send((p, action))) {
+            Some(Ok(())) => {}
+            Some(Err(_)) => self
+                .state
+                .notice("A Compose operation is still running", true),
+            None => self
+                .state
+                .notice(format!("No --compose-file names {project}"), true),
+        }
+    }
+
     fn shell(&mut self, t: &WorkloadTarget) -> std::io::Result<()> {
         let id = ContainerId::new(t.container.native_id());
         let (Some(endpoint), Some(id)) = (self.shell.clone(), id) else {
@@ -440,6 +489,7 @@ impl Loop {
                 self.workload(WorkloadRequest::Act(targets, action))
             }
             Effect::Shell(t) => self.shell(&t)?,
+            Effect::Compose { project, action } => self.compose(&project, action),
             Effect::FollowLogs(c) => {
                 let _ = self.follow.try_send(c);
             }
@@ -493,6 +543,8 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
     let (actions, action_rx) = spawn_actions(session.controller);
     let (workloads, workload_rx) = spawn_workloads(session.workloads);
     let (follow, logs) = spawn_logs(session.docker);
+    let (projects, compose_controller) = session.compose;
+    let (compose, compose_done) = spawn_compose(compose_controller);
     let (inspect, details) = spawn_inspector(session.fs.clone(), session.clock_ticks);
     let signals = spawn_signals();
     let stop = Arc::new(AtomicBool::new(false));
@@ -504,6 +556,7 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
         actions: action_rx,
         workloads: workload_rx,
         logs,
+        compose: compose_done,
         details,
         ticks: match session.tick.take() {
             Some(tick) => spawn_ticks(tick, stop.clone()),
@@ -514,6 +567,7 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
     let mut l = Loop {
         state: AppState {
             manage_containers: session.manage_containers,
+            trusted_compose: projects.iter().map(|p| p.name.clone()).collect(),
             ..AppState::new(session.actions_enabled)
         },
         graph: SystemGraph::default(),
@@ -526,6 +580,8 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
         actions,
         workloads,
         follow,
+        compose,
+        projects: projects.clone(),
         held,
         shell: session.shell,
         inspect,

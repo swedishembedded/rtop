@@ -102,7 +102,13 @@ lets the same keys act on the containers selected in view `6` (`x` stop,
 context menu `m`; `e` opens a shell in the container with `docker exec`,
 handing it the terminal until it exits). On a selected image or volume,
 `x` removes it after confirmation, only if no container uses it (checked
-again just before; the daemon is never asked to force). Stop, restart, kill and remove are confirmed first, the
+again just before; the daemon is never asked to force). Name a Compose
+file with `--compose-file FILE` (repeatable) and its project is listed in
+the Compose tab even while down, with Compose up, pull, build and down
+(confirmed; volumes are kept) in its context menu; they run one at a time
+on a thread of their own, as `docker compose` against the observed daemon,
+and only for files named on the command line, never one found in a
+container's labels. Stop, restart, kill and remove are confirmed first, the
 target is the container's full id captured when you chose it, and the
 daemon is asked about that id again before anything is sent: a container
 that is gone is reported as gone, and a running one is never removed.

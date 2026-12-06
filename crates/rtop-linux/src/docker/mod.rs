@@ -20,6 +20,7 @@
 //! they mean is the caller's business.
 
 mod client;
+mod compose;
 mod endpoint;
 mod exec;
 mod http;
@@ -29,6 +30,9 @@ mod request;
 use std::fmt;
 
 pub use client::{Change, DockerClient, DockerControl, DockerRead, MAX_API, MIN_API};
+pub use compose::{
+    ComposeAction, ComposeFile, ComposeRun, OUTPUT_TAIL, compose_command, run_compose,
+};
 pub use endpoint::{DEFAULT_SOCKET, Endpoint};
 pub use exec::{exec_shell, shell_command};
 pub use http::{Limits, Response, read_response};

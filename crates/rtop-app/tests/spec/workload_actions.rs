@@ -392,3 +392,78 @@ fn the_log_is_searched_with_a_command_that_outlives_each_refresh() {
     t.command("logs x");
     assert!(t.notice().unwrap().1);
 }
+
+#[test]
+fn a_trusted_compose_project_is_brought_up_pulled_built_and_down() {
+    use rtop_linux::docker::ComposeAction;
+    let mut t = workloads(true);
+    let project = rtop_core::EntityId::new(EntityKind::ComposeProject, "docker:local:shop");
+    let other = rtop_core::EntityId::new(EntityKind::ComposeProject, "docker:local:blog");
+    t.patch(|p| {
+        p.node(NodeUpdate::new(EntityKind::ComposeProject, project.clone()).text("name", "shop"));
+        p.node(NodeUpdate::new(EntityKind::ComposeProject, other.clone()).text("name", "blog"));
+    });
+    t.s.trusted_compose = vec!["shop".into()];
+    let offered = |t: &Session| match &t.s.modal {
+        Some(Modal::Context { items, .. }) => items
+            .iter()
+            .filter_map(|i| match i.action {
+                MenuAction::Compose(a) => Some(a),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        _ => vec![],
+    };
+    // The Compose tab: blog, then shop, by name.
+    t.keys("lgg");
+    t.keys("m");
+    assert_eq!(offered(&t), [], "blog's file was not named");
+    t.code(KeyCode::Esc);
+    t.keys("jm");
+    assert_eq!(
+        offered(&t),
+        [
+            ComposeAction::Up,
+            ComposeAction::Pull,
+            ComposeAction::Build,
+            ComposeAction::Down
+        ]
+    );
+    let pick = |t: &mut Session, a: ComposeAction| {
+        let Some(Modal::Context { items, .. }) = &t.s.modal else {
+            panic!("no menu")
+        };
+        let i = items
+            .iter()
+            .position(|i| i.action == MenuAction::Compose(a))
+            .unwrap();
+        for _ in 0..i {
+            t.keys("j");
+        }
+        t.code(KeyCode::Enter);
+    };
+    pick(&mut t, ComposeAction::Up);
+    let composed = |t: &mut Session| {
+        t.take_fx()
+            .into_iter()
+            .filter_map(|e| match e {
+                Effect::Compose { project, action } => Some((project, action)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(composed(&mut t), [("shop".to_owned(), ComposeAction::Up)]);
+    // Down removes the project's containers: confirmed first.
+    t.keys("m");
+    pick(&mut t, ComposeAction::Down);
+    assert!(matches!(t.s.modal, Some(Modal::ConfirmCompose { .. })));
+    assert_eq!(composed(&mut t), []);
+    t.code(KeyCode::Enter);
+    assert_eq!(composed(&mut t), [("shop".to_owned(), ComposeAction::Down)]);
+    t.ev(Event::ComposeDone {
+        project: "shop".into(),
+        action: ComposeAction::Down,
+        outcome: WorkloadOutcome::Done,
+    });
+    assert_eq!(t.notice(), Some(("compose down shop: done", false)));
+}

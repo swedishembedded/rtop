@@ -119,6 +119,7 @@ pub fn render(f: &mut Frame, area: Rect, s: &AppState, hits: &mut HitMap) {
             );
             confirm(f, area, hits, (verb, noun), listed.collect(), vec![note]);
         }
+        Modal::ConfirmCompose { project, .. } => confirm_compose(f, area, hits, project),
         Modal::ConfirmCleanup { targets } => {
             use rtop_app::Unused;
             let volumes = targets.iter().any(|t| matches!(t.what, Unused::Volume(_)));
@@ -429,4 +430,14 @@ fn confirm(
     );
     hits.push(yes, Hit::MenuItem(0));
     hits.push(no, Hit::MenuItem(1));
+}
+
+/// `docker compose down` asks first: it removes containers and networks.
+fn confirm_compose(f: &mut Frame, area: Rect, hits: &mut HitMap, project: &str) {
+    let notes = vec![
+        "Its containers and networks are stopped and removed; its volumes are kept.".to_owned(),
+        "Runs docker compose down with the file named by --compose-file.".to_owned(),
+    ];
+    let rows = vec![("project".into(), project.to_owned())];
+    confirm(f, area, hits, ("Compose down", "project"), rows, notes);
 }

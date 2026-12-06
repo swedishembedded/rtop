@@ -61,6 +61,11 @@ struct Cli {
     /// this host's Docker containers from the interface (off by default).
     #[arg(long, conflicts_with_all = ["stats", "capabilities", "sysroot", "agent"])]
     manage_containers: bool,
+    /// A Docker Compose file whose project may be brought up, pulled, built
+    /// and taken down from the interface (with --manage-containers; may be
+    /// given more than once). Only files named here are ever run.
+    #[arg(long, value_name = "FILE", requires = "manage_containers")]
+    compose_file: Vec<std::path::PathBuf>,
     /// Inside a Slurm job, do not start agents on the job's other nodes.
     #[arg(long)]
     no_cluster: bool,
@@ -110,6 +115,14 @@ type Observed = (
 
 fn interactive(cli: &Cli) -> ExitCode {
     use std::io::IsTerminal;
+    // A file that does not resolve is reported before anything else starts.
+    let compose = match compose_projects(cli, cli.demo) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("rtop: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     if !io::stdout().is_terminal() || !io::stdin().is_terminal() {
         eprintln!(
             "rtop: the interactive interface needs a terminal; use `rtop --stats` for YAML output"
@@ -117,7 +130,8 @@ fn interactive(cli: &Cli) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let subscriptions = Arc::new(Subscriptions::default());
-    let t = target(cli, subscriptions.clone());
+    let named: Vec<String> = compose.0.iter().map(|p| p.name.clone()).collect();
+    let t = target(cli, subscriptions.clone(), named);
     let (fs, controller, enabled, tick): Observed = match (&t.demo, &cli.sysroot) {
         (Some(m), _) => {
             let m2 = m.clone();
@@ -174,6 +188,7 @@ fn interactive(cli: &Cli) -> ExitCode {
         workloads: workloads(cli, t.demo.as_ref()),
         docker: t.docker.clone(),
         shell: shell_endpoint(cli, t.demo.is_some()),
+        compose,
         manage_containers: cli.manage_containers && !cli.read_only,
         mouse: !cli.no_mouse,
         tick,
@@ -219,6 +234,35 @@ fn shell_endpoint(cli: &Cli, demo: bool) -> Option<rtop_linux::docker::Endpoint>
     allowed.then(|| rtop_linux::docker::Endpoint::from_docker_host(host.as_deref()).ok())?
 }
 
+/// The Compose projects of the files named with --compose-file, resolved
+/// by Compose itself; a file that does not resolve stops rtop with why.
+fn compose_projects(
+    cli: &Cli,
+    demo: bool,
+) -> Result<
+    (
+        Vec<rtop_actions::ComposeProject>,
+        Box<dyn rtop_actions::ComposeController>,
+    ),
+    String,
+> {
+    let refuse = |why: &str| {
+        Box::new(rtop_actions::NoCompose(why.into())) as Box<dyn rtop_actions::ComposeController>
+    };
+    if cli.compose_file.is_empty() || cli.read_only || demo {
+        return Ok((Vec::new(), refuse("no --compose-file names a project")));
+    }
+    let host = std::env::var("DOCKER_HOST").ok();
+    let endpoint = rtop_linux::docker::Endpoint::from_docker_host(host.as_deref())?;
+    let compose = rtop_actions::DockerCompose::new(endpoint);
+    let projects = cli
+        .compose_file
+        .iter()
+        .map(|f| rtop_linux::docker::ComposeFile::new(f).and_then(|file| compose.resolve(file)))
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok((projects, Box::new(compose)))
+}
+
 fn parse_duration(s: &str) -> Result<Duration, String> {
     units::parse_duration_secs(s)
         .filter(|v| *v > 0.0 && *v <= 3600.0)
@@ -236,7 +280,8 @@ struct Target {
     docker: Option<Arc<dyn rtop_linux::docker::DockerRead>>,
 }
 
-fn target(cli: &Cli, subscriptions: Arc<Subscriptions>) -> Target {
+/// `compose` names the projects whose files the operator named.
+fn target(cli: &Cli, subscriptions: Arc<Subscriptions>, compose: Vec<String>) -> Target {
     if cli.demo {
         let m = DemoMachine::new();
         let env = m.env(subscriptions);
@@ -254,6 +299,7 @@ fn target(cli: &Cli, subscriptions: Arc<Subscriptions>) -> Target {
         ),
         None => {
             let mut env = Env::live(subscriptions);
+            env.compose_projects = compose;
             if !cli.no_cluster
                 && let Ok(exe) = std::env::current_exe()
             {
@@ -281,7 +327,7 @@ fn target(cli: &Cli, subscriptions: Arc<Subscriptions>) -> Target {
 }
 
 fn stats(cli: &Cli) -> ExitCode {
-    let t = target(cli, Subscriptions::all());
+    let t = target(cli, Subscriptions::all(), Vec::new());
     // The demo machine advances one second between the rounds, on its own
     // clock, so its document is the same on every run.
     let demo = t.demo.clone();

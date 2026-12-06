@@ -173,6 +173,7 @@ pub(super) fn context_menu(s: &mut AppState, g: &SystemGraph, x: u16, y: u16) {
         },
     ];
     let containers = container_targets(s, g);
+    items.extend(compose_items(s, g));
     if !containers.is_empty() {
         items.extend(menu_items());
     } else if !cleanup_targets(s, g).is_empty() {
@@ -253,6 +254,7 @@ pub(super) fn run_menu(
         MenuAction::Signal(name) => request(s, targets, name, name == "SIGTERM", fx),
         MenuAction::Workload(action) => request_workload(s, containers, action, fx),
         MenuAction::Cleanup => request_cleanup(s, cleanup_targets(s, g)),
+        MenuAction::Compose(action) => request_compose(s, g, action, fx),
     }
 }
 

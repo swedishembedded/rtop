@@ -830,3 +830,23 @@ fn processes_in_two_containers_are_seen_talking_to_each_other() {
     );
     assert!(has(EdgeKind::CommunicatesWith, &server, &client));
 }
+
+#[test]
+fn a_named_compose_project_is_listed_even_while_it_is_down() {
+    let fs = Arc::new(MemoryKernelFs::new());
+    let api = Arc::new(FakeApi::default());
+    let env = Env {
+        docker: Ok(api.clone()),
+        compose_projects: vec!["shop".into(), "../etc".into()],
+        ..Env::simulated(fs, Arc::default())
+    };
+    let mut c = DockerCollector::new(env);
+    *api.list.lock().unwrap() = json!([]);
+    let (g, _) = sample(&mut c, 1);
+    let shop = g.node(&compose::project_id("shop").unwrap()).unwrap();
+    assert_eq!(
+        (shop.text("name"), shop.text("compose_file")),
+        (Some("shop"), Some("named"))
+    );
+    assert_eq!(g.nodes_of(EntityKind::ComposeProject).count(), 1);
+}

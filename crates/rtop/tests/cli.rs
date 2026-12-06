@@ -370,3 +370,24 @@ fn container_management_is_asked_for_only_where_something_could_act() {
         );
     }
 }
+
+#[test]
+fn only_a_compose_file_that_resolves_is_trusted() {
+    let alone = rtop().args(["--compose-file", "x.yml"]).output().unwrap();
+    assert!(!alone.status.success());
+    assert!(String::from_utf8_lossy(&alone.stderr).contains("--manage-containers"));
+    let missing = rtop()
+        .args([
+            "--manage-containers",
+            "--compose-file",
+            "/nonexistent/compose.yml",
+        ])
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    let err = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        err.contains("compose file /nonexistent/compose.yml"),
+        "{err}"
+    );
+}

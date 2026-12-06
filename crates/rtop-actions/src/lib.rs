@@ -22,8 +22,10 @@
 
 use std::time::Duration;
 
+pub mod compose;
 pub mod workload;
 
+pub use compose::{ComposeController, ComposeProject, DockerCompose, NoCompose};
 pub use workload::{
     CleanupTarget, DisabledWorkloads, DockerWorkloads, Unused, WorkloadAction, WorkloadController,
     WorkloadOutcome, WorkloadTarget,

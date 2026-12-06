@@ -192,6 +192,9 @@ pub struct Env {
     /// The Docker daemon to read, or why there is none (no daemon is
     /// configured, or `DOCKER_HOST` names one rtop does not talk to).
     pub docker: Result<Arc<dyn rtop_linux::docker::DockerRead>, String>,
+    /// Compose projects whose files the operator named: listed even while
+    /// none of their containers exists, so they can be brought up.
+    pub compose_projects: Vec<String>,
     /// PID of rtop itself in the observed system (live only).
     pub self_pid: Option<u32>,
     /// Times kernel reads (a simulated machine brings its own).
@@ -225,6 +228,7 @@ impl Env {
                 std::env::var("DOCKER_HOST").ok().as_deref(),
             )
             .map(|e| Arc::new(rtop_linux::docker::DockerClient::new(e)) as _),
+            compose_projects: Vec::new(),
             self_pid: Some(std::process::id()),
             clock: Arc::new(rtop_core::MonotonicClock::new()),
         }
@@ -244,6 +248,7 @@ impl Env {
             clock_ticks: 100,
             page_size: 4096,
             docker: Err("no Docker daemon on a simulated machine".into()),
+            compose_projects: Vec::new(),
             self_pid: None,
             clock: Arc::new(rtop_core::MonotonicClock::new()),
         }
