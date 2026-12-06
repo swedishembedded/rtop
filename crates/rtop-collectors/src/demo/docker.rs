@@ -106,6 +106,8 @@ enum Life {
 #[derive(Debug, Default)]
 pub(super) struct Engine {
     lives: BTreeMap<&'static str, Life>,
+    /// Images (content ids) and volumes removed.
+    removed: Vec<String>,
     /// Events the actions caused, as the Engine API sends them.
     events: Vec<String>,
 }
@@ -160,16 +162,66 @@ impl DockerRead for DemoDocker {
     }
 }
 
+impl DemoDocker {
+    /// Removes an image or volume, as the engine does: refused while a
+    /// container (running or not) uses it.
+    fn remove(&self, what: &str, kind: &str) -> Result<Change, DockerError> {
+        let mut s = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
+        let used = CONTAINERS
+            .iter()
+            .filter(|c| s.docker.life(c.id) != Life::Removed)
+            .any(|c| {
+                what.ends_with(c.image.1) || c.mounts.iter().any(|m| m.0 == "volume" && m.1 == what)
+            });
+        let known = images_and_volumes().contains(&what.trim_start_matches("sha256:"));
+        if !known || s.docker.removed.iter().any(|r| r == what) {
+            return Err(DockerError::Status {
+                code: 404,
+                message: format!("No such {kind}"),
+            });
+        }
+        if used {
+            return Err(DockerError::Status {
+                code: 409,
+                message: format!("the {kind} is in use by a container"),
+            });
+        }
+        s.docker.removed.push(what.to_owned());
+        let nano = 1_767_225_700_000_000_000u64 + s.docker.events.len() as u64 * 1_000_000;
+        let action = if kind == "image" { "delete" } else { "destroy" };
+        let event = json!({"Type": kind, "Action": action, "timeNano": nano, "Actor": {"ID": what, "Attributes": {"name": what}}});
+        s.docker.events.push(event.to_string());
+        Ok(Change::Done)
+    }
+}
+
+/// The content ids of the demo images and the names of its volumes.
+fn images_and_volumes() -> [&'static str; 7] {
+    [
+        IMAGE_PG,
+        IMAGE_REDIS,
+        IMAGE_API,
+        IMAGE_OLD_API,
+        "db-data",
+        "redis-data",
+        "old-cache",
+    ]
+}
+
 impl DockerControl for DemoDocker {
     fn control(&self, request: &ControlRequest) -> Result<Change, DockerError> {
         use ControlRequest as R;
-        let (R::Start(id)
-        | R::Stop(id)
-        | R::Restart(id)
-        | R::Pause(id)
-        | R::Unpause(id)
-        | R::Kill(id)
-        | R::Remove(id)) = request;
+        let id = match request {
+            R::Start(id)
+            | R::Stop(id)
+            | R::Restart(id)
+            | R::Pause(id)
+            | R::Unpause(id)
+            | R::Kill(id)
+            | R::Remove(id) => id,
+            R::RemoveImage(image) => return self.remove(image.as_str(), "image"),
+            R::RemoveVolume(volume) => return self.remove(volume.as_str(), "volume"),
+        };
         let gone = || DockerError::Status {
             code: 404,
             message: "No such container".into(),
@@ -263,14 +315,20 @@ fn answer(request: &ReadRequest, engine: &Engine) -> Option<Value> {
             };
             json!({"State": state, "RestartCount": 0})
         }
-        ReadRequest::Images => images(),
+        ReadRequest::Images => {
+            let kept = |i: &&Value| !engine.removed.iter().any(|r| i["Id"] == r.as_str());
+            Value::Array(images().as_array()?.iter().filter(kept).cloned().collect())
+        }
         ReadRequest::Volumes => {
             let volume = |name: &str| {
                 json!({"Name": name, "Driver": "local", "Scope": "local",
                        "Mountpoint": format!("/var/lib/docker/volumes/{name}/_data"),
                        "Labels": {"com.docker.compose.project": PROJECT}})
             };
-            json!({"Volumes": [volume("db-data"), volume("redis-data"), volume("old-cache")]})
+            let kept = ["db-data", "redis-data", "old-cache"]
+                .into_iter()
+                .filter(|v| !engine.removed.iter().any(|r| r == v));
+            json!({"Volumes": kept.map(volume).collect::<Vec<_>>()})
         }
         ReadRequest::Networks => json!([
             network(

@@ -176,6 +176,8 @@ pub enum MenuAction {
     ShowRelations,
     /// A container action.
     Workload(rtop_actions::WorkloadAction),
+    /// Remove the selected images or volumes no container uses.
+    Cleanup,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -197,6 +199,10 @@ pub enum Modal {
         signal: i32,
         signal_name: &'static str,
     },
+    /// Confirm removing images or volumes no container uses.
+    ConfirmCleanup {
+        targets: Vec<rtop_actions::CleanupTarget>,
+    },
     /// Confirm a container action.
     ConfirmWorkload {
         targets: Vec<rtop_actions::WorkloadTarget>,
@@ -211,6 +217,16 @@ pub enum Modal {
         x: u16,
         y: u16,
     },
+}
+
+impl Modal {
+    /// Whether it is a yes/no confirmation (y or Enter, n, q or Esc).
+    pub fn is_confirm(&self) -> bool {
+        matches!(
+            self,
+            Modal::Confirm { .. } | Modal::ConfirmWorkload { .. } | Modal::ConfirmCleanup { .. }
+        )
+    }
 }
 
 /// A process an action will be applied to: identity captured when the user

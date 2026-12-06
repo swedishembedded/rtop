@@ -34,6 +34,10 @@ pub enum Event {
         container: rtop_core::ContainerIdentity,
         lines: Result<Vec<rtop_linux::docker::LogLine>, String>,
     },
+    CleanupDone {
+        target: rtop_actions::CleanupTarget,
+        outcome: rtop_actions::WorkloadOutcome,
+    },
     WorkloadDone {
         target: rtop_actions::WorkloadTarget,
         action: WorkloadAction,
@@ -54,6 +58,8 @@ pub enum Effect {
         targets: Vec<rtop_actions::WorkloadTarget>,
         action: WorkloadAction,
     },
+    /// Remove each image or volume, once no container uses it.
+    Cleanup(Vec<rtop_actions::CleanupTarget>),
     /// Hand the terminal to a shell in the container until it exits.
     Shell(rtop_actions::WorkloadTarget),
     /// Keep reading the recent log of a container (or stop with `None`).

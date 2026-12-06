@@ -74,6 +74,7 @@ pub fn reduce(s: &mut AppState, g: &SystemGraph, ev: Event, now: Timestamp, fx: 
             s.notice(text, !outcome.is_success());
         }
         Event::Logs { container, lines } => logs_read(s, container, lines),
+        Event::CleanupDone { target, outcome } => cleaned(s, &target, &outcome),
         Event::WorkloadDone {
             target,
             action,
@@ -805,8 +806,8 @@ fn modal_key(s: &mut AppState, g: &SystemGraph, modal: Modal, k: Key, fx: &mut V
     // Choosing an entry: the cursor's on Enter; y and n are the confirm
     // dialog's two buttons.
     let entry = match (&modal, k.code) {
-        (Modal::Confirm { .. } | Modal::ConfirmWorkload { .. }, Char('y' | 'Y') | Enter) => Some(0),
-        (Modal::Confirm { .. } | Modal::ConfirmWorkload { .. }, Char('n' | 'q') | Esc) => Some(1),
+        (m, Char('y' | 'Y') | Enter) if m.is_confirm() => Some(0),
+        (m, Char('n' | 'q') | Esc) if m.is_confirm() => Some(1),
         (
             Modal::Signals { cursor, .. }
             | Modal::Context { cursor, .. }
@@ -879,10 +880,9 @@ pub(super) fn activate(
             signal_name,
         } if i == 0 => send(s, targets, signal, signal_name, fx),
         Modal::Confirm { signal_name, .. } => cancelled(s, signal_name),
-        Modal::ConfirmWorkload { targets, action } if i == 0 => {
-            send_workload(s, targets, action, fx)
+        m @ (Modal::ConfirmWorkload { .. } | Modal::ConfirmCleanup { .. }) => {
+            confirmed(s, m, i, fx)
         }
-        Modal::ConfirmWorkload { action, .. } => cancelled(s, action.verb()),
         Modal::Signals { targets, query, .. } if i < filtered_signals(&query).len() => {
             choose(s, targets, filtered_signals(&query)[i], fx)
         }

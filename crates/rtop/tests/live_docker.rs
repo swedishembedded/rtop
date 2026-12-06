@@ -17,7 +17,8 @@ use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use rtop_actions::{
-    DockerWorkloads, WorkloadAction, WorkloadController, WorkloadOutcome, WorkloadTarget,
+    CleanupTarget, DockerWorkloads, Unused, WorkloadAction, WorkloadController, WorkloadOutcome,
+    WorkloadTarget,
 };
 use rtop_core::{ContainerIdentity, ContainerRuntime, EngineScope};
 use rtop_linux::docker::{DockerClient, Endpoint, LogStream};
@@ -169,4 +170,63 @@ fn a_real_container_is_observed_its_log_read_and_its_lifecycle_managed() {
     assert_eq!(act(WorkloadAction::Remove), WorkloadOutcome::Done);
     assert_eq!(c.state(), None, "removed");
     assert_eq!(act(WorkloadAction::Start), WorkloadOutcome::Gone);
+}
+
+/// A volume of this test's own, removed when dropped.
+struct ScratchVolume(String);
+
+impl Drop for ScratchVolume {
+    fn drop(&mut self) {
+        let _ = docker(&["rm", "-f", &format!("{}-user", self.0)]);
+        let _ = docker(&["volume", "rm", "-f", &self.0]);
+    }
+}
+
+#[test]
+#[ignore = "needs a Docker daemon and a local image (make test/docker)"]
+fn a_real_volume_is_removed_only_once_no_container_uses_it() {
+    let name = format!("rtop-live-volume-{}", std::process::id());
+    let volume = ScratchVolume(name.clone());
+    assert!(docker(&["volume", "create", &name]).status.success());
+    let image = std::env::var("RTOP_TEST_IMAGE").unwrap_or_else(|_| "alpine:3.24".into());
+    let user = format!("{name}-user");
+    let mount = format!("{name}:/data");
+    assert!(
+        docker(&[
+            "create",
+            "--pull=never",
+            "--name",
+            &user,
+            "-v",
+            &mount,
+            &image,
+            "true"
+        ])
+        .status
+        .success()
+    );
+    let endpoint =
+        Endpoint::from_docker_host(std::env::var("DOCKER_HOST").ok().as_deref()).unwrap();
+    let client = std::sync::Arc::new(DockerClient::new(endpoint));
+    let w = DockerWorkloads::new(client.clone(), client);
+    let target = CleanupTarget {
+        entity: rtop_core::EntityId::host(),
+        what: Unused::Volume(name.clone()),
+        name: name.clone(),
+    };
+    assert_eq!(
+        w.remove_unused(&target),
+        WorkloadOutcome::Refused(format!("container {user} uses it"))
+    );
+    assert!(
+        docker(&["volume", "inspect", &name]).status.success(),
+        "still there"
+    );
+    assert!(docker(&["rm", &user]).status.success());
+    assert_eq!(w.remove_unused(&target), WorkloadOutcome::Done);
+    assert!(
+        !docker(&["volume", "inspect", &name]).status.success(),
+        "removed"
+    );
+    drop(volume);
 }

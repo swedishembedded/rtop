@@ -266,3 +266,51 @@ fn e_opens_a_shell_in_the_selected_container_when_management_is_on() {
         Some(("Select a container to open a shell in", true))
     );
 }
+
+#[test]
+fn an_image_or_volume_is_removed_only_when_confirmed() {
+    use rtop_actions::{CleanupTarget, Unused};
+    let hex = "9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a9f8e";
+    let mut t = workloads(true);
+    t.patch(|p| {
+        let image =
+            rtop_core::EntityId::new(EntityKind::ContainerImage, format!("docker:local:{hex}"));
+        p.node(NodeUpdate::new(EntityKind::ContainerImage, image).text("name", "app:0.9"));
+    });
+    // The Images tab, its only row.
+    t.keys("lllgg");
+    assert_eq!(t.s.location.table().panel, Panel::Images);
+    t.keys("x");
+    let Some(Modal::ConfirmCleanup { targets }) = &t.s.modal else {
+        panic!("no confirmation: {:?}", t.s.modal);
+    };
+    assert_eq!(
+        targets
+            .iter()
+            .map(|c| (&c.what, c.name.as_str()))
+            .collect::<Vec<_>>(),
+        [(&Unused::Image(format!("sha256:{hex}")), "app:0.9")]
+    );
+    t.code(KeyCode::Esc);
+    assert!(t.take_fx().iter().all(|e| !matches!(e, Effect::Cleanup(_))));
+    t.keys("x");
+    t.code(KeyCode::Enter);
+    let removed: Vec<Vec<CleanupTarget>> = t
+        .take_fx()
+        .into_iter()
+        .filter_map(|e| match e {
+            Effect::Cleanup(c) => Some(c),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(removed.len(), 1);
+    assert_eq!(t.notice(), Some(("Removing app:0.9…", false)));
+    t.ev(Event::CleanupDone {
+        target: removed[0][0].clone(),
+        outcome: WorkloadOutcome::Refused("container web uses it".into()),
+    });
+    assert_eq!(
+        t.notice(),
+        Some(("remove app:0.9: not sent: container web uses it", true))
+    );
+}

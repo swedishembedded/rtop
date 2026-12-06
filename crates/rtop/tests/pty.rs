@@ -326,6 +326,22 @@ fn ux_an_inspected_container_shows_its_log() {
     assert!(t.wait_exit(Duration::from_secs(5)).is_some());
 }
 
+#[test]
+fn ux_remove_the_unused_demo_image() {
+    let mut t = Tui::launch(&["--demo", "--manage-containers"], 160, 48);
+    t.expect("Memory");
+    t.send("6lll");
+    t.expect("Images");
+    t.send("Fname:1.3.0\rgg");
+    t.send("x");
+    t.expect("Remove image?");
+    t.expect("pulls it");
+    t.send("y");
+    t.expect("remove example/api:1.3.0: done");
+    t.send(":q\r");
+    assert!(t.wait_exit(Duration::from_secs(5)).is_some());
+}
+
 /// A container of this test's own, removed when dropped.
 struct DockerScratch(String);
 

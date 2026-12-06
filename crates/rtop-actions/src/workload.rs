@@ -22,7 +22,8 @@ use std::sync::Arc;
 
 use rtop_core::{ContainerIdentity, ContainerRuntime, EngineScope, EntityId};
 use rtop_linux::docker::{
-    Change, ContainerId, ControlRequest, DockerControl, DockerError, DockerRead, ReadRequest,
+    Change, ContainerId, ControlRequest, DockerControl, DockerError, DockerRead, ImageId,
+    ReadRequest, VolumeName,
 };
 
 /// What can be done to a container.
@@ -131,9 +132,26 @@ impl WorkloadOutcome {
     }
 }
 
-/// Carries out container actions.
+/// An image or volume to remove because nothing uses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unused {
+    /// By content id (`sha256:<64 digits>`).
+    Image(String),
+    Volume(String),
+}
+
+/// What a removal applies to, captured when it was chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CleanupTarget {
+    pub entity: EntityId,
+    pub what: Unused,
+    pub name: String,
+}
+
+/// Carries out container actions, and removes what no container uses.
 pub trait WorkloadController: Send + std::fmt::Debug {
     fn act(&self, target: &WorkloadTarget, action: WorkloadAction) -> WorkloadOutcome;
+    fn remove_unused(&self, target: &CleanupTarget) -> WorkloadOutcome;
 }
 
 /// Refuses every action, saying why.
@@ -142,6 +160,10 @@ pub struct DisabledWorkloads(pub String);
 
 impl WorkloadController for DisabledWorkloads {
     fn act(&self, _: &WorkloadTarget, _: WorkloadAction) -> WorkloadOutcome {
+        WorkloadOutcome::Refused(self.0.clone())
+    }
+
+    fn remove_unused(&self, _: &CleanupTarget) -> WorkloadOutcome {
         WorkloadOutcome::Refused(self.0.clone())
     }
 }
@@ -197,11 +219,57 @@ impl WorkloadController for DockerWorkloads {
                 "the container is {state}; only a stopped container is removed (stop it first)"
             ));
         }
-        match self.control.control(&action.request(id)) {
-            Ok(Change::Done) => WorkloadOutcome::Done,
-            Ok(Change::Unchanged) => WorkloadOutcome::Unchanged,
-            Err(e) => outcome(e),
+        changed(self.control.control(&action.request(id)))
+    }
+
+    /// Removes an image or volume once the containers, read again now,
+    /// show that none uses it; the daemon, never asked to force, refuses
+    /// one that is used as well.
+    fn remove_unused(&self, target: &CleanupTarget) -> WorkloadOutcome {
+        let request = match &target.what {
+            Unused::Image(id) => ImageId::new(id).map(ControlRequest::RemoveImage),
+            Unused::Volume(name) => VolumeName::new(name).map(ControlRequest::RemoveVolume),
+        };
+        let Some(request) = request else {
+            return WorkloadOutcome::Refused("not an image id or volume name".into());
+        };
+        let list = match self.read.read(&ReadRequest::Containers) {
+            Ok(body) => serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default(),
+            Err(e) => return outcome(e),
+        };
+        let user = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| uses(c, &target.what));
+        if let Some(c) = user {
+            let name = c["Names"][0]
+                .as_str()
+                .unwrap_or("a container")
+                .trim_start_matches('/');
+            return WorkloadOutcome::Refused(format!("container {name} uses it"));
         }
+        changed(self.control.control(&request))
+    }
+}
+
+/// Whether container `c` (as listed) uses `what`.
+fn uses(c: &serde_json::Value, what: &Unused) -> bool {
+    match what {
+        Unused::Image(id) => c["ImageID"].as_str() == Some(id.as_str()),
+        Unused::Volume(name) => c["Mounts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|m| m["Type"] == "volume" && m["Name"].as_str() == Some(name.as_str())),
+    }
+}
+
+fn changed(r: Result<Change, DockerError>) -> WorkloadOutcome {
+    match r {
+        Ok(Change::Done) => WorkloadOutcome::Done,
+        Ok(Change::Unchanged) => WorkloadOutcome::Unchanged,
+        Err(e) => outcome(e),
     }
 }
 
@@ -231,8 +299,15 @@ mod tests {
         sent: Mutex<Vec<ControlRequest>>,
     }
 
+    const USED: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+
     impl DockerRead for Daemon {
         fn read(&self, r: &ReadRequest) -> Result<Vec<u8>, DockerError> {
+            if *r == ReadRequest::Containers {
+                let c = serde_json::json!([{"Names": ["/web"], "ImageID": format!("sha256:{USED}"),
+                    "Mounts": [{"Type": "volume", "Name": "data"}]}]);
+                return Ok(c.to_string().into_bytes());
+            }
             match (r, self.state) {
                 (ReadRequest::InspectContainer(id), Some(s)) if id.as_str() == ID => {
                     Ok(format!(r#"{{"State":{{"Status":"{s}"}}}}"#).into_bytes())
@@ -317,6 +392,45 @@ mod tests {
         assert_eq!(
             act(Some("exited"), Ok(Change::Done), WorkloadAction::Remove).0,
             WorkloadOutcome::Done
+        );
+    }
+
+    #[test]
+    fn only_what_no_container_uses_is_removed() {
+        let d = Arc::new(Daemon {
+            state: None,
+            reply: Ok(Change::Done),
+            sent: Mutex::default(),
+        });
+        let w = DockerWorkloads::new(d.clone(), d.clone());
+        let t = |what: Unused| CleanupTarget {
+            entity: EntityId::host(),
+            what,
+            name: "x".into(),
+        };
+        let unused_image = format!("sha256:{ID}");
+        for (what, done) in [
+            (Unused::Image(format!("sha256:{USED}")), false),
+            (Unused::Volume("data".into()), false),
+            (Unused::Image(unused_image.clone()), true),
+            (Unused::Volume("orphan".into()), true),
+        ] {
+            let o = w.remove_unused(&t(what.clone()));
+            match done {
+                true => assert_eq!(o, WorkloadOutcome::Done, "{what:?}"),
+                false => assert_eq!(
+                    o,
+                    WorkloadOutcome::Refused("container web uses it".into()),
+                    "{what:?}"
+                ),
+            }
+        }
+        assert_eq!(
+            d.sent.lock().unwrap().as_slice(),
+            [
+                ControlRequest::RemoveImage(ImageId::new(&unused_image).unwrap()),
+                ControlRequest::RemoveVolume(VolumeName::new("orphan").unwrap())
+            ]
         );
     }
 

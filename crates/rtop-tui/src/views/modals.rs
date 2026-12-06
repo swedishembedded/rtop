@@ -119,6 +119,37 @@ pub fn render(f: &mut Frame, area: Rect, s: &AppState, hits: &mut HitMap) {
             );
             confirm(f, area, hits, (verb, noun), listed.collect(), vec![note]);
         }
+        Modal::ConfirmCleanup { targets } => {
+            use rtop_app::Unused;
+            let volumes = targets.iter().any(|t| matches!(t.what, Unused::Volume(_)));
+            let images = targets.iter().any(|t| matches!(t.what, Unused::Image(_)));
+            let noun = match (images, volumes, targets.len()) {
+                (true, false, 1) => "image",
+                (false, true, 1) => "volume",
+                (true, false, _) => "images",
+                (false, true, _) => "volumes",
+                _ => "images and volumes",
+            };
+            let listed = targets.iter().map(|t| {
+                let kind = if matches!(t.what, Unused::Image(_)) {
+                    "image"
+                } else {
+                    "volume"
+                };
+                (kind.to_owned(), t.name.clone())
+            });
+            let mut notes = vec![
+                "Each is checked against the containers again first; one in use is refused."
+                    .to_owned(),
+            ];
+            if volumes {
+                notes.insert(0, "A volume's data is deleted permanently.".to_owned());
+            }
+            if images {
+                notes.insert(0, "An image is deleted from the engine; a container that needs it again pulls it.".to_owned());
+            }
+            confirm(f, area, hits, ("Remove", noun), listed.collect(), notes);
+        }
         Modal::ConfirmWorkload { targets, action } => {
             let verb = action.verb();
             let verb = verb[..1].to_ascii_uppercase() + &verb[1..];

@@ -19,6 +19,38 @@ impl ContainerId {
     }
 }
 
+/// An image's content id: `sha256:` and 64 hexadecimal digits.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ImageId(String);
+
+impl ImageId {
+    pub fn new(id: &str) -> Option<ImageId> {
+        let hex = id.strip_prefix("sha256:").unwrap_or(id);
+        ContainerId::new(hex).map(|h| ImageId(format!("sha256:{}", h.as_str())))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A volume's name, as Docker allows them: `[a-zA-Z0-9][a-zA-Z0-9_.-]*`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct VolumeName(String);
+
+impl VolumeName {
+    pub fn new(name: &str) -> Option<VolumeName> {
+        let mut bytes = name.bytes();
+        let first = bytes.next().is_some_and(|b| b.is_ascii_alphanumeric());
+        let rest = bytes.all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
+        (first && rest && name.len() <= 255).then(|| VolumeName(name.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Seconds the daemon waits for a container to stop before killing it.
 pub const STOP_SECONDS: u64 = 10;
 
@@ -36,6 +68,10 @@ pub enum ControlRequest {
     /// The kill signal, at once.
     Kill(ContainerId),
     Remove(ContainerId),
+    /// An image no container uses; the daemon refuses one that is used.
+    RemoveImage(ImageId),
+    /// A volume no container uses; the daemon refuses one that is used.
+    RemoveVolume(VolumeName),
 }
 
 impl ControlRequest {
@@ -51,6 +87,8 @@ impl ControlRequest {
             ControlRequest::Unpause(id) => post(id, "unpause"),
             ControlRequest::Kill(id) => post(id, "kill"),
             ControlRequest::Remove(id) => ("DELETE", format!("/containers/{}", id.as_str())),
+            ControlRequest::RemoveImage(id) => ("DELETE", format!("/images/{}", id.as_str())),
+            ControlRequest::RemoveVolume(v) => ("DELETE", format!("/volumes/{}", v.as_str())),
         }
     }
 

@@ -405,3 +405,39 @@ fn the_demo_engine_acts_on_its_containers_as_an_engine_does() {
             .any(|e| e.message == "container api exited with code 137")
     );
 }
+
+#[test]
+fn the_demo_engine_removes_only_what_no_container_uses() {
+    use rtop_linux::docker::{
+        Change, ControlRequest, DockerControl, DockerError, ImageId, VolumeName,
+    };
+    let m = DemoMachine::new();
+    let engine = m.docker();
+    let used =
+        ImageId::new("5e1c0f3a9b8d7c6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e").unwrap();
+    let old =
+        ImageId::new("9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a9f8e").unwrap();
+    let conflict =
+        |r: Result<Change, DockerError>| matches!(r, Err(DockerError::Status { code: 409, .. }));
+    assert!(conflict(engine.control(&ControlRequest::RemoveImage(used))));
+    assert!(conflict(engine.control(&ControlRequest::RemoveVolume(
+        VolumeName::new("db-data").unwrap()
+    ))));
+    assert_eq!(
+        engine.control(&ControlRequest::RemoveImage(old.clone())),
+        Ok(Change::Done)
+    );
+    assert_eq!(
+        engine.control(&ControlRequest::RemoveVolume(
+            VolumeName::new("old-cache").unwrap()
+        )),
+        Ok(Change::Done)
+    );
+    let g = run(&m, 2);
+    assert_eq!(g.nodes_of(EntityKind::ContainerImage).count(), 3);
+    assert_eq!(g.nodes_of(EntityKind::Volume).count(), 2);
+    assert!(matches!(
+        engine.control(&ControlRequest::RemoveImage(old)),
+        Err(DockerError::Status { code: 404, .. })
+    ));
+}

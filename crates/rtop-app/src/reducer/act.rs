@@ -175,6 +175,12 @@ pub(super) fn context_menu(s: &mut AppState, g: &SystemGraph, x: u16, y: u16) {
     let containers = container_targets(s, g);
     if !containers.is_empty() {
         items.extend(menu_items());
+    } else if !cleanup_targets(s, g).is_empty() {
+        items.push(MenuItem {
+            label: "Remove (if no container uses it)…".into(),
+            hint: "x",
+            action: MenuAction::Cleanup,
+        });
     } else if !t.is_empty() {
         items.extend([
             MenuItem {
@@ -246,6 +252,7 @@ pub(super) fn run_menu(
         }
         MenuAction::Signal(name) => request(s, targets, name, name == "SIGTERM", fx),
         MenuAction::Workload(action) => request_workload(s, containers, action, fx),
+        MenuAction::Cleanup => request_cleanup(s, cleanup_targets(s, g)),
     }
 }
 

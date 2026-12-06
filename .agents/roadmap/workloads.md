@@ -49,11 +49,6 @@ implements it.
 - Report the observed result after the daemon's answer (requested,
   accepted, running, healthy) instead of the daemon's answer alone.
 
-## WP09: maintenance
-
-- Remove selected unused images and volumes after a fresh reference
-  check (strong confirmation for volumes); no global prune.
-
 ## WP10: Compose operations
 
 - Start/stop/restart of a captured container set; configuration-dependent

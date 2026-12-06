@@ -25,8 +25,8 @@ use std::time::Duration;
 pub mod workload;
 
 pub use workload::{
-    DisabledWorkloads, DockerWorkloads, WorkloadAction, WorkloadController, WorkloadOutcome,
-    WorkloadTarget,
+    CleanupTarget, DisabledWorkloads, DockerWorkloads, Unused, WorkloadAction, WorkloadController,
+    WorkloadOutcome, WorkloadTarget,
 };
 
 use rtop_core::ProcessIdentity;

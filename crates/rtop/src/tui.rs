@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, bounded, select};
 use rtop_actions::{
-    Outcome, ProcessController, WorkloadAction, WorkloadController, WorkloadOutcome, WorkloadTarget,
+    CleanupTarget, Outcome, ProcessController, WorkloadAction, WorkloadController, WorkloadTarget,
 };
 use rtop_app::state::Target;
 use rtop_app::{AppState, Effect, Event, reduce};
@@ -54,22 +54,44 @@ pub struct Session {
 type ActionRequest = (Vec<Target>, i32, &'static str);
 type ActionResult = (Target, &'static str, Outcome);
 type DetailResult = Result<Box<ProcessDetail>, (ProcessIdentity, String)>;
-type WorkloadRequest = (Vec<WorkloadTarget>, WorkloadAction);
-type WorkloadResult = (WorkloadTarget, WorkloadAction, WorkloadOutcome);
+/// What the workload thread is asked to do.
+enum WorkloadRequest {
+    Act(Vec<WorkloadTarget>, WorkloadAction),
+    Remove(Vec<CleanupTarget>),
+}
 
 /// Carries out container actions one at a time on a thread of their own.
 fn spawn_workloads(
     controller: Box<dyn WorkloadController>,
-) -> (Sender<WorkloadRequest>, Receiver<WorkloadResult>) {
+) -> (Sender<WorkloadRequest>, Receiver<Event>) {
     let (tx, rx) = bounded::<WorkloadRequest>(16);
-    let (done_tx, done_rx) = bounded::<WorkloadResult>(64);
+    let (done_tx, done_rx) = bounded::<Event>(64);
     let _ = std::thread::Builder::new()
         .name("rtop-workloads".into())
         .spawn(move || {
-            for (targets, action) in rx {
-                for t in targets {
-                    let outcome = controller.act(&t, action);
-                    if done_tx.send((t, action, outcome)).is_err() {
+            for request in rx {
+                let done: Vec<Event> = match request {
+                    WorkloadRequest::Act(targets, action) => targets
+                        .into_iter()
+                        .map(|target| {
+                            let outcome = controller.act(&target, action);
+                            Event::WorkloadDone {
+                                target,
+                                action,
+                                outcome,
+                            }
+                        })
+                        .collect(),
+                    WorkloadRequest::Remove(targets) => targets
+                        .into_iter()
+                        .map(|target| {
+                            let outcome = controller.remove_unused(&target);
+                            Event::CleanupDone { target, outcome }
+                        })
+                        .collect(),
+                };
+                for d in done {
+                    if done_tx.send(d).is_err() {
                         return;
                     }
                 }
@@ -213,7 +235,7 @@ fn sleep_for(deadline: Duration, waiting: bool, since_frame: Duration) -> Durati
 struct Inbox {
     input: Receiver<Input>,
     actions: Receiver<ActionResult>,
-    workloads: Receiver<WorkloadResult>,
+    workloads: Receiver<Event>,
     logs: Receiver<LogResult>,
     details: Receiver<DetailResult>,
     signals: Receiver<i32>,
@@ -314,9 +336,9 @@ impl Loop {
                 self.urgent = true;
                 events.push(Event::ActionDone { target, signal_name, outcome });
             },
-            recv(inbox.workloads) -> r => if let Ok((target, action, outcome)) = r {
+            recv(inbox.workloads) -> r => if let Ok(done) = r {
                 self.urgent = true;
-                events.push(Event::WorkloadDone { target, action, outcome });
+                events.push(done);
             },
             recv(inbox.logs) -> r => if let Ok((container, lines)) = r {
                 events.push(Event::Logs { container, lines });
@@ -354,6 +376,16 @@ impl Loop {
             self.effects = fx;
         }
         end
+    }
+
+    /// Queues work for the workload thread, saying so when it is behind.
+    fn workload(&mut self, request: WorkloadRequest) {
+        if self.workloads.try_send(request).is_err() {
+            self.state.notice(
+                "Too many pending container actions; wait for earlier ones to finish",
+                true,
+            );
+        }
     }
 
     /// Hands the terminal to a shell in `t` until it exits.
@@ -403,13 +435,9 @@ impl Loop {
                     );
                 }
             }
+            Effect::Cleanup(targets) => self.workload(WorkloadRequest::Remove(targets)),
             Effect::Workload { targets, action } => {
-                if self.workloads.try_send((targets, action)).is_err() {
-                    self.state.notice(
-                        "Too many pending container actions; wait for earlier ones to finish",
-                        true,
-                    );
-                }
+                self.workload(WorkloadRequest::Act(targets, action))
             }
             Effect::Shell(t) => self.shell(&t)?,
             Effect::FollowLogs(c) => {

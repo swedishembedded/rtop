@@ -33,7 +33,7 @@ pub use endpoint::{DEFAULT_SOCKET, Endpoint};
 pub use exec::{exec_shell, shell_command};
 pub use http::{Limits, Response, read_response};
 pub use logs::{LogLine, LogStream, MAX_LOG_LINE, decode_logs};
-pub use request::{ContainerId, ControlRequest, ReadRequest, STOP_SECONDS};
+pub use request::{ContainerId, ControlRequest, ImageId, ReadRequest, STOP_SECONDS, VolumeName};
 
 /// Why a request to the daemon did not succeed.
 #[derive(Debug, Clone, PartialEq, Eq)]

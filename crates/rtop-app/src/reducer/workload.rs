@@ -7,7 +7,7 @@
 //! `--manage-containers`; stop, restart, kill and remove are confirmed
 //! first. The targets are captured with their full identity when chosen.
 
-use rtop_actions::{WorkloadAction, WorkloadOutcome, WorkloadTarget};
+use rtop_actions::{CleanupTarget, Unused, WorkloadAction, WorkloadOutcome, WorkloadTarget};
 use rtop_core::ContainerIdentity;
 
 use super::*;
@@ -52,12 +52,80 @@ pub(super) fn container_targets(s: &AppState, g: &SystemGraph) -> Vec<WorkloadTa
 /// The commands that act on what is selected, containers or processes.
 pub(super) fn act_cmd(s: &mut AppState, g: &SystemGraph, c: Cmd, fx: &mut Vec<Effect>) {
     match c {
+        Cmd::Terminate if !cleanup_targets(s, g).is_empty() => {
+            request_cleanup(s, cleanup_targets(s, g))
+        }
         Cmd::Terminate => act(s, g, "SIGTERM", WorkloadAction::Stop, fx),
         Cmd::ForceKill => act(s, g, "SIGKILL", WorkloadAction::Kill, fx),
         Cmd::Suspend => act(s, g, "SIGSTOP", WorkloadAction::Pause, fx),
         Cmd::Resume => act(s, g, "SIGCONT", WorkloadAction::Unpause, fx),
         _ => shell(s, g, fx),
     }
+}
+
+/// The selected images and volumes, captured now.
+pub(super) fn cleanup_targets(s: &AppState, g: &SystemGraph) -> Vec<CleanupTarget> {
+    let mut rows: Vec<&RowId> = s.selection.iter().collect();
+    rows.extend(
+        s.location
+            .table()
+            .selected
+            .as_ref()
+            .filter(|_| s.selection.is_empty()),
+    );
+    rows.into_iter()
+        .filter_map(RowId::entity)
+        .filter_map(|id| {
+            let key = id.key().strip_prefix("docker:local:")?;
+            let what = match id.kind()? {
+                EntityKind::ContainerImage => Unused::Image(format!("sha256:{key}")),
+                EntityKind::Volume => Unused::Volume(key.to_owned()),
+                _ => return None,
+            };
+            let name = g.node(id).map_or(key, |n| n.label()).to_owned();
+            Some(CleanupTarget {
+                entity: id.clone(),
+                what,
+                name,
+            })
+        })
+        .collect()
+}
+
+/// Asks to confirm removing `targets`: always, since a removal is final.
+pub(super) fn request_cleanup(s: &mut AppState, targets: Vec<CleanupTarget>) {
+    if !s.manage_containers {
+        return s.notice(
+            "Container management is off: start rtop with --manage-containers (and without --read-only)",
+            true,
+        );
+    }
+    s.modal = Some(Modal::ConfirmCleanup { targets });
+}
+
+/// A container action or removal confirmed (entry 0) or cancelled.
+pub(super) fn confirmed(s: &mut AppState, modal: Modal, i: usize, fx: &mut Vec<Effect>) {
+    match modal {
+        Modal::ConfirmWorkload { targets, action } if i == 0 => {
+            send_workload(s, targets, action, fx)
+        }
+        Modal::ConfirmWorkload { action, .. } => cancelled(s, action.verb()),
+        Modal::ConfirmCleanup { targets } if i == 0 => {
+            let who = match targets.as_slice() {
+                [one] => one.name.clone(),
+                many => format!("{} images and volumes", many.len()),
+            };
+            s.notice(format!("Removing {who}…"), false);
+            s.selection.clear();
+            fx.push(Effect::Cleanup(targets));
+        }
+        _ => cancelled(s, "remove"),
+    }
+}
+
+pub(super) fn cleaned(s: &mut AppState, target: &CleanupTarget, outcome: &WorkloadOutcome) {
+    let text = format!("remove {}: {}", target.name, outcome.describe());
+    s.notice(text, !outcome.is_success());
 }
 
 /// A shell in the one selected container.

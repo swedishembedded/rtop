@@ -33,6 +33,6 @@ pub mod view;
 pub use input::{Hit, Key, KeyCode, MouseAction};
 pub use keymap::{BINDINGS, Binding, Cmd};
 pub use reducer::{Effect, Event, reduce};
-pub use rtop_actions::{WorkloadAction, WorkloadOutcome, WorkloadTarget};
+pub use rtop_actions::{CleanupTarget, Unused, WorkloadAction, WorkloadOutcome, WorkloadTarget};
 pub use state::{AppState, Modal, Mode};
 pub use view::{Panel, RowId, SortKey, SplitId, View};

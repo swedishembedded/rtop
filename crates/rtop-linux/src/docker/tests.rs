@@ -489,3 +489,22 @@ fn logs_are_split_into_lines_by_the_stream_they_came_on() {
     let long = decode_logs(&frame(1, &"x".repeat(MAX_LOG_LINE * 2)), false);
     assert_eq!(long[0].text.len(), MAX_LOG_LINE);
 }
+
+#[test]
+fn an_unused_image_or_volume_is_removed_by_its_own_name_never_forced() {
+    let image = ImageId::new(&format!("sha256:{ID}")).unwrap();
+    assert_eq!(ImageId::new(ID).unwrap(), image);
+    let volume = VolumeName::new("db-data").unwrap();
+    for bad in ["", "../x", "a b", "-flag"] {
+        assert_eq!(VolumeName::new(bad), None, "{bad}");
+    }
+    assert_eq!(ImageId::new("sha256:short"), None);
+    assert_eq!(
+        ControlRequest::RemoveImage(image).route(),
+        ("DELETE", format!("/images/sha256:{ID}"))
+    );
+    assert_eq!(
+        ControlRequest::RemoveVolume(volume).route(),
+        ("DELETE", "/volumes/db-data".to_owned())
+    );
+}
