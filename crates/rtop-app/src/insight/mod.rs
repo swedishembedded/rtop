@@ -10,6 +10,8 @@
 
 use rtop_core::{EntityId, EntityKind, Severity, SystemGraph};
 
+mod workload;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Insight {
     pub severity: Severity,
@@ -207,6 +209,7 @@ pub fn insights(g: &SystemGraph) -> Vec<Insight> {
             );
         }
     }
+    workload::insights(g, &mut out);
     out.sort_by_key(|i| std::cmp::Reverse(i.severity));
     out
 }

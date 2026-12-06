@@ -39,11 +39,12 @@ implements it.
   streaming read with cancellation in rtop-linux.
 - Detect a daemon restart between event windows and record the gap.
 
-## WP07: histories and insights
+## WP07: histories and insights, remaining
 
-- Bounded histories for the selected and pinned workloads; insights:
-  restarting, near memory limit, throttled, OOM, unhealthy, unreferenced
-  image, volume on a nearly full filesystem, daemon inaccessible.
+- Bounded histories for the selected and pinned workloads (Compose totals
+  included), recorded only for new observations.
+- Insights for a container's disk bottleneck (I/O pressure) and for
+  incomplete Docker visibility (permission denied on the socket).
 
 ## WP08: management, remaining
 

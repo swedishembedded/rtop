@@ -97,6 +97,11 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- Workload insights, each naming its evidence and subject: a container
+  that reports itself unhealthy, uses 90% of its memory limit, had
+  out-of-memory kills or restarted three times or more; a volume on a
+  filesystem 90% full; images no container uses (with their reported
+  size) and volumes no container mounts.
 - Docker lifecycle events in the event log (category `workload`) and in an
   Events tab of view `6`: containers started, stopped, exited (with a
   non-zero code as a warning), out of memory (critical), unhealthy,

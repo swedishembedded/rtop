@@ -55,11 +55,11 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 3166
-decisions = 158
-conditions = 216
-cyclomatic = 718
-cognitive = 410
+lines = 3268
+decisions = 165
+conditions = 226
+cyclomatic = 735
+cognitive = 425
 duplicate_tokens = 408
 panics = 22
 unsafe_blocks = 0
@@ -148,7 +148,7 @@ id = "rtop_app::insight::insights"
 cyclomatic = 32
 cognitive = 30
 nesting = 3
-statements = 37
+statements = 38
 conditions = 4
 params = 1
 

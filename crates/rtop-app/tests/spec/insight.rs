@@ -17,8 +17,8 @@ use std::time::Duration;
 use crate::support::node;
 use rtop_app::insight::{Insight, insights};
 use rtop_core::{
-    CollectorId, CollectorState, CollectorStatus, EntityId, EntityKind, GraphPatch, Metric,
-    NodeUpdate, Severity, SystemGraph, Timestamp,
+    CollectorId, CollectorState, CollectorStatus, EdgeKind, EdgeUpdate, EntityId, EntityKind,
+    Evidence, GraphPatch, Metric, NodeUpdate, Severity, SystemGraph, Timestamp,
 };
 
 fn graph(host: &[(&'static str, f64)], others: Vec<NodeUpdate>) -> SystemGraph {
@@ -429,4 +429,95 @@ fn the_most_severe_comes_first_and_equals_keep_the_order_of_the_rules() {
     assert!(got[1].text.contains("TCP retransmissions"));
     assert!(got[2].text.contains("Telemetry source"));
     assert!(got[3].text.starts_with("Swap 99%"));
+}
+
+#[test]
+fn workloads_report_what_needs_attention_with_their_evidence() {
+    let c = |key: &str| node(EntityKind::Container, key, key).attr("state", "running");
+    let mut g = graph(
+        &[],
+        vec![
+            c("sick").text("health", "unhealthy"),
+            c("full")
+                .metric("memory_current_bytes", Metric::u64(950 << 20))
+                .metric("memory_limit_bytes", Metric::u64(1000 << 20)),
+            c("roomy")
+                .metric("memory_current_bytes", Metric::u64(100 << 20))
+                .metric("memory_limit_bytes", Metric::u64(1000 << 20)),
+            c("killed").metric("oom_kills_total", Metric::u64(2)),
+            c("flaky").metric("restarts_total", Metric::u64(4)),
+            c("calm").metric("restarts_total", Metric::u64(2)),
+            node(EntityKind::ContainerImage, "docker:local:old", "app:0.9")
+                .metric("image_size_bytes", Metric::u64(300 << 20)),
+            node(EntityKind::ContainerImage, "docker:local:used", "app:1.0"),
+            node(EntityKind::Volume, "docker:local:orphan", "orphan"),
+            node(EntityKind::Volume, "docker:local:data", "data"),
+            node(EntityKind::ContainerMount, "m", "/data"),
+            node(EntityKind::Mount, "/srv", "/srv").metric("used_percent", Metric::f64(96.0)),
+        ],
+    );
+    let id = |kind, key: &str| EntityId::new(kind, key);
+    let mut p = GraphPatch::new(CollectorId("t"), 2, Timestamp(2));
+    for (kind, from, to) in [
+        (
+            EdgeKind::InstanceOf,
+            id(EntityKind::Container, "calm"),
+            id(EntityKind::ContainerImage, "docker:local:used"),
+        ),
+        (
+            EdgeKind::BackedBy,
+            id(EntityKind::ContainerMount, "m"),
+            id(EntityKind::Volume, "docker:local:data"),
+        ),
+        (
+            EdgeKind::BackedBy,
+            id(EntityKind::Volume, "docker:local:data"),
+            id(EntityKind::Mount, "/srv"),
+        ),
+    ] {
+        p.edge(EdgeUpdate::new(kind, from, to, Evidence::RuntimeReported));
+    }
+    g.apply(p);
+    let got = insights(&g);
+    let said: Vec<(Severity, String)> = texts(&got);
+    for want in [
+        (
+            Severity::Critical,
+            "container sick reports itself unhealthy".to_string(),
+        ),
+        (
+            Severity::Warning,
+            "container full uses 95% of its 1000 MiB memory limit".to_string(),
+        ),
+        (
+            Severity::Critical,
+            "container killed had 2 out-of-memory kills".to_string(),
+        ),
+        (
+            Severity::Warning,
+            "container flaky has restarted 4 times".to_string(),
+        ),
+        (
+            Severity::Warning,
+            "volume data lives on /srv, which is 96% full".to_string(),
+        ),
+        (
+            Severity::Info,
+            "1 image no container uses (300 MiB as reported): app:0.9".to_string(),
+        ),
+        (
+            Severity::Info,
+            "1 volume no container mounts: orphan".to_string(),
+        ),
+    ] {
+        assert!(said.contains(&want), "{want:?} not in {said:#?}");
+    }
+    for quiet in ["roomy", "calm"] {
+        assert!(
+            !said.iter().any(|(_, t)| t.contains(quiet)),
+            "{quiet}: {said:#?}"
+        );
+    }
+    let sick = got.iter().find(|i| i.text.contains("sick")).unwrap();
+    assert_eq!(sick.subject, Some(id(EntityKind::Container, "sick")));
 }

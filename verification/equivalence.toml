@@ -24,7 +24,7 @@ reason = "Menu labels and hints are measured in cells, not bytes: an entry with 
 
 [[difference]]
 observation = "sessions/mouse-overview.txt"
-reason = "Menu labels and hints are measured in cells, not bytes: an entry with \"…\" has its hint flush with the right edge again."
+reason = "Menu labels and hints are measured in cells, not bytes: an entry with \"…\" has its hint flush with the right edge again. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/mouse-processes.txt"
@@ -48,7 +48,7 @@ reason = "Menu labels and hints are measured in cells, not bytes: an entry with 
 
 [[difference]]
 observation = "sessions/binding-000-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-000-rows.txt"
@@ -56,139 +56,139 @@ reason = "The overview GPU card headline is the busiest of this machine's accele
 
 [[difference]]
 observation = "sessions/binding-011-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-012-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-013-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-014-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-015-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-016-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-017-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-018-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-019-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-020-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-021-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-022-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-023-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-024-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-025-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-026-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-027-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-028-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-029-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-030-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-031-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-032-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-033-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-034-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-035-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-036-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-037-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-038-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-039-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-040-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-041-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-042-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-043-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-044-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-044-rows.txt"
@@ -196,155 +196,155 @@ reason = "The overview GPU card headline is the busiest of this machine's accele
 
 [[difference]]
 observation = "sessions/binding-045-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-046-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-047-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-048-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-049-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-050-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-051-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-052-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-053-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-054-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-055-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-056-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-057-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-058-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-059-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-060-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-061-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-062-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-063-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-064-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-065-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-066-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-067-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-068-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-069-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-070-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-071-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-073-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-074-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-075-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-076-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-077-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-078-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-079-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-080-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-081-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-082-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-083-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/emergency.txt"
@@ -364,15 +364,15 @@ reason = "The overview GPU card headline is the busiest of this machine's accele
 
 [[difference]]
 observation = "shots/overview-120x36.html"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "shots/overview-160x48.html"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-003-overview.txt"
-reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom."
+reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-003-rows.txt"
@@ -380,7 +380,7 @@ reason = "A summary block is as tall as its lines wrapped at its text width: a l
 
 [[difference]]
 observation = "sessions/binding-004-overview.txt"
-reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom."
+reason = "A summary block is as tall as its lines wrapped at its text width: a line that wraps is no longer cut off at the bottom. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-004-rows.txt"
@@ -456,7 +456,7 @@ reason = "Each demo container has namespaces of its own, so a container process 
 
 [[difference]]
 observation = "sessions/binding-008-overview.txt"
-reason = "A nineteenth telemetry source: the Docker engine inventory (engine, images, volumes, networks), sampled apart from the containers."
+reason = "A nineteenth telemetry source: the Docker engine inventory (engine, images, volumes, networks), sampled apart from the containers. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-008-rows.txt"
@@ -496,7 +496,7 @@ reason = "member_of reads \"member of\": a container is a member of its network 
 
 [[difference]]
 observation = "sessions/binding-006-overview.txt"
-reason = "The workload view (6) shows the containers above a row of tabs (Compose, Services, Images, Volumes, Networks) and the tab that had focus last below them, instead of containers above services."
+reason = "The workload view (6) shows the containers above a row of tabs (Compose, Services, Images, Volumes, Networks) and the tab that had focus last below them, instead of containers above services. The insights name the image and the volume no container uses."
 
 [[difference]]
 observation = "sessions/binding-006-rows.txt"
