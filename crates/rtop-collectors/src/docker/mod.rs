@@ -218,6 +218,7 @@ impl Collector for DockerCollector {
             .complete(Scope::Nodes(EntityKind::Container))
             .complete(Scope::Nodes(EntityKind::ContainerMount))
             .complete(Scope::Nodes(EntityKind::NetNamespace))
+            .complete(Scope::Nodes(EntityKind::Socket))
             .complete(Scope::Nodes(EntityKind::ComposeProject))
             .complete(Scope::Nodes(EntityKind::ComposeService))
             .complete(Scope::Edges(EdgeKind::InstanceOf))
@@ -250,6 +251,7 @@ impl Collector for DockerCollector {
             }
         }
         namespaces.nodes().for_each(|n| patch.node(n));
+        namespaces.sockets(fs, &mut patch);
         patch.events = polled.events;
         degraded.extend(short.errors);
         if short.deferred > 0 {

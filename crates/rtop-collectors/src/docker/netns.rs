@@ -15,13 +15,18 @@
 use std::collections::BTreeMap;
 
 use rtop_core::counter::{CounterWidth, RateTracker};
-use rtop_core::{EntityId, EntityKind, Metric, NodeUpdate, Timestamp, Unavailable};
+use rtop_core::{
+    EdgeKind, EdgeUpdate, EntityId, EntityKind, Evidence, GraphPatch, Metric, NodeUpdate,
+    Timestamp, Unavailable,
+};
 use rtop_linux::fs::{KernelFs, KernelFsExt};
 use rtop_linux::parse::net;
 
 use crate::SMALL;
 
 const RX: &str = "network_rx_bytes_per_second";
+/// Sockets read per container namespace.
+const MAX_SOCKETS: usize = 512;
 const TX: &str = "network_tx_bytes_per_second";
 
 /// The inode of the network namespace `/proc/<who>/ns/net` names.
@@ -92,6 +97,57 @@ impl Namespaces {
         let [rx, tx] = traffic.unwrap_or([Metric::unavailable(Unavailable::NotMeasurable); 2]);
         n.push_metric(RX, rx);
         n.push_metric(TX, tx);
+    }
+
+    /// The TCP and UDP sockets of each namespace but rtop's own (whose are
+    /// the socket collector's), read from a member's `/proc/<pid>/net`
+    /// tables: a container leads to its connections through the namespace
+    /// that `contains` them. At most [`MAX_SOCKETS`] per namespace.
+    pub fn sockets(&self, fs: &dyn KernelFs, patch: &mut GraphPatch) {
+        for (inode, (_, pid, _)) in &self.seen {
+            if Some(*inode) == self.own {
+                continue;
+            }
+            let ns = inode.to_string();
+            let tables = ["tcp", "tcp6", "udp", "udp6"].map(|t| {
+                let text = fs
+                    .read_string(&format!("/proc/{pid}/net/{t}"), crate::LARGE)
+                    .unwrap_or_default();
+                (t.trim_end_matches('6'), net::inet_table(&text))
+            });
+            let rows = tables
+                .iter()
+                .flat_map(|(proto, rows)| rows.iter().map(move |r| (*proto, r)));
+            for (proto, r) in rows.take(MAX_SOCKETS) {
+                let id = crate::sockets::socket_id(&ns, r.inode);
+                let state = match proto {
+                    "tcp" => net::tcp_state_name(r.state),
+                    _ if r.remote.port() != 0 => "connected",
+                    _ => "unconnected",
+                };
+                let name = match r.remote.port() {
+                    0 => format!("{proto} {} (listening)", r.local),
+                    _ => format!("{proto} {} → {}", r.local, r.remote),
+                };
+                patch.node(
+                    NodeUpdate::new(EntityKind::Socket, id.clone())
+                        .authoritative()
+                        .text("name", &name)
+                        .attr("protocol", proto)
+                        .attr("inode", r.inode)
+                        .attr("local_address", r.local.to_string())
+                        .attr("remote_address", r.remote.to_string())
+                        .attr("state", state)
+                        .attr("net_namespace", ns.clone()),
+                );
+                patch.edge(EdgeUpdate::new(
+                    EdgeKind::Contains,
+                    namespace_id(*inode),
+                    id,
+                    Evidence::KernelConfirmed,
+                ));
+            }
+        }
     }
 
     /// One node per namespace with its member count and traffic.

@@ -734,3 +734,48 @@ fn more_events_than_a_sample_holds_are_counted_not_lost_silently() {
         Some("7 Docker events beyond 256 in one sample were not logged".into())
     );
 }
+
+#[test]
+fn a_containers_connections_are_those_of_its_network_namespace() {
+    let (fs, api, mut c) = machine();
+    init(&fs, 100, 5, RUNNING, "4026532300", 0, 0);
+    api.answer(RUNNING, 100, None, 0);
+    api.running(&[RUNNING]);
+    // 172.18.0.2:5432 ← 172.18.0.3:40000, established; and a listener.
+    fs.file(
+        "/proc/100/net/tcp",
+        "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 020012AC:1538 030012AC:9C40 01 00000000:00000000 00:00000000 00000000   999        0 7001 1\n   1: 00000000:1538 00000000:0000 0A 00000000:00000000 00:00000000 00000000   999        0 7002 1\n",
+    );
+    let (g, _) = sample(&mut c, 1);
+    let ns = EntityId::new(EntityKind::NetNamespace, "4026532300");
+    let mut sockets: Vec<(String, String)> = g
+        .edges_of(EdgeKind::Contains)
+        .filter(|e| e.key.source == ns)
+        .filter_map(|e| g.node(&e.key.target))
+        .map(|s| {
+            (
+                s.text("state").unwrap_or("").to_owned(),
+                s.text("name").unwrap_or("").to_owned(),
+            )
+        })
+        .collect();
+    sockets.sort();
+    assert_eq!(
+        sockets,
+        [
+            (
+                "established".to_owned(),
+                "tcp 172.18.0.2:5432 → 172.18.0.3:40000".to_owned()
+            ),
+            (
+                "listen".to_owned(),
+                "tcp 0.0.0.0:5432 (listening)".to_owned()
+            ),
+        ]
+    );
+    let socket = crate::sockets::socket_id("4026532300", 7001);
+    assert_eq!(
+        g.node(&socket).unwrap().text("remote_address"),
+        Some("172.18.0.3:40000")
+    );
+}

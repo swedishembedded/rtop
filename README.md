@@ -762,7 +762,9 @@ built, checked and installed.
   eBPF, which rtop does not use; those values are shown as unavailable instead
   of being guessed from interface totals.
 - **TCP peers are matched only within the observed network namespace.** A
-  connection whose other end is elsewhere appears as a remote endpoint.
+  connection whose other end is elsewhere appears as a remote endpoint. A
+  container's connections in its own namespace are listed (as its
+  namespace's), but not yet owned by its processes or matched to peers.
 - **Firewall counters come from existing instrumentation only.** rtop reads
   nftables rules and their `counter` expressions but never adds counters or
   enables tracing; rules without a counter show `N/A`. Reading the ruleset

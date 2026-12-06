@@ -120,6 +120,41 @@ fn a_real_container_is_observed_its_log_read_and_its_lifecycle_managed() {
             .iter()
             .any(|e| e["kind"] == "instance_of" && e["source"] == entity.as_str())
     );
+    // Its connections: the listener in its own network namespace, when rtop
+    // can see the daemon's processes (a daemon in another PID namespace, as
+    // in a container, names PIDs that do not exist here and is not trusted).
+    let pid = docker(&["inspect", "--format", "{{.State.Pid}}", &c.id]);
+    let pid = String::from_utf8_lossy(&pid.stdout).trim().to_owned();
+    if std::path::Path::new(&format!("/proc/{pid}")).exists() {
+        let ns = edges
+            .iter()
+            .find(|e| {
+                e["kind"] == "member_of"
+                    && e["source"] == entity.as_str()
+                    && e["target"]
+                        .as_str()
+                        .is_some_and(|t| t.starts_with("net_namespace:"))
+            })
+            .and_then(|e| e["target"].as_str())
+            .expect("its network namespace")
+            .to_owned();
+        let nodes = doc["nodes"].as_array().unwrap();
+        let listening = edges
+            .iter()
+            .filter(|e| e["kind"] == "contains" && e["source"] == ns.as_str())
+            .any(|e| {
+                nodes.iter().any(|n| {
+                    n["id"] == e["target"]
+                        && n["state"] == "listen"
+                        && n["local_address"]
+                            .as_str()
+                            .is_some_and(|a| a.ends_with(":5000"))
+                })
+            });
+        assert!(listening, "the listener on 5000 in {ns}");
+    } else {
+        eprintln!("connections not checked: the daemon's PID {pid} is in another PID namespace");
+    }
 
     // Its log, stdout and stderr apart.
     let mut lines = Vec::new();
