@@ -333,3 +333,76 @@ mod properties {
         }
     }
 }
+
+#[test]
+fn control_requests_change_one_container_and_say_whether_it_changed() {
+    let id = || ContainerId::new(ID).unwrap();
+    for (request, line) in [
+        (
+            ControlRequest::Start(id()),
+            format!("POST /v1.45/containers/{ID}/start HTTP/1.1"),
+        ),
+        (
+            ControlRequest::Stop(id()),
+            format!("POST /v1.45/containers/{ID}/stop?t=10 HTTP/1.1"),
+        ),
+        (
+            ControlRequest::Restart(id()),
+            format!("POST /v1.45/containers/{ID}/restart?t=10 HTTP/1.1"),
+        ),
+        (
+            ControlRequest::Pause(id()),
+            format!("POST /v1.45/containers/{ID}/pause HTTP/1.1"),
+        ),
+        (
+            ControlRequest::Unpause(id()),
+            format!("POST /v1.45/containers/{ID}/unpause HTTP/1.1"),
+        ),
+        (
+            ControlRequest::Kill(id()),
+            format!("POST /v1.45/containers/{ID}/kill HTTP/1.1"),
+        ),
+        // Only a stopped container is removed: never forced, its volumes kept.
+        (
+            ControlRequest::Remove(id()),
+            format!("DELETE /v1.45/containers/{ID} HTTP/1.1"),
+        ),
+    ] {
+        let d = Daemon::start(
+            "control",
+            vec![ping("1.45"), reply("204 No Content", "", "")],
+        );
+        assert_eq!(
+            d.client(Duration::from_secs(2)).control(&request),
+            Ok(Change::Done)
+        );
+        d.request_line();
+        assert_eq!(d.request_line(), line);
+    }
+    // Already in the asked state.
+    let d = Daemon::start(
+        "unchanged",
+        vec![ping("1.45"), reply("304 Not Modified", "", "")],
+    );
+    let c = d.client(Duration::from_secs(2));
+    assert_eq!(
+        c.control(&ControlRequest::Start(id())),
+        Ok(Change::Unchanged)
+    );
+    // A refusal is an error with the daemon's message.
+    let d = Daemon::start(
+        "conflict",
+        vec![
+            ping("1.45"),
+            reply("409 Conflict", "", r#"{"message":"container is running"}"#),
+        ],
+    );
+    assert_eq!(
+        d.client(Duration::from_secs(2))
+            .control(&ControlRequest::Remove(id())),
+        Err(DockerError::Status {
+            code: 409,
+            message: "container is running".into()
+        })
+    );
+}

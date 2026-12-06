@@ -9,8 +9,11 @@
 
 //! The Docker Engine API, spoken over the daemon's local Unix socket.
 //!
-//! Only typed [`ReadRequest`]s reach the daemon, so no caller can send an
-//! arbitrary path; ids in paths are validated. Every request has an absolute
+//! Only typed [`ReadRequest`]s and [`ControlRequest`]s reach the daemon, so
+//! no caller can send an arbitrary path; ids in paths are validated. Reading
+//! and changing are separate traits, so code that only observes cannot
+//! change anything. A change is sent once and never retried: after a timeout
+//! its effect is unknown, and the caller says so rather than guessing. Every request has an absolute
 //! deadline that a trickle of bytes cannot extend, and headers and bodies are
 //! bounded. The API version is negotiated once through `/_ping` and pinned
 //! between [`MIN_API`] and [`MAX_API`]. Replies are returned as bytes: what
@@ -23,10 +26,10 @@ mod request;
 
 use std::fmt;
 
-pub use client::{DockerClient, DockerRead, MAX_API, MIN_API};
+pub use client::{Change, DockerClient, DockerControl, DockerRead, MAX_API, MIN_API};
 pub use endpoint::{DEFAULT_SOCKET, Endpoint};
 pub use http::{Limits, Response, read_response};
-pub use request::{ContainerId, ReadRequest};
+pub use request::{ContainerId, ControlRequest, ReadRequest, STOP_SECONDS};
 
 /// Why a request to the daemon did not succeed.
 #[derive(Debug, Clone, PartialEq, Eq)]

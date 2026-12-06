@@ -19,6 +19,53 @@ impl ContainerId {
     }
 }
 
+/// Seconds the daemon waits for a container to stop before killing it.
+pub const STOP_SECONDS: u64 = 10;
+
+/// A request that changes one container. Removal is never forced: only a
+/// stopped container is removed, and its volumes are kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ControlRequest {
+    Start(ContainerId),
+    /// Stop: the main process gets the stop signal, then is killed after
+    /// [`STOP_SECONDS`].
+    Stop(ContainerId),
+    Restart(ContainerId),
+    Pause(ContainerId),
+    Unpause(ContainerId),
+    /// The kill signal, at once.
+    Kill(ContainerId),
+    Remove(ContainerId),
+}
+
+impl ControlRequest {
+    /// The HTTP method and the path without the API version prefix.
+    pub fn route(&self) -> (&'static str, String) {
+        let post =
+            |id: &ContainerId, what: &str| ("POST", format!("/containers/{}/{what}", id.as_str()));
+        match self {
+            ControlRequest::Start(id) => post(id, "start"),
+            ControlRequest::Stop(id) => post(id, &format!("stop?t={STOP_SECONDS}")),
+            ControlRequest::Restart(id) => post(id, &format!("restart?t={STOP_SECONDS}")),
+            ControlRequest::Pause(id) => post(id, "pause"),
+            ControlRequest::Unpause(id) => post(id, "unpause"),
+            ControlRequest::Kill(id) => post(id, "kill"),
+            ControlRequest::Remove(id) => ("DELETE", format!("/containers/{}", id.as_str())),
+        }
+    }
+
+    /// How long the daemon may take beyond an ordinary request: a stop waits
+    /// for the container.
+    pub(super) fn grace(&self) -> std::time::Duration {
+        match self {
+            ControlRequest::Stop(_) | ControlRequest::Restart(_) => {
+                std::time::Duration::from_secs(STOP_SECONDS)
+            }
+            _ => std::time::Duration::ZERO,
+        }
+    }
+}
+
 /// A request that only reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadRequest {

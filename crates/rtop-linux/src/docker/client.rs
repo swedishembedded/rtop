@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::http::{Limits, Response, read_response};
-use super::{DockerError, Endpoint, ReadRequest};
+use super::{ControlRequest, DockerError, Endpoint, ReadRequest};
 
 /// The oldest API rtop speaks (Docker Engine 20.10).
 pub const MIN_API: &str = "1.41";
@@ -26,6 +26,20 @@ const ERROR_BODY: usize = 64 << 10;
 pub trait DockerRead: Send + Sync + std::fmt::Debug {
     /// The body of the daemon's reply to `request`.
     fn read(&self, request: &ReadRequest) -> Result<Vec<u8>, DockerError>;
+}
+
+/// What a change did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Done,
+    /// The container already was as asked (started, stopped, ...).
+    Unchanged,
+}
+
+/// Changes a container. Separate from [`DockerRead`], so only code given a
+/// controller can change anything.
+pub trait DockerControl: Send + Sync + std::fmt::Debug {
+    fn control(&self, request: &ControlRequest) -> Result<Change, DockerError>;
 }
 
 #[derive(Debug)]
@@ -60,7 +74,12 @@ impl DockerClient {
         if let Some(v) = self.version.lock().map_err(|_| poisoned())?.clone() {
             return Ok(v);
         }
-        let pong = self.exchange("/_ping", ReadRequest::Ping.body_limit())?;
+        let pong = self.exchange(
+            "GET",
+            "/_ping",
+            ReadRequest::Ping.body_limit(),
+            self.timeout,
+        )?;
         let daemon = pong.header("api-version").unwrap_or(MIN_API).to_owned();
         let parsed =
             parse_version(&daemon).ok_or(DockerError::Protocol("malformed API version"))?;
@@ -78,15 +97,21 @@ impl DockerClient {
     }
 
     /// One request on a fresh connection; a reply that is not 2xx is an error.
-    fn exchange(&self, path: &str, body: usize) -> Result<Response, DockerError> {
-        let until = Instant::now() + self.timeout;
+    fn exchange(
+        &self,
+        method: &str,
+        path: &str,
+        body: usize,
+        timeout: Duration,
+    ) -> Result<Response, DockerError> {
+        let until = Instant::now() + timeout;
         let mut conn =
             UnixStream::connect(self.endpoint.socket()).map_err(|e| connect_error(&e))?;
-        conn.set_write_timeout(Some(self.timeout))
+        conn.set_write_timeout(Some(timeout))
             .map_err(|e| io_error(&e))?;
         // One write: a request split over several writes may arrive in parts.
         let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: docker\r\nUser-Agent: rtop\r\nConnection: close\r\n\r\n"
+            "{method} {path} HTTP/1.1\r\nContent-Length: 0\r\nHost: docker\r\nUser-Agent: rtop\r\nConnection: close\r\n\r\n"
         );
         conn.write_all(request.as_bytes())
             .map_err(|e| io_error(&e))?;
@@ -96,8 +121,8 @@ impl DockerClient {
         };
         let r = read_response(&mut Deadline { conn: &conn, until }, limits)?;
         match r.status {
-            200..=299 if r.body.len() <= body => Ok(r),
-            200..=299 => Err(DockerError::TooLarge),
+            200..=299 | 304 if r.body.len() <= body => Ok(r),
+            200..=299 | 304 => Err(DockerError::TooLarge),
             401 | 403 => Err(DockerError::PermissionDenied(message(&r))),
             code => Err(DockerError::Status {
                 code,
@@ -113,7 +138,7 @@ impl DockerRead for DockerClient {
             ReadRequest::Ping => request.path(),
             _ => format!("/v{}{}", self.version()?, request.path()),
         };
-        let result = self.exchange(&path, request.body_limit());
+        let result = self.exchange("GET", &path, request.body_limit(), self.timeout);
         if matches!(
             result,
             Err(DockerError::Unreachable(_) | DockerError::TimedOut)
@@ -122,6 +147,18 @@ impl DockerRead for DockerClient {
             *v = None;
         }
         result.map(|r| r.body)
+    }
+}
+
+impl DockerControl for DockerClient {
+    fn control(&self, request: &ControlRequest) -> Result<Change, DockerError> {
+        let (method, route) = request.route();
+        let path = format!("/v{}{route}", self.version()?);
+        let r = self.exchange(method, &path, ERROR_BODY, self.timeout + request.grace())?;
+        Ok(match r.status {
+            304 => Change::Unchanged,
+            _ => Change::Done,
+        })
     }
 }
 
