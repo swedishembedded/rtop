@@ -72,8 +72,7 @@ pub fn sample(
 ) -> Engines {
     let base = format!("/sys/class/drm/{card}");
     clocks(fs, n, &base, &CARD_CLOCKS);
-    let mut busiest: Option<f64> = None;
-    let mut pending = false;
+    let mut load = Load::default();
     // None until a GT reports throttle reasons at all.
     let mut reasons: Option<Vec<String>> = None;
     for gt in &GTS {
@@ -84,39 +83,15 @@ pub fn sample(
         files.sort();
         if let Ok(ms) = fs.read_u64(&format!("{dir}/rc6_residency_ms")) {
             let key = (d.pci.clone(), gt.awake.into());
-            // Milliseconds idle per second; a tenth of that is the idle share.
-            let awake = match rates.observe(key, ms, now, CounterWidth::Bits64) {
-                Ok(idle) => {
-                    let awake = (100.0 - idle / 10.0).clamp(0.0, 100.0);
-                    busiest = Some(busiest.map_or(awake, |b| b.max(awake)));
-                    Metric::Estimated(Value::F64(awake))
-                }
-                Err(e) => {
-                    pending = true;
-                    Metric::unavailable(e.into())
-                }
-            };
-            n.push_metric(gt.awake, awake);
+            n.push_metric(gt.awake, load.awake(rates, key, ms, now));
         }
         clocks(fs, n, &dir, &gt.clocks);
         if let Some(set) = throttle_reasons(fs, &dir, gt.dir, &files) {
             reasons.get_or_insert_default().extend(set);
         }
     }
-    let usage = match busiest {
-        Some(b) => Metric::Estimated(Value::F64(b)),
-        None if pending => Metric::unavailable(Unavailable::Pending),
-        None => Metric::unavailable(Unavailable::NotMeasurable),
-    };
-    n.push_metric("gpu_usage_percent", usage);
-    if let Some(reasons) = reasons {
-        let text = if reasons.is_empty() {
-            "none".to_owned()
-        } else {
-            reasons.join(",")
-        };
-        n.push_attr("clock_event_reasons", text);
-    }
+    n.push_metric("gpu_usage_percent", load.usage());
+    push_reasons(n, reasons);
     let engines = engines(fs, n, &base);
     if d.integrated() {
         package::sample(fs, n, &d.pci, domains, rates, now);
@@ -127,6 +102,60 @@ pub fn sample(
         }
     }
     engines
+}
+
+/// A GPU's load from its GTs' idle residency: the busiest GT's share of
+/// the interval outside its idle state.
+#[derive(Debug, Default)]
+pub(super) struct Load {
+    busiest: Option<f64>,
+    pending: bool,
+}
+
+impl Load {
+    /// The load of a GT whose cumulative idle residency is `idle_ms`.
+    pub(super) fn awake(
+        &mut self,
+        rates: &mut RateTracker<(String, String)>,
+        key: (String, String),
+        idle_ms: u64,
+        now: Timestamp,
+    ) -> Metric {
+        // Milliseconds idle per second; a tenth of that is the idle share.
+        match rates.observe(key, idle_ms, now, CounterWidth::Bits64) {
+            Ok(idle) => {
+                let awake = (100.0 - idle / 10.0).clamp(0.0, 100.0);
+                self.busiest = Some(self.busiest.map_or(awake, |b| b.max(awake)));
+                Metric::Estimated(Value::F64(awake))
+            }
+            Err(e) => {
+                self.pending = true;
+                Metric::unavailable(e.into())
+            }
+        }
+    }
+
+    /// The GPU's load: its busiest GT's, once one was measured.
+    pub(super) fn usage(&self) -> Metric {
+        match self.busiest {
+            Some(b) => Metric::Estimated(Value::F64(b)),
+            None if self.pending => Metric::unavailable(Unavailable::Pending),
+            None => Metric::unavailable(Unavailable::NotMeasurable),
+        }
+    }
+}
+
+/// The throttle reasons set (`none` when the GTs report reasons but none is
+/// set); nothing when no GT reports any.
+pub(super) fn push_reasons(n: &mut NodeUpdate, reasons: Option<Vec<String>>) {
+    if let Some(reasons) = reasons {
+        let text = if reasons.is_empty() {
+            "none".to_owned()
+        } else {
+            reasons.join(",")
+        };
+        n.push_attr("clock_event_reasons", text);
+    }
 }
 
 /// Card-wide clocks: `(metric, sysfs file)`.

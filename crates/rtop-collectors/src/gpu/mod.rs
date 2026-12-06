@@ -48,6 +48,7 @@ pub(crate) mod pci;
 mod pmu;
 #[cfg(test)]
 mod tests;
+mod xe;
 
 pub use fdinfo::{DrmClient, drm_fdinfo};
 use nvidia::{nvidia_node, nvidia_procfs_node, procfs_minor};
@@ -359,6 +360,9 @@ impl GpuCollector {
                     .entry(c.pci.clone())
                     .or_insert_with(|| pmu::Pmu::open(fs, source, &c.pci, d.integrated()))
                     .sample(&mut node, &c.pci, &mut self.rates, ctx.now);
+            }
+            "xe" if c.interface == "drm" => {
+                xe::sample(fs, &mut node, &d, &mut self.rates, ctx.now);
             }
             "intel_vpu" => npu::sample(fs, &mut node, &d, domains, &mut self.rates, ctx.now),
             _ => {}

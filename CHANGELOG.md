@@ -100,6 +100,12 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- Intel GPUs driven by `xe` (Lunar Lake, Battlemage and later) report each
+  GT's load (time outside its C6 idle state, an estimate like `i915`'s),
+  actual, requested, minimum, maximum, RP0 and RPn clocks, and throttle
+  reasons, from `<device>/tile#/gt#/`. Those reads wake a GPU from runtime
+  suspend, so a suspended GPU is not read at all: it is shown idle with its
+  `runtime_status`, and its load is measured afresh once it wakes.
 - Hardware error reports in the kernel log are `hardware` events (they were
   generic kernel events) that lead to what they name: a PCIe AER or bus
   error to its PCI function (a root port's report to the source after

@@ -37,8 +37,10 @@ Vendors:
 - AMD: `gpu_metrics`, KFD, optional AMD SMI (loaded like NVML): engine and
   occupancy, clocks, hotspot and HBM temperature, throttling, XGMI, PCIe,
   ECC, retired pages, partitions, compute processes, firmware.
-- Intel: `xe` driver (tile and GT sysfs, idle residency, PMU), optional Level
-  Zero Sysman (memory bandwidth, fabric, RAS, resets, tiles).
+- Intel: `xe` PMU (engine busyness) and hwmon power limits; optional Level
+  Zero Sysman (memory bandwidth, fabric, RAS, resets, tiles). (`xe` GT load,
+  clocks and throttle reasons are collected, built from the driver source
+  with fixtures: not yet checked on `xe` hardware.)
 - Intel NPU: firmware version, contexts, resets (driver ABI).
 - AMD XDNA NPU (`amdxdna`): contexts, memory, clocks, power modes, busy time
   where the interface exists.

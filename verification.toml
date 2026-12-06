@@ -65,11 +65,11 @@ panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 10997
-decisions = 421
-conditions = 508
-cyclomatic = 1534
-cognitive = 1231
+lines = 11120
+decisions = 429
+conditions = 516
+cyclomatic = 1551
+cognitive = 1243
 duplicate_tokens = 993
 panics = 101
 unsafe_blocks = 0
@@ -304,15 +304,6 @@ nesting = 2
 statements = 31
 conditions = 2
 params = 3
-
-[[allow.function]]
-id = "rtop_collectors::gpu::intel::sample"
-cyclomatic = 13
-cognitive = 17
-nesting = 4
-statements = 36
-conditions = 1
-params = 7
 
 [[allow.function]]
 id = "rtop_collectors::gpu::nvidia::nvidia_node"
