@@ -22,6 +22,13 @@
 
 use std::time::Duration;
 
+pub mod workload;
+
+pub use workload::{
+    DisabledWorkloads, DockerWorkloads, WorkloadAction, WorkloadController, WorkloadOutcome,
+    WorkloadTarget,
+};
+
 use rtop_core::ProcessIdentity;
 use rtop_linux::KernelError;
 use rtop_linux::fs::{KernelFs, KernelFsExt};

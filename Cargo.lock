@@ -1461,6 +1461,7 @@ dependencies = [
  "libc",
  "rtop-core",
  "rtop-linux",
+ "serde_json",
 ]
 
 [[package]]

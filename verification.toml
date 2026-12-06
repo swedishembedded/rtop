@@ -45,11 +45,11 @@ panics = 0
 unsafe_blocks = 1
 
 [totals.rtop-actions]
-lines = 119
-decisions = 5
-conditions = 6
-cyclomatic = 33
-cognitive = 10
+lines = 288
+decisions = 7
+conditions = 10
+cyclomatic = 75
+cognitive = 21
 duplicate_tokens = 0
 panics = 0
 unsafe_blocks = 0
@@ -60,7 +60,7 @@ decisions = 151
 conditions = 208
 cyclomatic = 683
 cognitive = 397
-duplicate_tokens = 348
+duplicate_tokens = 408
 panics = 20
 unsafe_blocks = 0
 
@@ -80,7 +80,7 @@ decisions = 48
 conditions = 59
 cyclomatic = 345
 cognitive = 121
-duplicate_tokens = 300
+duplicate_tokens = 302
 panics = 6
 unsafe_blocks = 0
 
