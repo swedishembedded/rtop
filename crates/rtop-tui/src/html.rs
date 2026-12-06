@@ -130,8 +130,8 @@ pub fn buffer_to_html(buf: &Buffer, title: &str) -> String {
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>{t}</title><style>\
          html,body{{margin:0;background:{bg}}}\
-         pre{{margin:0;padding:12px;font-family:'DejaVu Sans Mono','Cascadia Mono','JetBrains Mono',monospace;font-size:14px;line-height:17px;letter-spacing:0;white-space:pre;display:inline-block}}\
-         span{{display:inline}}</style></head><body><pre>{body}</pre></body></html>",
+         pre{{margin:0;padding:12px;font-family:'DejaVu Sans Mono','Cascadia Mono','JetBrains Mono',monospace;font-size:14px;line-height:16px;letter-spacing:0;white-space:pre;display:inline-block}}\
+         span{{display:inline-block;height:16px;vertical-align:top}}</style></head><body><pre>{body}</pre></body></html>",
         bg = css(theme::BG, theme::BG)
     )
 }

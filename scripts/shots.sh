@@ -46,12 +46,12 @@ count=0
 for html in "$dir"/*.html; do
     name=$(basename "$html" .html)
     [[ -n "$filter" && "$name" != *"$filter"* ]] && continue
-    # File names end in -<cols>x<rows>; cell = 8.43 x 17 px plus 12 px padding.
+    # File names end in -<cols>x<rows>; cell = 8.43 x 16 px plus 12 px padding.
     size=${name##*-}
     cols=${size%x*}
     rows=${size#*x}
     w=$(( (cols * 843 + 99) / 100 + 24 ))
-    h=$(( rows * 17 + 24 ))
+    h=$(( rows * 16 + 24 ))
     "$chrome" --headless --no-sandbox --disable-gpu --hide-scrollbars \
         --force-device-scale-factor="$scale" --window-size="$w,$h" \
         --screenshot="$dir/$name.png" "file://$(realpath "$html")" >/dev/null 2>&1

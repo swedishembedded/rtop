@@ -697,3 +697,203 @@ reason = "The network view's lower pane is tabbed: Interfaces shares it with the
 [[difference]]
 observation = "shots/network-80x24.html"
 reason = "The network view's lower pane is tabbed: Interfaces shares it with the new RDMA table (InfiniBand and RoCE devices and their ports), so a tab row stands above the interfaces."
+
+[[difference]]
+observation = "shots/confirm-terminate-120x36.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/confirm-terminate-160x48.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/confirm-terminate-50x16.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/confirm-terminate-80x24.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/cpu-120x36.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/cpu-160x48.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/cpu-256-120x36.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/cpu-256-160x48.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/cpu-256-50x16.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/cpu-256-80x24.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/cpu-50x16.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/cpu-64-120x36.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/cpu-64-160x48.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/cpu-64-50x16.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/cpu-64-80x24.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/cpu-80x24.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/emergency-120x36.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/emergency-160x48.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/emergency-50x16.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/emergency-80x24.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/memory-50x16.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/memory-80x24.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/nodes-120x36.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/nodes-160x48.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/nodes-50x16.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/nodes-80x24.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/overview-50x16.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/overview-80x24.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/processes-120x36.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/processes-160x48.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/processes-50x16.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/processes-80x24.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/processes-filter-120x36.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/processes-filter-160x48.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/processes-filter-50x16.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/processes-filter-80x24.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/processes-tree-120x36.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/processes-tree-160x48.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/processes-tree-50x16.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/processes-tree-80x24.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/sensors-120x36.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/sensors-160x48.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/sensors-50x16.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/sensors-80x24.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/signal-menu-120x36.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/signal-menu-160x48.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/signal-menu-50x16.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/signal-menu-80x24.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/storage-50x16.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
+
+[[difference]]
+observation = "shots/storage-80x24.html"
+reason = "The HTML screens set lines 16 px apart and give every run of text a full-line box, so backgrounds meet without a strip of page background between rows and box-drawing borders join up."
