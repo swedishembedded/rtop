@@ -171,7 +171,7 @@ fn interactive(cli: &Cli) -> ExitCode {
         },
         controller,
         actions_enabled: enabled,
-        workloads: workloads(cli, t.demo.is_some()),
+        workloads: workloads(cli, t.demo.as_ref()),
         manage_containers: cli.manage_containers && !cli.read_only,
         mouse: !cli.no_mouse,
         tick,
@@ -186,16 +186,19 @@ fn interactive(cli: &Cli) -> ExitCode {
 }
 
 /// Who carries out container actions: nobody unless asked for with
-/// --manage-containers on the live system; the daemon DOCKER_HOST names.
-fn workloads(cli: &Cli, demo: bool) -> Box<dyn rtop_actions::WorkloadController> {
+/// --manage-containers; on the live system the daemon DOCKER_HOST names,
+/// on the demo machine its simulated engine.
+fn workloads(cli: &Cli, demo: Option<&DemoMachine>) -> Box<dyn rtop_actions::WorkloadController> {
     use rtop_actions::{DisabledWorkloads, DockerWorkloads};
     use rtop_linux::docker::{DockerClient, Endpoint};
     let refuse = |why: &str| Box::new(DisabledWorkloads(why.into())) as Box<_>;
     if !cli.manage_containers || cli.read_only {
         return refuse("container management is off (start rtop with --manage-containers)");
     }
-    if demo {
-        return refuse("the demo machine's containers are not real");
+    // The demo machine's engine acts on its simulated containers only.
+    if let Some(m) = demo {
+        let engine = m.docker();
+        return Box::new(DockerWorkloads::new(engine.clone(), engine));
     }
     match Endpoint::from_docker_host(std::env::var("DOCKER_HOST").ok().as_deref()) {
         Ok(e) => {

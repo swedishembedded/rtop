@@ -216,6 +216,11 @@ pub(super) fn cgroups(fs: &MemoryKernelFs, s: &State) {
     ];
     for (path, usage, mem, procs) in &cgroups {
         let base = format!("/sys/fs/cgroup{path}");
+        // A stopped container has no cgroup.
+        if !s.docker.has_cgroup(path) {
+            fs.remove(&base);
+            continue;
+        }
         fs.file(&format!("{base}/cpu.stat"), format!("usage_usec {usage:.0}\nuser_usec {:.0}\nsystem_usec {:.0}\nnr_periods 100\nnr_throttled {}\nthrottled_usec {:.0}\n", usage * 0.8, usage * 0.2, if path.contains(DOCKER_API) { (t * 8.0) as u64 } else { 0 }, if path.contains(DOCKER_API) { t * 41_000.0 } else { 0.0 }));
         fs.file(&format!("{base}/memory.current"), format!("{mem}\n"));
         fs.file(

@@ -122,7 +122,10 @@ interfaces covered by semantic versioning are the command-line options, the
   re-checked by its full id before anything is sent, a running one is
   never removed, a request is sent once, and an unanswered one is reported
   as of unknown effect. Container actions run on a thread of their own, so
-  a slow daemon never delays a process signal.
+  a slow daemon never delays a process signal. On the demo machine
+  (`rtop --demo --manage-containers`) the simulated engine acts as one:
+  a stopped container's processes and cgroup end, a started one's come
+  back, a running one is not removed, and each action is an event.
 - The workload view (`6`): containers above, and below them Compose,
   services, images, volumes or networks, chosen by a row of tabs (the one
   that had focus last stays shown). Compose projects list their services

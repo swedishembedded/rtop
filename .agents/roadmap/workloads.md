@@ -50,8 +50,6 @@ implements it.
 
 - Report the observed result after the daemon's answer (requested,
   accepted, running, healthy) instead of the daemon's answer alone.
-- The demo machine's containers respond to actions (with WP11's stateful
-  demo daemon); they are refused today.
 
 ## WP09: exec and maintenance
 
@@ -65,6 +63,6 @@ implements it.
 
 ## WP11: verification and release
 
-- Stateful demo Docker shared with the demo machine; fuzz targets for the
-  HTTP and stream decoders; PTY tests; live tests against disposable
+- Fuzz runs of the HTTP decoder (target exists; needs nightly) and a
+  stream decoder target; PTY tests; live tests against disposable
   containers (rootful, rootless, no daemon, denied); performance budgets.

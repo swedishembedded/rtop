@@ -267,6 +267,9 @@ struct State {
     fabric: [[f64; 2]; 2],
     /// (packets, bytes) per demo firewall rule.
     fw: Vec<(f64, f64)>,
+    /// What the demo engine's actions did: each container's state, and the
+    /// events they caused.
+    docker: docker::Engine,
 }
 
 impl State {
@@ -471,6 +474,7 @@ impl DemoMachine {
             rapl_uj: 0.0,
             gpu_ns: 0.0,
             fabric: [[4.1e13, 3.7e13], [2.2e13, 2.0e13]],
+            docker: docker::Engine::default(),
             fw: vec![
                 (2.8e5, 1.8e7),
                 (1.2e3, 9.0e4),
@@ -506,7 +510,7 @@ impl DemoMachine {
             }),
             firewall: Arc::new(DemoFirewall { state: state() }),
             clock: Arc::new(self.clock()),
-            docker: Ok(Arc::new(DemoDocker)),
+            docker: Ok(self.docker()),
             ..Env::simulated(self.fs.clone(), subscriptions)
         }
     }

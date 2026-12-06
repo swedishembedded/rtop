@@ -5,11 +5,21 @@
 //! The demo machine's Docker Engine: an invented Compose project of three
 //! containers, their images (and one nothing uses), volumes (and one no
 //! container mounts) and networks, as the Engine API reports them.
+//!
+//! It acts as an engine does: stopping or killing a container ends its
+//! processes and its cgroup, starting it brings them back, pausing and
+//! removing change what it reports, and each action is an event. Nothing
+//! leaves the simulated machine.
 
-use rtop_linux::docker::{DockerError, DockerRead, ReadRequest};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use rtop_linux::docker::{
+    Change, ControlRequest, DockerControl, DockerError, DockerRead, ReadRequest,
+};
 use serde_json::{Value, json};
 
-use super::{DOCKER_API, DOCKER_PG, DOCKER_REDIS};
+use super::{DOCKER_API, DOCKER_PG, DOCKER_REDIS, DemoMachine, procs, scope};
 
 const PROJECT: &str = "example";
 const IMAGE_PG: &str = "5e1c0f3a9b8d7c6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e";
@@ -83,27 +93,136 @@ const CONTAINERS: [Container; 3] = [
     },
 ];
 
-/// Docker Engine API answers for the demo machine.
+/// A container's lifecycle on the demo engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Life {
+    Running,
+    Paused,
+    Exited(u8),
+    Removed,
+}
+
+/// What the demo engine's actions did.
+#[derive(Debug, Default)]
+pub(super) struct Engine {
+    lives: BTreeMap<&'static str, Life>,
+    /// Events the actions caused, as the Engine API sends them.
+    events: Vec<String>,
+}
+
+impl Engine {
+    fn life(&self, id: &str) -> Life {
+        self.lives.get(id).copied().unwrap_or(Life::Running)
+    }
+
+    /// Whether the cgroup at `path` exists: a stopped container has none.
+    pub(super) fn has_cgroup(&self, path: &str) -> bool {
+        CONTAINERS
+            .iter()
+            .filter(|c| path == scope(c.id))
+            .all(|c| matches!(self.life(c.id), Life::Running | Life::Paused))
+    }
+}
+
+/// The demo machine's Docker Engine.
 #[derive(Debug)]
-pub struct DemoDocker;
+pub struct DemoDocker(DemoMachine);
+
+impl DemoMachine {
+    /// The machine's Docker Engine, for reading and for acting.
+    pub fn docker(&self) -> Arc<DemoDocker> {
+        Arc::new(DemoDocker(self.clone()))
+    }
+}
 
 impl DockerRead for DemoDocker {
     fn read(&self, request: &ReadRequest) -> Result<Vec<u8>, DockerError> {
-        // The same events whatever the window: the collector logs each once.
+        let s = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
+        // The history, then what actions did; the collector logs each once.
         if let ReadRequest::Events { .. } = request {
-            return Ok(events().into_bytes());
+            let mut lines = vec![history()];
+            lines.extend(s.docker.events.iter().cloned());
+            return Ok(lines.join("\n").into_bytes());
         }
-        answer(request)
+        answer(request, &s.docker)
             .map(|v| v.to_string().into_bytes())
             .ok_or(DockerError::Status {
                 code: 404,
-                message: "not in the demo".into(),
+                message: "No such container".into(),
             })
     }
 }
 
-fn answer(request: &ReadRequest) -> Option<Value> {
+impl DockerControl for DemoDocker {
+    fn control(&self, request: &ControlRequest) -> Result<Change, DockerError> {
+        use ControlRequest as R;
+        let (R::Start(id)
+        | R::Stop(id)
+        | R::Restart(id)
+        | R::Pause(id)
+        | R::Unpause(id)
+        | R::Kill(id)
+        | R::Remove(id)) = request;
+        let gone = || DockerError::Status {
+            code: 404,
+            message: "No such container".into(),
+        };
+        let c = CONTAINERS
+            .iter()
+            .find(|c| c.id == id.as_str())
+            .ok_or_else(gone)?;
+        let mut s = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
+        let now = s.docker.life(c.id);
+        let (next, action) = match (request, now) {
+            (_, Life::Removed) => return Err(gone()),
+            (R::Remove(_), Life::Exited(_)) => (Life::Removed, "destroy"),
+            (R::Remove(_), _) => {
+                return Err(DockerError::Status {
+                    code: 409,
+                    message: "cannot remove a running container: stop it first".into(),
+                });
+            }
+            (R::Start(_), Life::Exited(_)) => (Life::Running, "start"),
+            (R::Restart(_), _) => (Life::Running, "restart"),
+            (R::Stop(_), Life::Running | Life::Paused) => (Life::Exited(0), "die"),
+            (R::Kill(_), Life::Running | Life::Paused) => (Life::Exited(137), "die"),
+            (R::Pause(_), Life::Running) => (Life::Paused, "pause"),
+            (R::Unpause(_), Life::Paused) => (Life::Running, "unpause"),
+            _ => return Ok(Change::Unchanged),
+        };
+        s.docker.lives.insert(c.id, next);
+        let exit = match next {
+            Life::Exited(code) => code.to_string(),
+            _ => String::new(),
+        };
+        let nano = 1_767_225_700_000_000_000u64 + s.docker.events.len() as u64 * 1_000_000;
+        let event = json!({"Type": "container", "Action": action, "timeNano": nano,
+                           "Actor": {"ID": c.id, "Attributes": {"name": c.name, "exitCode": exit}}});
+        s.docker.events.push(event.to_string());
+        // Its processes end with it, and come back with it.
+        let mine = |p: &super::Proc| p.cgroup == scope(c.id);
+        match next {
+            Life::Exited(_) => {
+                let pids: Vec<u32> = s.procs.iter().filter(|p| mine(p)).map(|p| p.pid).collect();
+                drop(s);
+                pids.into_iter().for_each(|p| self.0.kill(p));
+            }
+            Life::Running => {
+                let missing: Vec<super::Proc> = procs()
+                    .into_iter()
+                    .filter(|p| mine(p) && !s.procs.iter().any(|q| q.pid == p.pid))
+                    .collect();
+                s.procs.extend(missing);
+            }
+            Life::Paused | Life::Removed => {}
+        }
+        Ok(Change::Done)
+    }
+}
+
+fn answer(request: &ReadRequest, engine: &Engine) -> Option<Value> {
     Some(match request {
+        // Answered with the history in `read`.
         ReadRequest::Events { .. } => return None,
         ReadRequest::Ping => json!("OK"),
         ReadRequest::Version => {
@@ -114,13 +233,27 @@ fn answer(request: &ReadRequest) -> Option<Value> {
             "Driver": "overlay2", "CgroupDriver": "systemd",
             "SecurityOptions": ["name=seccomp,profile=builtin", "name=cgroupns"],
         }),
-        ReadRequest::Containers => Value::Array(CONTAINERS.iter().map(listed).collect()),
+        ReadRequest::Containers => Value::Array(
+            CONTAINERS
+                .iter()
+                .filter(|c| engine.life(c.id) != Life::Removed)
+                .map(|c| listed(c, engine.life(c.id)))
+                .collect(),
+        ),
         ReadRequest::InspectContainer(c) => {
             let found = CONTAINERS.iter().find(|x| x.id == c.as_str())?;
-            let mut state = json!({"Pid": found.pid, "Status": "running"});
-            if let Some(h) = found.health {
-                state["Health"] = json!({"Status": h});
-            }
+            let life = engine.life(found.id);
+            let (status, pid) = match life {
+                Life::Removed => return None,
+                Life::Exited(_) => ("exited", 0),
+                Life::Paused => ("paused", found.pid),
+                Life::Running => ("running", found.pid),
+            };
+            let health = found.health.filter(|_| life == Life::Running);
+            let state = match health {
+                Some(h) => json!({"Pid": pid, "Status": status, "Health": {"Status": h}}),
+                None => json!({"Pid": pid, "Status": status}),
+            };
             json!({"State": state, "RestartCount": 0})
         }
         ReadRequest::Images => images(),
@@ -153,7 +286,7 @@ fn answer(request: &ReadRequest) -> Option<Value> {
 }
 
 /// The demo engine's recent history, as newline-separated JSON.
-fn events() -> String {
+fn history() -> String {
     let at = |i: u64| 1_767_225_600_000_000_000u64 + i * 1_000_000_000;
     let lines: Vec<String> = [
         json!({"Type": "image", "Action": "pull", "Actor": {"ID": "example/api:1.4.2", "Attributes": {"name": "example/api:1.4.2"}}, "timeNano": at(0)}),
@@ -167,7 +300,13 @@ fn events() -> String {
     lines.join("\n")
 }
 
-fn listed(c: &Container) -> Value {
+fn listed(c: &Container, life: Life) -> Value {
+    let (state, status) = match life {
+        Life::Running => ("running", "Up 3 hours".to_owned()),
+        Life::Paused => ("paused", "Up 3 hours (Paused)".to_owned()),
+        Life::Exited(code) => ("exited", format!("Exited ({code}) just now")),
+        Life::Removed => ("removed", String::new()),
+    };
     let mounts: Vec<Value> = c
         .mounts
         .iter()
@@ -180,7 +319,7 @@ fn listed(c: &Container) -> Value {
         .collect();
     json!({
         "Id": c.id, "Names": [format!("/{}", c.name)], "Image": c.image.0,
-        "ImageID": format!("sha256:{}", c.image.1), "State": "running", "Status": "Up 3 hours",
+        "ImageID": format!("sha256:{}", c.image.1), "State": state, "Status": status,
         "Labels": {"com.docker.compose.project": PROJECT, "com.docker.compose.service": c.service,
                    "com.docker.compose.container-number": "1"},
         "Ports": ports, "Mounts": mounts,

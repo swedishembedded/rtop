@@ -279,6 +279,40 @@ fn ux_search_filter_inspect_and_back() {
     assert!(t.wait_exit(Duration::from_secs(5)).is_some());
 }
 
+#[test]
+fn ux_manage_a_demo_container_from_the_workload_view() {
+    // Without the flag the keys say how to enable container management.
+    let mut t = Tui::launch(&["--demo"], 160, 48);
+    t.expect("Memory");
+    t.send("6");
+    t.expect("postgres-db");
+    t.send("Fname:api\rggx");
+    t.expect("--manage-containers");
+    t.send(":q\r");
+    assert!(t.wait_exit(Duration::from_secs(5)).is_some());
+
+    let mut t = Tui::launch(&["--demo", "--manage-containers"], 160, 48);
+    t.expect("Memory");
+    t.send("6");
+    t.expect("postgres-db");
+    t.send("Fname:api\rgg");
+    // Stop asks first; the dialog names the container by its id.
+    t.send("x");
+    t.expect("Stop container?");
+    t.expect("1f2e3d4c5b6a");
+    t.send("y");
+    t.expect("stop api (1f2e3d4c5b6a): done");
+    t.expect("exited");
+    // Started again from the context menu: no confirmation.
+    t.send("m");
+    t.expect("Start");
+    // After Inspect, Show relationships and Copy information.
+    t.send("jjj\r");
+    t.expect("start api (1f2e3d4c5b6a): done");
+    t.send(":q\r");
+    assert!(t.wait_exit(Duration::from_secs(5)).is_some());
+}
+
 /// Row of the first screen line containing `needle`.
 fn line_of(t: &Tui, needle: &str) -> Option<u16> {
     t.text()

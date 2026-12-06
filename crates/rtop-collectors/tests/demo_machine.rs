@@ -322,3 +322,86 @@ fn live_system_collectors_do_not_fail_hard() {
     assert!(g.node(&EntityId::host()).is_some());
     assert!(g.nodes_of(EntityKind::Process).count() > 1);
 }
+
+#[test]
+fn the_demo_engine_acts_on_its_containers_as_an_engine_does() {
+    use rtop_linux::docker::{Change, ContainerId, ControlRequest, DockerControl, DockerError};
+    const API: &str = "1f2e3d4c5b6a7980a1b2c3d4e5f60718293a4b5c6d7e8f9012a3b4c5d6e7f809";
+    let m = DemoMachine::new();
+    let env = m.env(Subscriptions::all());
+    let mut cs = m.collectors(&env);
+    let mut g = SystemGraph::default();
+    let mut n = 0u64;
+    let mut pass = |g: &mut SystemGraph| {
+        // Two passes: the Docker events of a window arrive with the next one.
+        for _ in 0..2 {
+            n += 1;
+            m.advance(1.0);
+            for c in &mut cs {
+                if let Ok(s) = c.sample(&SampleContext {
+                    now: Timestamp::from_millis(n * 1000),
+                    sequence: n,
+                }) {
+                    g.apply(s.patch);
+                }
+            }
+        }
+    };
+    pass(&mut g);
+    let engine = m.docker();
+    let id = || ContainerId::new(API).unwrap();
+    let container = rtop_collectors::docker::container_id(API).unwrap();
+    let api_process = m.identity(1420).unwrap().entity_id();
+    let contains = |g: &SystemGraph| {
+        g.edges_of(EdgeKind::Contains)
+            .any(|e| e.key.source == container && e.key.target == api_process)
+    };
+    assert!(contains(&g));
+    // A running container is not removed.
+    assert!(matches!(
+        engine.control(&ControlRequest::Remove(id())),
+        Err(DockerError::Status { code: 409, .. })
+    ));
+    // Stopped: exited, its process and its cgroup gone, the event logged.
+    assert_eq!(
+        engine.control(&ControlRequest::Stop(id())),
+        Ok(Change::Done)
+    );
+    assert_eq!(
+        engine.control(&ControlRequest::Stop(id())),
+        Ok(Change::Unchanged)
+    );
+    pass(&mut g);
+    let c = g.node(&container).unwrap();
+    assert_eq!(
+        (c.text("state"), c.attr("init_pid")),
+        (Some("exited"), None)
+    );
+    assert!(g.node(&api_process).is_none() && !contains(&g));
+    assert!(
+        c.metric("cpu_usage_percent").is_none(),
+        "no cgroup, no accounting"
+    );
+    assert!(
+        g.events().any(|e| e.message == "container api exited"),
+        "{:?}",
+        g.events().map(|e| &e.message).collect::<Vec<_>>()
+    );
+    // Started again: running, with its process.
+    assert_eq!(
+        engine.control(&ControlRequest::Start(id())),
+        Ok(Change::Done)
+    );
+    pass(&mut g);
+    assert_eq!(g.node(&container).unwrap().text("state"), Some("running"));
+    assert!(contains(&g));
+    // Stopped and removed: gone from the engine.
+    engine.control(&ControlRequest::Kill(id())).unwrap();
+    engine.control(&ControlRequest::Remove(id())).unwrap();
+    pass(&mut g);
+    assert!(g.node(&container).is_none());
+    assert!(
+        g.events()
+            .any(|e| e.message == "container api exited with code 137")
+    );
+}
