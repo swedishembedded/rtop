@@ -313,6 +313,19 @@ fn ux_manage_a_demo_container_from_the_workload_view() {
     assert!(t.wait_exit(Duration::from_secs(5)).is_some());
 }
 
+#[test]
+fn ux_an_inspected_container_shows_its_log() {
+    let mut t = Tui::launch(&["--demo"], 160, 48);
+    t.expect("Memory");
+    t.send("6");
+    t.expect("postgres-db");
+    t.send("Fname:api\rgg\r");
+    t.expect("Log (last 200 lines");
+    t.expect("api handled request");
+    t.send(":q\r");
+    assert!(t.wait_exit(Duration::from_secs(5)).is_some());
+}
+
 /// Row of the first screen line containing `needle`.
 fn line_of(t: &Tui, needle: &str) -> Option<u16> {
     t.text()

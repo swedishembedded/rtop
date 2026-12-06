@@ -144,6 +144,13 @@ impl DockerRead for DemoDocker {
             lines.extend(s.docker.events.iter().cloned());
             return Ok(lines.join("\n").into_bytes());
         }
+        if let ReadRequest::Logs { id, .. } = request {
+            let c = CONTAINERS.iter().find(|c| c.id == id.as_str());
+            return c.map(|c| log(c, s.t)).ok_or(DockerError::Status {
+                code: 404,
+                message: "No such container".into(),
+            });
+        }
         answer(request, &s.docker)
             .map(|v| v.to_string().into_bytes())
             .ok_or(DockerError::Status {
@@ -222,8 +229,8 @@ impl DockerControl for DemoDocker {
 
 fn answer(request: &ReadRequest, engine: &Engine) -> Option<Value> {
     Some(match request {
-        // Answered with the history in `read`.
-        ReadRequest::Events { .. } => return None,
+        // Answered as raw bytes in `read`.
+        ReadRequest::Events { .. } | ReadRequest::Logs { .. } => return None,
         ReadRequest::Ping => json!("OK"),
         ReadRequest::Version => {
             json!({"Version": "27.3.1", "ApiVersion": "1.47", "Os": "linux", "Arch": "amd64"})
@@ -286,6 +293,29 @@ fn answer(request: &ReadRequest, engine: &Engine) -> Option<Value> {
 }
 
 /// The demo engine's recent history, as newline-separated JSON.
+/// What a demo container has written lately, multiplexed as the Engine API
+/// sends it: a line a second of demo time, and an occasional warning.
+fn log(c: &Container, t: f64) -> Vec<u8> {
+    let mut body = Vec::new();
+    let now = t as u64;
+    for s in now.saturating_sub(30)..=now {
+        let (stream, text) = match s % 7 {
+            0 => (
+                2u8,
+                format!("warn: {} slow request ({} ms)\n", c.service, 200 + s % 300),
+            ),
+            _ => (
+                1u8,
+                format!("{} handled request {s} in {} ms\n", c.service, 3 + s % 17),
+            ),
+        };
+        body.extend([stream, 0, 0, 0]);
+        body.extend((text.len() as u32).to_be_bytes());
+        body.extend(text.as_bytes());
+    }
+    body
+}
+
 fn history() -> String {
     let at = |i: u64| 1_767_225_600_000_000_000u64 + i * 1_000_000_000;
     let lines: Vec<String> = [

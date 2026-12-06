@@ -24,8 +24,9 @@ use rtop_app::state::Target;
 use rtop_app::{AppState, Effect, Event, reduce};
 use rtop_collectors::Subscriptions;
 use rtop_collectors::inspect::{self, ProcessDetail};
-use rtop_core::{Clock, MonotonicClock, ProcessIdentity, SystemGraph};
+use rtop_core::{Clock, ContainerIdentity, MonotonicClock, ProcessIdentity, SystemGraph};
 use rtop_linux::KernelFs;
+use rtop_linux::docker::{DockerRead, LogLine};
 use rtop_runtime::Runtime;
 use rtop_tui::HitMap;
 use rtop_tui::terminal::{Input, MouseTracker, Term, spawn_input};
@@ -40,6 +41,8 @@ pub struct Session {
     /// Container actions, and whether the operator asked for them.
     pub workloads: Box<dyn WorkloadController>,
     pub manage_containers: bool,
+    /// The Docker daemon whose container logs are read, if any.
+    pub docker: Option<Arc<dyn DockerRead>>,
     pub mouse: bool,
     /// Simulated machine to advance in real time (demo mode).
     pub tick: Option<Box<dyn Fn() + Send>>,
@@ -88,6 +91,43 @@ fn spawn_actions(
                         return;
                     }
                 }
+            }
+        });
+    (tx, done_rx)
+}
+
+type LogResult = (ContainerIdentity, Result<Vec<LogLine>, String>);
+
+/// Reads the followed container's recent log every two seconds, on a thread
+/// of its own, until told to follow another or none.
+fn spawn_logs(
+    docker: Option<Arc<dyn DockerRead>>,
+) -> (Sender<Option<ContainerIdentity>>, Receiver<LogResult>) {
+    let (tx, rx) = bounded::<Option<ContainerIdentity>>(4);
+    let (done_tx, done_rx) = bounded::<LogResult>(2);
+    let _ = std::thread::Builder::new()
+        .name("rtop-logs".into())
+        .spawn(move || {
+            rtop_linux::sys::set_thread_nice(5);
+            let mut followed: Option<ContainerIdentity> = None;
+            loop {
+                let wait = if followed.is_some() {
+                    Duration::from_secs(2)
+                } else {
+                    Duration::from_secs(3600)
+                };
+                match rx.recv_timeout(wait) {
+                    Ok(next) => followed = next,
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
+                }
+                let Some(c) = followed.clone() else { continue };
+                let lines = match &docker {
+                    Some(d) => rtop_collectors::docker::logs::logs(d.as_ref(), &c),
+                    None => Err("no Docker daemon to read logs from".into()),
+                };
+                // A full channel means the loop has not taken the last lines yet.
+                let _ = done_tx.try_send((c, lines));
             }
         });
     (tx, done_rx)
@@ -171,6 +211,7 @@ struct Inbox {
     input: Receiver<Input>,
     actions: Receiver<ActionResult>,
     workloads: Receiver<WorkloadResult>,
+    logs: Receiver<LogResult>,
     details: Receiver<DetailResult>,
     signals: Receiver<i32>,
     /// The demo machine advanced; the next sample shows it.
@@ -190,6 +231,7 @@ struct Loop {
     effects: Vec<Effect>,
     actions: Sender<ActionRequest>,
     workloads: Sender<WorkloadRequest>,
+    follow: Sender<Option<ContainerIdentity>>,
     inspect: Sender<ProcessIdentity>,
     subscriptions: Arc<Subscriptions>,
     last_frame: Instant,
@@ -270,6 +312,9 @@ impl Loop {
                 self.urgent = true;
                 events.push(Event::WorkloadDone { target, action, outcome });
             },
+            recv(inbox.logs) -> r => if let Ok((container, lines)) = r {
+                events.push(Event::Logs { container, lines });
+            },
             recv(inbox.details) -> d => if let Ok(d) = d {
                 events.push(Event::Detail(d));
             },
@@ -332,6 +377,9 @@ impl Loop {
                     );
                 }
             }
+            Effect::FollowLogs(c) => {
+                let _ = self.follow.try_send(c);
+            }
             Effect::Inspect(Some(id)) => {
                 let _ = self.inspect.try_send(id);
             }
@@ -381,6 +429,7 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
     let rt = Runtime::start(std::mem::take(&mut session.collectors), clock.clone());
     let (actions, action_rx) = spawn_actions(session.controller);
     let (workloads, workload_rx) = spawn_workloads(session.workloads);
+    let (follow, logs) = spawn_logs(session.docker);
     let (inspect, details) = spawn_inspector(session.fs.clone(), session.clock_ticks);
     let signals = spawn_signals();
     let stop = Arc::new(AtomicBool::new(false));
@@ -390,6 +439,7 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
         input: spawn_input(stop.clone()),
         actions: action_rx,
         workloads: workload_rx,
+        logs,
         details,
         ticks: match session.tick.take() {
             Some(tick) => spawn_ticks(tick, stop.clone()),
@@ -411,6 +461,7 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
         effects: Vec::new(),
         actions,
         workloads,
+        follow,
         inspect,
         subscriptions: session.subscriptions,
         last_frame: Instant::now() - FRAME,

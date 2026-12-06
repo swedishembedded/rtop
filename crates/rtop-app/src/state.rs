@@ -228,6 +228,13 @@ pub struct Notice {
     pub error: bool,
 }
 
+/// The recent log of the inspected container: `None` until it is read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContainerLogs {
+    pub container: rtop_core::ContainerIdentity,
+    pub lines: Option<Result<Vec<rtop_linux::docker::LogLine>, String>>,
+}
+
 /// Process detail (level 3) for the inspected process.
 #[derive(Debug, Clone)]
 pub enum Detail {
@@ -256,6 +263,8 @@ pub struct AppState {
     pub last_search: Option<(Filter, bool)>,
     pub notices: VecDeque<Notice>,
     pub detail: Option<Detail>,
+    /// Session-local only: never exported.
+    pub logs: Option<ContainerLogs>,
     pub history: HistoryStore<(EntityId, &'static str)>,
     pub emergency: bool,
     pub paused: bool,
@@ -303,6 +312,7 @@ impl AppState {
             last_search: None,
             notices: VecDeque::new(),
             detail: None,
+            logs: None,
             history: HistoryStore::new(1024, 240, 10, 360),
             emergency: false,
             paused: false,

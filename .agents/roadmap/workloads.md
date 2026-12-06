@@ -33,10 +33,8 @@ implements it.
 
 ## WP06: logs and events, remaining
 
-- Container logs: a bounded session-owned store (lines and bytes),
-  follow, pause, search, multi-container merge, stdout/stderr, dropped-line
-  counts, never exported; needs the multiplexed stream decoder and a
-  streaming read with cancellation in rtop-linux.
+- Log viewer controls: pause, search, scroll back, merged logs of a Compose
+  service's containers, copying.
 - Detect a daemon restart between event windows and record the gap.
 
 ## WP07: histories and insights, remaining

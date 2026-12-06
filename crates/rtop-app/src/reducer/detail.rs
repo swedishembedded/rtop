@@ -3,9 +3,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What is read on demand about the inspected entity: a process's deep
-//! inspection, refreshed every third graph change.
+//! inspection, refreshed every third graph change, and a container's recent
+//! log, which the event loop keeps reading while it is inspected.
+
+use rtop_collectors::inspect::ProcessDetail;
+use rtop_core::ContainerIdentity;
 
 use super::*;
+use crate::state::ContainerLogs;
 
 pub(super) fn current_process(s: &AppState) -> Option<ProcessIdentity> {
     s.location
@@ -28,6 +33,48 @@ pub(super) fn sync_detail(s: &mut AppState, fx: &mut Vec<Effect>) {
         s.detail = wanted;
         s.detail_age = 0;
         fx.push(Effect::Inspect(p));
+    }
+}
+
+/// A detail read: kept only for the process still inspected.
+pub(super) fn detail_read(
+    s: &mut AppState,
+    r: Result<Box<ProcessDetail>, (ProcessIdentity, String)>,
+) {
+    let current = current_process(s);
+    match r {
+        Ok(d) if Some(d.identity) == current => s.detail = Some(Detail::Ready(d)),
+        Err((id, e)) if Some(id) == current => s.detail = Some(Detail::Failed(id, e)),
+        _ => {} // result for a process no longer inspected
+    }
+    s.dirty = true;
+}
+
+/// Follows the inspected container's log, and stops when it is left.
+pub(super) fn sync_logs(s: &mut AppState, fx: &mut Vec<Effect>) {
+    let wanted = s
+        .location
+        .inspect
+        .as_ref()
+        .and_then(ContainerIdentity::from_entity_id);
+    if s.logs.as_ref().map(|l| &l.container) != wanted.as_ref() {
+        s.logs = wanted.clone().map(|container| ContainerLogs {
+            container,
+            lines: None,
+        });
+        fx.push(Effect::FollowLogs(wanted));
+    }
+}
+
+/// Lines read for `container`: kept only while it is the one inspected.
+pub(super) fn logs_read(
+    s: &mut AppState,
+    container: ContainerIdentity,
+    lines: Result<Vec<rtop_linux::docker::LogLine>, String>,
+) {
+    if let Some(l) = s.logs.as_mut().filter(|l| l.container == container) {
+        l.lines = Some(lines);
+        s.dirty = true;
     }
 }
 

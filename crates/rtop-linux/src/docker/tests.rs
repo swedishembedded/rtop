@@ -325,6 +325,14 @@ mod properties {
         }
 
         #[test]
+        fn any_log_decodes_into_lines_no_longer_than_the_cap(data in vec(any::<u8>(), 0..4096), tty: bool) {
+            // Lossy decoding may widen an invalid byte to three.
+            for l in decode_logs(&data, tty) {
+                prop_assert!(l.text.len() <= 3 * MAX_LOG_LINE);
+            }
+        }
+
+        #[test]
         fn a_body_reads_back_however_it_is_chunked(
             body in vec(any::<u8>(), 0..64),
             cuts in vec(1usize..16, 0..8),
@@ -418,4 +426,48 @@ fn control_requests_change_one_container_and_say_whether_it_changed() {
             message: "container is running".into()
         })
     );
+}
+
+fn frame(stream: u8, text: &str) -> Vec<u8> {
+    let mut f = vec![stream, 0, 0, 0];
+    f.extend_from_slice(&(text.len() as u32).to_be_bytes());
+    f.extend_from_slice(text.as_bytes());
+    f
+}
+
+#[test]
+fn logs_are_split_into_lines_by_the_stream_they_came_on() {
+    let id = ContainerId::new(ID).unwrap();
+    assert_eq!(
+        ReadRequest::Logs { id, tail: 200 }.path(),
+        format!("/containers/{ID}/logs?stdout=1&stderr=1&tail=200")
+    );
+    // Multiplexed: frames may hold several lines, or part of one.
+    let mut body = frame(1, "listening on :8080\nready\n");
+    body.extend(frame(2, "warning: slow "));
+    body.extend(frame(2, "query\n"));
+    body.extend(frame(1, "no newline at the end"));
+    let lines = decode_logs(&body, false);
+    let got: Vec<(LogStream, &str)> = lines.iter().map(|l| (l.stream, l.text.as_str())).collect();
+    assert_eq!(
+        got,
+        [
+            (LogStream::Stdout, "listening on :8080"),
+            (LogStream::Stdout, "ready"),
+            (LogStream::Stderr, "warning: slow query"),
+            (LogStream::Stdout, "no newline at the end"),
+        ]
+    );
+    // A terminal container's log is one raw stream.
+    let raw = decode_logs(b"a\r\nb\n", true);
+    assert_eq!(
+        raw.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    // A frame claiming more than there is ends the log there; an overlong line is cut.
+    let mut bad = frame(1, "ok\n");
+    bad.extend([1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);
+    assert_eq!(decode_logs(&bad, false).len(), 1);
+    let long = decode_logs(&frame(1, &"x".repeat(MAX_LOG_LINE * 2)), false);
+    assert_eq!(long[0].text.len(), MAX_LOG_LINE);
 }

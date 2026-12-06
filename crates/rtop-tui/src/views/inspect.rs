@@ -108,9 +108,10 @@ pub fn render(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
     );
 
     let is_process = id.kind() == Some(EntityKind::Process);
+    let is_container = id.kind() == Some(EntityKind::Container);
     let gpu = node.filter(|n| n.id.kind() == Some(EntityKind::Gpu));
     let wide = area.width >= 110;
-    let body = if (is_process || gpu.is_some()) && r[1].height >= 16 {
+    let body = if (is_process || is_container || gpu.is_some()) && r[1].height >= 16 {
         resizable(
             Axis::Vertical,
             r[1],
@@ -178,9 +179,52 @@ pub fn render(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
     if body.len() > 1 {
         match gpu {
             Some(n) => super::gpu::panel(f, body[1], c, n, hits),
+            None if is_container => logs(f, body[1], c),
             None => detail(f, body[1], c),
         }
     }
+}
+
+/// The inspected container's recent log, newest at the bottom, stderr
+/// marked; its text is sanitised, so it can never drive the terminal.
+fn logs(f: &mut Frame, area: Rect, c: &Ctx<'_>) {
+    use rtop_linux::docker::LogStream;
+    let title = format!(
+        " Log (last {} lines, read every 2 s) ",
+        rtop_collectors::docker::logs::TAIL
+    );
+    let inner = framed(
+        f,
+        area,
+        panel(Line::from(Span::styled(title, theme::title())), false),
+    );
+    let lines: Vec<Line<'static>> = match c.s.logs.as_ref().and_then(|l| l.lines.as_ref()) {
+        None => vec![Line::from(Span::styled("Reading the log…", theme::dim()))],
+        Some(Err(e)) => vec![Line::from(Span::styled(
+            format!("Log unavailable: {e}"),
+            Style::default().fg(theme::WARN),
+        ))],
+        Some(Ok(l)) if l.is_empty() => vec![Line::from(Span::styled(
+            "The container has written nothing yet.",
+            theme::dim(),
+        ))],
+        Some(Ok(l)) => {
+            let shown = l.len().saturating_sub(inner.height as usize);
+            l.iter()
+                .skip(shown)
+                .map(|line| {
+                    let text = rtop_core::text::sanitize(&line.text).into_owned();
+                    match line.stream {
+                        LogStream::Stderr => {
+                            Line::from(Span::styled(text, Style::default().fg(theme::WARN)))
+                        }
+                        LogStream::Stdout => Line::from(Span::raw(text)),
+                    }
+                })
+                .collect()
+        }
+    };
+    f.render_widget(Paragraph::new(lines), inner);
 }
 
 /// The deep inspection of the selected process: its state while it is read,

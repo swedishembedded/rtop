@@ -22,6 +22,7 @@
 mod client;
 mod endpoint;
 mod http;
+mod logs;
 mod request;
 
 use std::fmt;
@@ -29,6 +30,7 @@ use std::fmt;
 pub use client::{Change, DockerClient, DockerControl, DockerRead, MAX_API, MIN_API};
 pub use endpoint::{DEFAULT_SOCKET, Endpoint};
 pub use http::{Limits, Response, read_response};
+pub use logs::{LogLine, LogStream, MAX_LOG_LINE, decode_logs};
 pub use request::{ContainerId, ControlRequest, ReadRequest, STOP_SECONDS};
 
 /// Why a request to the daemon did not succeed.

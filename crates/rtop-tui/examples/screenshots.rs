@@ -192,6 +192,12 @@ fn scripts() -> Vec<(&'static str, Script)> {
         ("inspect-container", |s| {
             s.keys("6j");
             s.key(KeyCode::Enter);
+            // What the log follower reads from the demo engine.
+            let inspected = s.s.location.inspect.clone().expect("a container");
+            let container =
+                rtop_core::ContainerIdentity::from_entity_id(&inspected).expect("container id");
+            let lines = rtop_collectors::docker::logs::logs(s.m.docker().as_ref(), &container);
+            s.ev(Event::Logs { container, lines });
         }),
         ("context-menu", |s| {
             s.keys("1jj");

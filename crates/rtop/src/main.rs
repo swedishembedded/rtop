@@ -172,6 +172,7 @@ fn interactive(cli: &Cli) -> ExitCode {
         controller,
         actions_enabled: enabled,
         workloads: workloads(cli, t.demo.as_ref()),
+        docker: t.docker.clone(),
         manage_containers: cli.manage_containers && !cli.read_only,
         mouse: !cli.no_mouse,
         tick,
@@ -222,6 +223,8 @@ struct Target {
     demo: Option<DemoMachine>,
     /// The observed system, for what is read outside the collectors.
     fs: Arc<dyn rtop_linux::KernelFs>,
+    /// Its Docker daemon, for container logs.
+    docker: Option<Arc<dyn rtop_linux::docker::DockerRead>>,
 }
 
 fn target(cli: &Cli, subscriptions: Arc<Subscriptions>) -> Target {
@@ -231,6 +234,7 @@ fn target(cli: &Cli, subscriptions: Arc<Subscriptions>) -> Target {
         return Target {
             collectors: m.collectors(&env),
             demo: Some(m),
+            docker: env.docker.ok(),
             fs: env.fs,
         };
     }
@@ -262,6 +266,7 @@ fn target(cli: &Cli, subscriptions: Arc<Subscriptions>) -> Target {
     Target {
         collectors: rtop_collectors::all(&env),
         demo: None,
+        docker: env.docker.ok(),
         fs: env.fs,
     }
 }

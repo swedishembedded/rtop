@@ -33,6 +33,7 @@ mod inspect;
 pub mod inventory;
 #[cfg(test)]
 mod inventory_tests;
+pub mod logs;
 mod mounts;
 mod netns;
 

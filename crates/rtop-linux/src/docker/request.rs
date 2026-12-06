@@ -87,6 +87,12 @@ pub enum ReadRequest {
         since: i64,
         until: i64,
     },
+    /// The last `tail` lines of a container's stdout and stderr, as they are
+    /// now (never followed).
+    Logs {
+        id: ContainerId,
+        tail: u32,
+    },
 }
 
 impl ReadRequest {
@@ -101,6 +107,10 @@ impl ReadRequest {
             ReadRequest::Images => "/images/json".into(),
             ReadRequest::Volumes => "/volumes".into(),
             ReadRequest::Networks => "/networks".into(),
+            ReadRequest::Logs { id, tail } => format!(
+                "/containers/{}/logs?stdout=1&stderr=1&tail={tail}",
+                id.as_str()
+            ),
             // filters={"type":["container","image","network","volume"]}
             ReadRequest::Events { since, until } => format!(
                 "/events?since={since}&until={until}&filters=%7B%22type%22%3A%5B%22container%22%2C%22image%22%2C%22network%22%2C%22volume%22%5D%7D"
@@ -120,7 +130,8 @@ impl ReadRequest {
             ReadRequest::Version
             | ReadRequest::Info
             | ReadRequest::InspectContainer(_)
-            | ReadRequest::Events { .. } => 4 << 20,
+            | ReadRequest::Events { .. }
+            | ReadRequest::Logs { .. } => 4 << 20,
         }
     }
 }

@@ -189,3 +189,53 @@ fn an_outcome_is_announced_with_its_container() {
         (View::Containers, Panel::Containers)
     );
 }
+
+#[test]
+fn an_inspected_containers_log_is_followed_and_kept_for_it_alone() {
+    use rtop_linux::docker::{LogLine, LogStream};
+    let mut t = workloads(false);
+    t.take_fx();
+    let follows = |t: &mut Session| {
+        t.take_fx()
+            .into_iter()
+            .filter_map(|e| match e {
+                Effect::FollowLogs(c) => Some(c),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    t.code(KeyCode::Enter);
+    assert_eq!(follows(&mut t), [Some(api())]);
+    let line = |text: &str| LogLine {
+        stream: LogStream::Stderr,
+        text: text.into(),
+    };
+    t.ev(Event::Logs {
+        container: api(),
+        lines: Ok(vec![line("boom")]),
+    });
+    let shown =
+        t.s.logs
+            .as_ref()
+            .map(|l| (l.container.clone(), l.lines.clone()));
+    assert_eq!(shown, Some((api(), Some(Ok(vec![line("boom")])))));
+    // Lines for another container are not this one's.
+    let other = ContainerIdentity::new(
+        ContainerRuntime::Docker,
+        EngineScope::Local,
+        &"b".repeat(64),
+    )
+    .unwrap();
+    t.ev(Event::Logs {
+        container: other,
+        lines: Ok(vec![line("other")]),
+    });
+    assert_eq!(
+        t.s.logs.as_ref().unwrap().lines,
+        Some(Ok(vec![line("boom")]))
+    );
+    // Leaving stops following and forgets the lines.
+    t.code(KeyCode::Esc);
+    assert_eq!(follows(&mut t), [None]);
+    assert!(t.s.logs.is_none());
+}

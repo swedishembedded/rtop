@@ -29,6 +29,11 @@ pub enum Event {
         outcome: Outcome,
     },
     Detail(Result<Box<ProcessDetail>, (ProcessIdentity, String)>),
+    /// The recent log of a container, or why it could not be read.
+    Logs {
+        container: rtop_core::ContainerIdentity,
+        lines: Result<Vec<rtop_linux::docker::LogLine>, String>,
+    },
     WorkloadDone {
         target: rtop_actions::WorkloadTarget,
         action: WorkloadAction,
@@ -49,6 +54,8 @@ pub enum Effect {
         targets: Vec<rtop_actions::WorkloadTarget>,
         action: WorkloadAction,
     },
+    /// Keep reading the recent log of a container (or stop with `None`).
+    FollowLogs(Option<rtop_core::ContainerIdentity>),
     /// Start (or stop with `None`) deep inspection of a process.
     Inspect(Option<ProcessIdentity>),
     /// Expensive collection the current view needs.

@@ -74,20 +74,13 @@ pub fn reduce(s: &mut AppState, g: &SystemGraph, ev: Event, now: Timestamp, fx: 
             );
             s.notice(text, !outcome.is_success());
         }
+        Event::Logs { container, lines } => logs_read(s, container, lines),
         Event::WorkloadDone {
             target,
             action,
             outcome,
         } => done(s, &target, action, &outcome),
-        Event::Detail(r) => {
-            let current = current_process(s);
-            match r {
-                Ok(d) if Some(d.identity) == current => s.detail = Some(Detail::Ready(d)),
-                Err((id, e)) if Some(id) == current => s.detail = Some(Detail::Failed(id, e)),
-                _ => {} // result for a process no longer inspected
-            }
-            s.dirty = true;
-        }
+        Event::Detail(r) => detail_read(s, r),
     }
     sync_subscriptions(s, fx);
 }
@@ -212,6 +205,7 @@ fn entered(s: &mut AppState, g: &SystemGraph, fx: &mut Vec<Effect>) {
     s.selection.clear();
     refresh(s, g);
     sync_detail(s, fx);
+    sync_logs(s, fx);
 }
 
 fn switch_view(s: &mut AppState, g: &SystemGraph, v: View, fx: &mut Vec<Effect>) {

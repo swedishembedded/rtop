@@ -97,6 +97,12 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- An inspected container shows its recent log: the last 200 lines of
+  stdout and stderr (stderr marked), read every two seconds on a thread of
+  their own while it is inspected and never followed as a stream, decoded
+  from Docker's multiplexed frames (or raw for a container with a
+  terminal), each line cut at 4 KiB and sanitised. Logs stay in the session:
+  they are never exported or kept.
 - A container and a systemd service `contain` the processes of their cgroup
   (kernel confirmed, at most 512 each), so the inspector leads from a
   container straight to its processes and on to their sockets and peers,
