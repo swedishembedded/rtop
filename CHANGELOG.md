@@ -97,6 +97,11 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- A Compose project or service selected in the Compose tab stands for the
+  containers it holds: the container keys and menu act on all of them,
+  each captured by its full identity and listed in the confirmation.
+  Operations that need the project's configuration (`up`, `build`, `pull`)
+  are not offered: rtop never runs a Compose file it found in a label.
 - Removing an image or volume no container uses (with
   `--manage-containers`): `x` or the context menu on a selected image or
   volume asks for confirmation, warning that a volume's data is deleted

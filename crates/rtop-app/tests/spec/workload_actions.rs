@@ -314,3 +314,49 @@ fn an_image_or_volume_is_removed_only_when_confirmed() {
         Some(("remove app:0.9: not sent: container web uses it", true))
     );
 }
+
+#[test]
+fn a_compose_project_or_service_acts_on_the_containers_it_holds() {
+    let mut t = workloads(true);
+    let other = ContainerIdentity::new(
+        ContainerRuntime::Docker,
+        EngineScope::Local,
+        &"b".repeat(64),
+    )
+    .unwrap();
+    let project = rtop_core::EntityId::new(EntityKind::ComposeProject, "docker:local:shop");
+    let service = rtop_core::EntityId::new(EntityKind::ComposeService, "docker:local:shop/web");
+    t.patch(|p| {
+        p.node(
+            NodeUpdate::new(EntityKind::Container, other.entity_id())
+                .text("name", "worker")
+                .attr("state", "running"),
+        );
+        p.node(NodeUpdate::new(EntityKind::ComposeProject, project.clone()).text("name", "shop"));
+        p.node(NodeUpdate::new(EntityKind::ComposeService, service.clone()).text("name", "web"));
+        for (from, to) in [
+            (&project, &service),
+            (&service, &api().entity_id()),
+            (&service, &other.entity_id()),
+        ] {
+            p.edge(rtop_core::EdgeUpdate::new(
+                rtop_core::EdgeKind::Contains,
+                from.clone(),
+                to.clone(),
+                rtop_core::Evidence::RuntimeReported,
+            ));
+        }
+    });
+    // The Compose tab: the project's row first.
+    t.keys("lgg");
+    assert_eq!(t.s.location.table().panel, Panel::Compose);
+    t.keys("x");
+    let mut names = confirming(&t).map(|c| c.0).unwrap_or_default();
+    names.sort();
+    assert_eq!(names, ["api", "worker"]);
+    t.code(KeyCode::Enter);
+    let sent = sent(&mut t);
+    assert_eq!(sent.len(), 1);
+    assert_eq!((sent[0].0.len(), sent[0].1), (2, WorkloadAction::Stop));
+    assert_eq!(t.notice(), Some(("Stopping 2 containers…", false)));
+}

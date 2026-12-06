@@ -55,11 +55,11 @@ panics = 6
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 3432
+lines = 3442
 decisions = 174
 conditions = 235
-cyclomatic = 771
-cognitive = 434
+cyclomatic = 772
+cognitive = 436
 duplicate_tokens = 408
 panics = 22
 unsafe_blocks = 0

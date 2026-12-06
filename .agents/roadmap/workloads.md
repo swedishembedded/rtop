@@ -49,10 +49,11 @@ implements it.
 - Report the observed result after the daemon's answer (requested,
   accepted, running, healthy) instead of the daemon's answer alone.
 
-## WP10: Compose operations
+## WP10: Compose operations, remaining
 
-- Start/stop/restart of a captured container set; configuration-dependent
-  operations only for an explicitly trusted project file.
+- `up`, `build` and `pull` for an explicitly trusted Compose file the
+  operator names (never one found in a label), on a bounded job runner
+  with captured output.
 
 ## WP11: verification and release
 

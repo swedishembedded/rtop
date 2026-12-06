@@ -13,7 +13,8 @@ use rtop_core::ContainerIdentity;
 use super::*;
 
 /// Containers the next action applies to, captured now: the selected
-/// containers, else the one under the cursor, else the inspected one.
+/// containers (a Compose project or service: its containers), else the one
+/// under the cursor, else the inspected one.
 pub(super) fn container_targets(s: &AppState, g: &SystemGraph) -> Vec<WorkloadTarget> {
     let target = |id: &EntityId| {
         let container = ContainerIdentity::from_entity_id(id)?;
@@ -35,16 +36,27 @@ pub(super) fn container_targets(s: &AppState, g: &SystemGraph) -> Vec<WorkloadTa
             .as_ref()
             .filter(|_| s.selection.is_empty()),
     );
+    // A Compose project or service stands for the containers it holds now.
     let mut out: Vec<WorkloadTarget> = rows
         .into_iter()
         .filter_map(RowId::entity)
-        .filter_map(target)
+        .flat_map(|id| match id.kind() {
+            Some(EntityKind::ComposeProject | EntityKind::ComposeService) => {
+                rtop_core::workload::containers(g, id)
+                    .into_iter()
+                    .map(|n| n.id.clone())
+                    .collect()
+            }
+            _ => vec![id.clone()],
+        })
+        .filter_map(|id| target(&id))
         .collect();
     if out.is_empty()
         && let Some(id) = &s.location.inspect
     {
         out.extend(target(id));
     }
+    out.sort_by(|a, b| a.entity.cmp(&b.entity));
     out.dedup_by(|a, b| a.entity == b.entity);
     out
 }
