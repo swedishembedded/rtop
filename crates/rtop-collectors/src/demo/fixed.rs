@@ -237,3 +237,115 @@ pub(super) fn platform(fs: &MemoryKernelFs) {
     );
     fs.file("/proc/sys/net/netfilter/nf_conntrack_max", "262144\n");
 }
+
+/// (path below /sys/devices, class, vendor, driver, link speed and width:
+/// now and most).
+type Function = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<(&'static str, &'static str, &'static str, &'static str)>,
+);
+
+/// The PCI functions of the demo machine: its bridges, the accelerators the
+/// other demo files describe, and the NVMe drive; the discrete AMD GPU is in
+/// a slot that gives it 8 of its 16 lanes.
+pub(super) fn pci(fs: &MemoryKernelFs) {
+    let functions: [Function; 9] = [
+        ("pci0000:00/0000:00:00.0", "0x060000", "0x8086", "", None),
+        (
+            "pci0000:00/0000:00:01.0",
+            "0x060400",
+            "0x8086",
+            "pcieport",
+            Some(("16.0", "16.0", "16", "16")),
+        ),
+        (
+            "pci0000:00/0000:00:01.0/0000:01:00.0",
+            "0x030200",
+            "0x10de",
+            "nvidia",
+            Some(("16.0", "16.0", "16", "16")),
+        ),
+        (
+            "pci0000:00/0000:00:02.0",
+            "0x030000",
+            "0x8086",
+            "i915",
+            Some(("Unknown", "Unknown", "0", "255")),
+        ),
+        (
+            "pci0000:00/0000:00:06.0",
+            "0x060400",
+            "0x8086",
+            "pcieport",
+            Some(("16.0", "16.0", "4", "4")),
+        ),
+        (
+            "pci0000:00/0000:00:06.0/0000:04:00.0",
+            "0x010802",
+            "0x144d",
+            "nvme",
+            Some(("16.0", "16.0", "4", "4")),
+        ),
+        (
+            "pci0000:00/0000:00:0b.0",
+            "0x120000",
+            "0x8086",
+            "intel_vpu",
+            None,
+        ),
+        (
+            "pci0000:00/0000:00:1c.0",
+            "0x060400",
+            "0x8086",
+            "pcieport",
+            Some(("16.0", "16.0", "8", "8")),
+        ),
+        (
+            "pci0000:00/0000:00:1c.0/0000:03:00.0",
+            "0x030000",
+            "0x1002",
+            "amdgpu",
+            Some(("16.0", "16.0", "8", "16")),
+        ),
+    ];
+    for (path, class, vendor, driver, link) in functions {
+        let address = path.rsplit('/').next().unwrap_or_default();
+        let dir = format!("/sys/bus/pci/devices/{address}");
+        fs.link(&dir, &format!("../../../devices/{path}"));
+        fs.file(&format!("{dir}/class"), format!("{class}\n"));
+        fs.file(&format!("{dir}/vendor"), format!("{vendor}\n"));
+        fs.file(&format!("{dir}/numa_node"), "0\n");
+        if !driver.is_empty() {
+            fs.link(
+                &format!("{dir}/driver"),
+                &format!("../../../bus/pci/drivers/{driver}"),
+            );
+        }
+        if let Some((speed, max_speed, width, max_width)) = link {
+            let gts = |v: &str| {
+                if v == "Unknown" {
+                    "Unknown".to_owned()
+                } else {
+                    format!("{v} GT/s PCIe")
+                }
+            };
+            fs.file(
+                &format!("{dir}/current_link_speed"),
+                format!("{}\n", gts(speed)),
+            );
+            fs.file(
+                &format!("{dir}/max_link_speed"),
+                format!("{}\n", gts(max_speed)),
+            );
+            fs.file(&format!("{dir}/current_link_width"), format!("{width}\n"));
+            fs.file(&format!("{dir}/max_link_width"), format!("{max_width}\n"));
+        }
+    }
+    fs.file(
+        "/sys/bus/pci/devices/0000:01:00.0/aer_dev_correctable",
+        "RxErr 2\nTOTAL_ERR_COR 2\n",
+    );
+}

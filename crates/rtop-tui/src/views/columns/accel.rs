@@ -9,7 +9,7 @@ use rtop_app::project::label_of;
 use rtop_app::view::{RowId, SortKey};
 use rtop_core::{Node, SystemGraph};
 
-use super::{colored_pct, edge_endpoints, edge_metric, node, num, text};
+use super::{colored_pct, edge_endpoints, edge_metric, label, node, num, text};
 use crate::fmt::{self, Fmt};
 use crate::theme;
 use crate::widgets::Column;
@@ -292,5 +292,58 @@ pub fn gpu_clients(g: &SystemGraph) -> Vec<Column<'_>> {
             (busy_engines(g, r), theme::dim())
         })
         .prio(2),
+    ]
+}
+
+/// Every PCI function: what it is, its driver, its link now against what it
+/// could be, and the errors it reported.
+pub fn pci_devices(g: &SystemGraph) -> Vec<Column<'_>> {
+    let link = move |r: &RowId| {
+        let n = node(g, r)?;
+        let (speed, width) = (n.f64("link_speed_gts")?, n.f64("link_width")?);
+        let full = (n.f64("max_link_speed_gts"), n.f64("max_link_width"));
+        Some((
+            format!("{speed:.1} GT/s x{width:.0}"),
+            full == (Some(speed), Some(width)),
+            full.1.is_some_and(|m| width < m),
+        ))
+    };
+    vec![
+        Column::new(
+            "ADDRESS",
+            12,
+            label(g, Style::default().add_modifier(Modifier::BOLD)),
+        )
+        .sort(SortKey::Name),
+        Column::new("KIND", 22, text(g, "kind")).flex(),
+        Column::new("DRIVER", 12, text(g, "driver")).prio(4),
+        Column::new("LINK", 14, move |r, _, _| match link(r) {
+            Some((t, _, true)) => (t, Style::default().fg(theme::WARN)),
+            Some((t, true, _)) => (t, Style::default()),
+            Some((t, false, _)) => (t, theme::dim()),
+            None => ("—".into(), theme::faint()),
+        })
+        .prio(5),
+        Column::new("ERRORS", 7, move |r, _, _| {
+            let n = node(g, r);
+            let total: Option<f64> = [
+                "pcie_correctable_errors_total",
+                "pcie_nonfatal_errors_total",
+                "pcie_fatal_errors_total",
+            ]
+            .iter()
+            .filter_map(|k| n.and_then(|n| n.f64(k)))
+            .reduce(|a, b| a + b);
+            match total {
+                Some(t) if t > 0.0 => (format!("{t:.0}"), Style::default().fg(theme::WARN)),
+                Some(_) => ("0".into(), theme::dim()),
+                None => ("—".into(), theme::faint()),
+            }
+        })
+        .right()
+        .prio(3),
+        Column::new("IOMMU", 5, text(g, "iommu_group"))
+            .right()
+            .prio(1),
     ]
 }

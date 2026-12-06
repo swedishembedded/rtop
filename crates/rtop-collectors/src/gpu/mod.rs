@@ -44,7 +44,7 @@ mod intel;
 mod npu;
 mod nvidia;
 mod package;
-mod pci;
+pub(crate) mod pci;
 mod pmu;
 #[cfg(test)]
 mod tests;

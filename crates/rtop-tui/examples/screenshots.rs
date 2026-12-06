@@ -220,6 +220,7 @@ fn scripts() -> Vec<(&'static str, Script)> {
         ("containers-volumes", |s| s.keys("6llll")),
         ("containers-networks", |s| s.keys("6lllll")),
         ("containers-events", |s| s.keys("6llllll")),
+        ("gpu-pci", |s| s.keys("7ll")),
     ]
 }
 

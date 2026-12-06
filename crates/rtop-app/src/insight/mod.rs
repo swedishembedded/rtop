@@ -10,6 +10,7 @@
 
 use rtop_core::{EntityId, EntityKind, Severity, SystemGraph};
 
+mod hardware;
 mod workload;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -210,6 +211,7 @@ pub fn insights(g: &SystemGraph) -> Vec<Insight> {
         }
     }
     workload::insights(g, &mut out);
+    hardware::insights(g, &mut out);
     out.sort_by_key(|i| std::cmp::Reverse(i.severity));
     out
 }

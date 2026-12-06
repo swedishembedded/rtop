@@ -99,7 +99,7 @@ fn every_view_has_its_panels_and_its_default_sort() {
         ),
         (
             View::Gpu,
-            vec![Panel::Gpus, Panel::GpuClients],
+            vec![Panel::Gpus, Panel::GpuClients, Panel::PciDevices],
             SortKey::Gpu,
         ),
         (

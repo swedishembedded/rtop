@@ -48,8 +48,8 @@ Vendors:
   DCGM (SM, tensor, FP, DRAM activity).
 
 PCIe topology and health (every PCI device, not only accelerators):
-- AER counts of devices that are not accelerators; bridge hierarchy; SR-IOV
-  mapping; link below its maximum as an insight (a limitation, not a verdict).
+- SR-IOV physical-to-virtual function mapping; block devices and network
+  interfaces linked to their PCI function.
 
 ## P1
 

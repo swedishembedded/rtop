@@ -521,3 +521,36 @@ fn workloads_report_what_needs_attention_with_their_evidence() {
     let sick = got.iter().find(|i| i.text.contains("sick")).unwrap();
     assert_eq!(sick.subject, Some(id(EntityKind::Container, "sick")));
 }
+
+#[test]
+fn a_pci_link_with_fewer_lanes_than_it_could_have_is_named() {
+    let pci = |key: &str, width: f64, max: f64| {
+        node(EntityKind::PciDevice, key, key)
+            .text("kind", "display controller")
+            .metric("link_width", Metric::f64(width))
+            .metric("max_link_width", Metric::f64(max))
+            // A slower link at idle is power saving, not worth a word.
+            .metric("link_speed_gts", Metric::f64(2.5))
+            .metric("max_link_speed_gts", Metric::f64(16.0))
+    };
+    let g = graph(
+        &[],
+        vec![
+            pci("0000:03:00.0", 8.0, 16.0),
+            pci("0000:01:00.0", 16.0, 16.0),
+        ],
+    );
+    let got = insights(&g);
+    assert_eq!(
+        texts(&got),
+        [(
+            Severity::Info,
+            "display controller 0000:03:00.0 links with 8 of its 16 PCIe lanes, half its bandwidth"
+                .to_string()
+        )]
+    );
+    assert_eq!(
+        got[0].subject,
+        Some(EntityId::new(EntityKind::PciDevice, "0000:03:00.0"))
+    );
+}

@@ -82,7 +82,8 @@ pub fn view(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
             );
         }
     }
-    panel_table(f, r[2], c, 1, hits);
+    // Accelerator processes, or the machine's PCI functions.
+    super::tabs::tabbed(f, r[2], c, hits);
 }
 
 /// The GPU under the table cursor, else the first one listed.

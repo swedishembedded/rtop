@@ -365,6 +365,7 @@ fn each_panel_lists_the_entities_of_its_kind() {
         (Panel::Images, EntityKind::ContainerImage),
         (Panel::Volumes, EntityKind::Volume),
         (Panel::Networks, EntityKind::ContainerNetwork),
+        (Panel::PciDevices, EntityKind::PciDevice),
         (Panel::Gpus, EntityKind::Gpu),
         (Panel::ClusterNodes, EntityKind::ClusterNode),
         (Panel::Sensors, EntityKind::Sensor),

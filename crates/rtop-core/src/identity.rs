@@ -81,6 +81,7 @@ string_enum!(
         Mount => "mount",
         Volume => "volume",
         BlockDevice => "block_device",
+        PciDevice => "pci_device",
         Gpu => "gpu",
         GpuClient => "gpu_client",
         Sensor => "sensor",

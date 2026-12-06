@@ -97,6 +97,14 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- Every PCI function (a `pci` collector, every 15 s): what it is, its
+  vendor, driver, NUMA node and IOMMU group, its link speed and lane count
+  now against what it supports (unavailable, not zero, without a link) and
+  the errors it reported (AER); a bridge `contains` what hangs off it and
+  an accelerator is `observed_on` its function. The GPU view (`7`) shows
+  them in a PCI devices tab beside the accelerator processes, and an
+  insight names a function linked with fewer lanes than it supports (link
+  speed, which drops at idle to save power, is not one).
 - A Compose project or service selected in the Compose tab stands for the
   containers it holds: the container keys and menu act on all of them,
   each captured by its full identity and listed in the confirmation.

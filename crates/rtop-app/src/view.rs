@@ -123,7 +123,7 @@ impl View {
                 Panel::Networks,
                 Panel::WorkloadEvents,
             ],
-            View::Gpu => &[Panel::Gpus, Panel::GpuClients],
+            View::Gpu => &[Panel::Gpus, Panel::GpuClients, Panel::PciDevices],
             View::Security => &[Panel::Events, Panel::Firewall, Panel::Collectors],
             View::Sensors => &[Panel::Sensors, Panel::Batteries],
             View::Nodes => &[Panel::ClusterNodes, Panel::Gpus],
@@ -164,6 +164,8 @@ pub enum Panel {
     WorkloadEvents,
     Gpus,
     GpuClients,
+    /// Every PCI function, with its link and its errors.
+    PciDevices,
     ClusterNodes,
     Sensors,
     Batteries,
@@ -193,6 +195,7 @@ impl Panel {
             Panel::WorkloadEvents => "Events",
             Panel::Gpus => "GPUs & accelerators",
             Panel::GpuClients => "Accelerator processes",
+            Panel::PciDevices => "PCI devices",
             Panel::ClusterNodes => "Slurm job nodes",
             Panel::Sensors => "Sensors",
             Panel::Batteries => "Power",
@@ -224,6 +227,7 @@ impl Panel {
             Panel::Batteries
             | Panel::Events
             | Panel::WorkloadEvents
+            | Panel::PciDevices
             | Panel::Collectors
             | Panel::Relations => &[Name],
         }

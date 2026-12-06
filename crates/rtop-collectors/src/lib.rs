@@ -45,6 +45,7 @@ pub mod memory;
 pub mod metrics;
 pub mod monitor;
 pub mod network;
+pub mod pci;
 pub mod pressure;
 pub mod processes;
 pub mod rapl;
@@ -267,6 +268,7 @@ pub fn all(env: &Env) -> Vec<Box<dyn Collector>> {
         )),
         Box::new(sensors::SensorCollector::new(env.clone())),
         Box::new(gpu::GpuCollector::new(env.clone())),
+        Box::new(pci::PciCollector::new(env.clone())),
         Box::new(security::SecurityCollector::new(env.clone())),
         Box::new(firewall::FirewallCollector::new(env.clone())),
         Box::new(cluster::ClusterCollector::new(env.clone())),

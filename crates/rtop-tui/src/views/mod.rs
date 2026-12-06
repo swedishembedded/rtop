@@ -10,6 +10,7 @@ pub mod gpu;
 pub mod inspect;
 pub mod modals;
 mod overview;
+mod tabs;
 mod workloads;
 
 use overview::insight_lines;

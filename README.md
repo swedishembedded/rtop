@@ -600,6 +600,7 @@ rtop --stats --strict > snapshot.yaml || echo "incomplete snapshot"
 | Network | `/proc/net/dev`, `/proc/net/snmp`, Slingshot CXI telemetry | Interface rates, errors, drops; TCP and UDP protocol counters; fabric traffic including RDMA |
 | Sockets | netlink `sock_diag`, `/proc/PID/fd` | Owners, Unix peers, `tcp_info` byte counters, RTT, retransmits |
 | Containers, services | cgroup v2 | CPU, throttling, memory, working-set estimate, PIDs, I/O |
+| PCI | `/sys/bus/pci/devices` | Every function: class, vendor, driver, NUMA node, IOMMU group, link speed and lanes against their maximum, AER errors, bridge topology |
 | Docker | Engine API over its Unix socket | Names, images, health, restarts, mounts; the engine, its images, every volume and its networks (every 10 s) |
 | Sensors and power | hwmon, thermal zones, RAPL, power supplies | Temperatures, fans, package power, battery energy and health |
 | GPU, NPU, accelerators | DRM and accel sysfs, PCI sysfs, DRM/accel fdinfo, i915 PMU, RAPL, NVML, `/proc/driver/nvidia` | Utilisation, memory, thermals, power and limits, clocks and throttle reasons, PCIe/NVLink links, ECC and row remapping, identity; per-process engine time (NVIDIA: SM utilisation) and memory |

@@ -252,6 +252,7 @@ pub fn project(g: &SystemGraph, t: &TableState, ctx: ProjectionContext<'_>) -> R
         Panel::Compose => compose(g, t),
         Panel::Services => Rows::flat(sorted_nodes(g, EntityKind::Service, t)),
         Panel::Images => Rows::flat(sorted_nodes(g, EntityKind::ContainerImage, t)),
+        Panel::PciDevices => Rows::flat(sorted_nodes(g, EntityKind::PciDevice, t)),
         Panel::Volumes => Rows::flat(sorted_nodes(g, EntityKind::Volume, t)),
         Panel::Networks => Rows::flat(sorted_nodes(g, EntityKind::ContainerNetwork, t)),
         Panel::Gpus => Rows::flat(sorted_nodes(g, EntityKind::Gpu, t)),

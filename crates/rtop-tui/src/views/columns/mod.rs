@@ -9,7 +9,7 @@ mod network;
 mod security;
 mod workloads;
 
-pub use accel::{cluster_nodes, gpu_clients, gpus};
+pub use accel::{cluster_nodes, gpu_clients, gpus, pci_devices};
 pub use network::{communication, interfaces, sockets};
 pub use security::{collectors, events, firewall};
 pub use workloads::{compose, images, networks, volumes, workloads};
@@ -522,6 +522,7 @@ pub fn for_panel<'g>(
         Panel::Networks => networks(g),
         Panel::Gpus => gpus(g),
         Panel::GpuClients => gpu_clients(g),
+        Panel::PciDevices => pci_devices(g),
         Panel::ClusterNodes => cluster_nodes(g),
         Panel::Sensors => sensors(g),
         Panel::Batteries => power(g),
@@ -540,6 +541,7 @@ pub fn empty_text(p: Panel) -> &'static str {
             "No Docker engine inventory (see Telemetry sources)"
         }
         Panel::Gpus => "No supported GPU or accelerator found",
+        Panel::PciDevices => "No PCI functions (no /sys/bus/pci; see Telemetry sources)",
         Panel::GpuClients => "No process is using a GPU (or per-process accounting is unavailable)",
         Panel::ClusterNodes => "Not running inside a Slurm job (or scontrol is unavailable)",
         Panel::Communication => "No process-to-process connections observed",

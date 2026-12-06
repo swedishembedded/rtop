@@ -55,27 +55,27 @@ panics = 6
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 3442
-decisions = 174
-conditions = 235
-cyclomatic = 772
-cognitive = 436
-duplicate_tokens = 408
+lines = 3469
+decisions = 176
+conditions = 239
+cyclomatic = 781
+cognitive = 443
+duplicate_tokens = 346
 panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 10041
-decisions = 386
-conditions = 464
-cyclomatic = 1391
-cognitive = 1101
+lines = 10333
+decisions = 397
+conditions = 479
+cyclomatic = 1438
+cognitive = 1136
 duplicate_tokens = 797
-panics = 97
+panics = 100
 unsafe_blocks = 0
 
 [totals.rtop-core]
-lines = 1770
+lines = 1771
 decisions = 48
 conditions = 59
 cyclomatic = 346
@@ -100,7 +100,7 @@ decisions = 158
 conditions = 188
 cyclomatic = 897
 cognitive = 411
-duplicate_tokens = 668
+duplicate_tokens = 728
 panics = 136
 unsafe_blocks = 50
 
@@ -115,12 +115,12 @@ panics = 1
 unsafe_blocks = 0
 
 [totals.rtop-tui]
-lines = 6057
-decisions = 227
-conditions = 274
-cyclomatic = 849
-cognitive = 675
-duplicate_tokens = 2762
+lines = 6119
+decisions = 230
+conditions = 277
+cyclomatic = 863
+cognitive = 680
+duplicate_tokens = 2761
 panics = 112
 unsafe_blocks = 2
 
@@ -157,7 +157,7 @@ id = "rtop_app::insight::insights"
 cyclomatic = 32
 cognitive = 30
 nesting = 3
-statements = 38
+statements = 39
 conditions = 4
 params = 1
 
@@ -172,7 +172,7 @@ params = 1
 
 [[allow.function]]
 id = "rtop_app::project::project"
-cyclomatic = 30
+cyclomatic = 31
 cognitive = 11
 nesting = 5
 statements = 19
@@ -244,7 +244,7 @@ params = 4
 
 [[allow.function]]
 id = "rtop_app::view::Panel::title"
-cyclomatic = 23
+cyclomatic = 24
 cognitive = 1
 nesting = 1
 statements = 1
@@ -339,6 +339,24 @@ cognitive = 18
 nesting = 1
 statements = 18
 conditions = 2
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::pci::<PciCollector as Collector>::sample"
+cyclomatic = 10
+cognitive = 17
+nesting = 3
+statements = 35
+conditions = 1
+params = 1
+
+[[allow.function]]
+id = "rtop_collectors::pci::is_address"
+cyclomatic = 5
+cognitive = 1
+nesting = 1
+statements = 2
+conditions = 5
 params = 1
 
 [[allow.function]]
@@ -505,7 +523,7 @@ params = 2
 
 [[allow.function]]
 id = "rtop_tui::views::columns::for_panel"
-cyclomatic = 21
+cyclomatic = 22
 cognitive = 1
 nesting = 1
 statements = 1
