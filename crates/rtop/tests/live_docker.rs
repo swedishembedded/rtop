@@ -43,7 +43,9 @@ impl Disposable {
     fn start(test: &str) -> Disposable {
         let image = std::env::var("RTOP_TEST_IMAGE").unwrap_or_else(|_| "alpine:3.24".into());
         let name = format!("rtop-live-{test}-{}", std::process::id());
-        let script = "echo hello from rtop; echo oops >&2; exec sleep 300";
+        // A listener on 5000 in its own network namespace, for the
+        // connection check; busybox nc in the default image.
+        let script = "echo hello from rtop; echo oops >&2; nc -l -p 5000 & exec sleep 300";
         let out = docker(&[
             "run",
             "-d",
@@ -128,32 +130,22 @@ fn a_real_container_is_observed_its_log_read_and_its_lifecycle_managed() {
     let pid = docker(&["inspect", "--format", "{{.State.Pid}}", &c.id]);
     let pid = String::from_utf8_lossy(&pid.stdout).trim().to_owned();
     if std::path::Path::new(&format!("/proc/{pid}")).exists() {
-        let ns = edges
-            .iter()
-            .find(|e| {
-                e["kind"] == "member_of"
-                    && e["source"] == entity.as_str()
-                    && e["target"]
-                        .as_str()
-                        .is_some_and(|t| t.starts_with("net_namespace:"))
-            })
-            .and_then(|e| e["target"].as_str())
-            .expect("its network namespace")
-            .to_owned();
-        let nodes = doc["nodes"].as_array().unwrap();
-        let listening = edges
-            .iter()
-            .filter(|e| e["kind"] == "contains" && e["source"] == ns.as_str())
-            .any(|e| {
-                nodes.iter().any(|n| {
-                    n["id"] == e["target"]
-                        && n["state"] == "listen"
-                        && n["local_address"]
-                            .as_str()
-                            .is_some_and(|a| a.ends_with(":5000"))
-                })
-            });
-        assert!(listening, "the listener on 5000 in {ns}");
+        // The listener starts with the container: sample until rtop sees it.
+        let mut found = Err(String::from("never sampled"));
+        for _ in 0..10 {
+            let out = Command::new(env!("CARGO_BIN_EXE_rtop"))
+                .args(["--stats", "--json", "--no-cluster", "--interval", "1s"])
+                .output()
+                .unwrap();
+            let doc: Value = serde_json::from_slice(&out.stdout).expect("a JSON document");
+            found = listener(&doc, &entity, 5000);
+            if found.is_ok() {
+                break;
+            }
+        }
+        if let Err(why) = found {
+            panic!("the listener on 5000: {why}");
+        }
     } else {
         eprintln!("connections not checked: the daemon's PID {pid} is in another PID namespace");
     }
@@ -399,4 +391,38 @@ fn a_daemon_that_denies_control_is_reported_and_still_observed() {
     let lines = rtop_collectors::docker::logs::logs(client.as_ref(), &identity).unwrap();
     assert!(!lines.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Whether `doc` has the container `entity` in a network namespace that
+/// contains a socket listening on `port`.
+fn listener(doc: &Value, entity: &str, port: u16) -> Result<(), String> {
+    let edges = doc["edges"].as_array().ok_or("no edges")?;
+    let nodes = doc["nodes"].as_array().ok_or("no nodes")?;
+    let ns = edges
+        .iter()
+        .find(|e| {
+            e["kind"] == "member_of"
+                && e["source"] == entity
+                && e["target"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with("net_namespace:"))
+        })
+        .and_then(|e| e["target"].as_str())
+        .ok_or("no network namespace")?;
+    let suffix = format!(":{port}");
+    let listening = edges
+        .iter()
+        .filter(|e| e["kind"] == "contains" && e["source"] == ns)
+        .any(|e| {
+            nodes.iter().any(|n| {
+                n["id"] == e["target"]
+                    && n["state"] == "listen"
+                    && n["local_address"]
+                        .as_str()
+                        .is_some_and(|a| a.ends_with(&suffix))
+            })
+        });
+    listening
+        .then_some(())
+        .ok_or_else(|| format!("no socket listening on {port} in {ns}"))
 }

@@ -105,7 +105,7 @@ export RTOP_TEST_IMAGE
 test/docker:
 	@docker image inspect $(RTOP_TEST_IMAGE) >/dev/null 2>&1 || { \
 		echo "test/docker: image $(RTOP_TEST_IMAGE) is not present and is never pulled by the tests;" >&2; \
-		echo "  run 'docker pull $(RTOP_TEST_IMAGE)' first, or set RTOP_TEST_IMAGE to a local image with sh and sleep" >&2; \
+		echo "  run 'docker pull $(RTOP_TEST_IMAGE)' first, or set RTOP_TEST_IMAGE to a local image with sh, sleep and nc (busybox)" >&2; \
 		exit 1; }
 	$(CARGO) test $(CARGO_FLAGS) -p rtop --test live_docker -- --ignored --nocapture
 	$(CARGO) test $(CARGO_FLAGS) -p rtop --test pty -- --ignored --nocapture docker
