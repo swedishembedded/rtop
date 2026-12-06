@@ -28,6 +28,7 @@ use serde_json::Value;
 use crate::{Collector, CollectorError, Descriptor, Env, Isolation, Sample, SampleContext};
 
 pub mod compose;
+mod events;
 mod inspect;
 pub mod inventory;
 #[cfg(test)]
@@ -35,6 +36,9 @@ mod inventory_tests;
 mod mounts;
 mod netns;
 
+use events::EventLog;
+#[cfg(test)]
+use events::MAX_EVENTS;
 use inspect::{Init, Inspection, Inspections};
 #[cfg(test)]
 use inspect::{MAX_INSPECTIONS, REINSPECT};
@@ -43,21 +47,45 @@ use netns::{Namespaces, namespace_id, namespace_of};
 
 pub const ID: CollectorId = CollectorId("docker");
 
-#[derive(Debug)]
 pub struct DockerCollector {
     env: Env,
     daemon: Result<Arc<dyn DockerRead>, String>,
     inspections: Inspections,
     rates: RateTracker<(u64, bool)>,
+    events: EventLog,
+    /// Unix seconds now: the end of each event window.
+    wall: Box<dyn Fn() -> i64 + Send>,
+}
+
+impl std::fmt::Debug for DockerCollector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DockerCollector")
+            .field("daemon", &self.daemon)
+            .field("events", &self.events)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Unix seconds on `env`'s clock: when the collector started, plus the time
+/// since on the observed system's clock, so a simulated machine's windows
+/// follow its own time.
+fn unix_clock(env: &Env) -> Box<dyn Fn() -> i64 + Send> {
+    let start = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let (clock, origin) = (env.clock.clone(), env.clock.now());
+    Box::new(move || start + clock.now().saturating_since(origin).as_secs() as i64)
 }
 
 impl DockerCollector {
     pub fn new(env: Env) -> Self {
         DockerCollector {
             daemon: env.docker.clone(),
+            wall: unix_clock(&env),
             env,
             inspections: Inspections::default(),
             rates: RateTracker::new(),
+            events: EventLog::default(),
         }
     }
 }
@@ -134,6 +162,29 @@ impl Collector for DockerCollector {
             .filter_map(|c| s(c, "Id").and_then(|i| Some((i, container_id(i)?, c))))
             .collect();
         let fs = self.env.fs.as_ref();
+        let names = containers
+            .iter()
+            .map(|(full_id, _, c)| (*full_id, name_of(c, full_id)));
+        let mut degraded = Vec::new();
+        let polled = self
+            .events
+            .poll(daemon, ID, ((self.wall)(), ctx.now), &names.collect());
+        let polled = polled.unwrap_or_else(|e| {
+            degraded.push(e.detail);
+            Default::default()
+        });
+        // An event is a hint: what it concerns is inspected again now.
+        polled
+            .containers
+            .iter()
+            .for_each(|c| self.inspections.forget(c));
+        if polled.dropped > 0 {
+            degraded.push(format!(
+                "{} Docker events beyond {} in one sample were not logged",
+                polled.dropped,
+                events::MAX_EVENTS
+            ));
+        }
         let running: Vec<&str> = containers
             .iter()
             .filter(|(_, _, c)| s(c, "State") == Some("running"))
@@ -198,7 +249,8 @@ impl Collector for DockerCollector {
             }
         }
         namespaces.nodes().for_each(|n| patch.node(n));
-        let mut degraded = short.errors;
+        patch.events = polled.events;
+        degraded.extend(short.errors);
         if short.deferred > 0 {
             degraded.push(format!("{} container inspections deferred", short.deferred));
         }
@@ -210,13 +262,17 @@ impl Collector for DockerCollector {
 /// What the container list says about a container. Authoritative: what is
 /// not said again (health, init process of a container that stopped) no
 /// longer applies.
-fn listed(id: &EntityId, full_id: &str, c: &Value) -> NodeUpdate {
-    let name = c
+/// The container's name, without Docker's leading `/`.
+fn name_of<'c>(c: &'c Value, full_id: &'c str) -> &'c str {
+    let first = c
         .get("Names")
         .and_then(|n| n.get(0))
-        .and_then(Value::as_str)
-        .unwrap_or(full_id)
-        .trim_start_matches('/');
+        .and_then(Value::as_str);
+    first.unwrap_or(full_id).trim_start_matches('/')
+}
+
+fn listed(id: &EntityId, full_id: &str, c: &Value) -> NodeUpdate {
+    let name = name_of(c, full_id);
     let mut n = NodeUpdate::new(EntityKind::Container, id.clone())
         .authoritative()
         .text("name", name)

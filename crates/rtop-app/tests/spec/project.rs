@@ -781,3 +781,27 @@ fn compose_lists_projects_with_their_services_by_their_containers_totals() {
         [p("shop"), sv("shop/web")].map(RowId::Node)
     );
 }
+
+#[test]
+fn the_workload_events_tab_lists_only_workload_events_newest_first() {
+    let mut g = graph(vec![]);
+    patched(&mut g, 2, |patch| {
+        for (category, text) in [
+            (EventCategory::Workload, "container api started"),
+            (EventCategory::Security, "denied"),
+            (EventCategory::Workload, "container api is unhealthy"),
+        ] {
+            patch.events.push(TelemetryEvent::new(
+                Timestamp::ZERO,
+                Severity::Info,
+                category,
+                CollectorId("t"),
+                text,
+            ));
+        }
+    });
+    let t = table(Panel::WorkloadEvents, SortKey::Name, false, "");
+    assert_eq!(rows_of(&g, &t), [RowId::Seq(2), RowId::Seq(0)]);
+    let t = table(Panel::WorkloadEvents, SortKey::Name, false, "unhealthy");
+    assert_eq!(rows_of(&g, &t), [RowId::Seq(2)]);
+}

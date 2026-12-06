@@ -151,6 +151,8 @@ pub enum EventCategory {
     Device,
     Collector,
     Kernel,
+    /// Containers, images, networks and volumes, as their runtime reports them.
+    Workload,
 }
 
 impl EventCategory {
@@ -162,6 +164,7 @@ impl EventCategory {
             EventCategory::Device => "device",
             EventCategory::Collector => "collector",
             EventCategory::Kernel => "kernel",
+            EventCategory::Workload => "workload",
         }
     }
 }

@@ -93,6 +93,7 @@ fn every_view_has_its_panels_and_its_default_sort() {
                 Panel::Images,
                 Panel::Volumes,
                 Panel::Networks,
+                Panel::WorkloadEvents,
             ],
             SortKey::Cpu,
         ),
@@ -469,10 +470,11 @@ fn a_view_remembers_which_of_its_other_panels_had_focus_last() {
     t.run(Cmd::FocusNext);
     t.run(Cmd::FocusNext);
     t.run(Cmd::FocusNext);
+    t.run(Cmd::FocusNext);
     assert_eq!(t.s.location.focus, 0);
     assert_eq!(
         t.s.location.tables[t.s.location.alternate].panel,
-        Panel::Networks
+        Panel::WorkloadEvents
     );
     // A click focuses too.
     t.click_row(

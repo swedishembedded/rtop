@@ -187,7 +187,7 @@ full detail (see [Slurm jobs and GPU clusters](#slurm-jobs-and-gpu-clusters)).
 ![Nodes view: the Slurm job's nodes with GPU and fabric load](docs/screenshots/nodes.webp)
 
 **Workloads** (`6`). Containers above; below them, one of Compose,
-services, images, volumes and networks, chosen by tabs (`Tab`/`l` moves
+services, images, volumes, networks and Docker lifecycle events, chosen by tabs (`Tab`/`l` moves
 focus to the next, a click on a tab shows it). Compose projects list their
 services with their running containers' totals (`RUNNING 2/3`, CPU, memory,
 traffic, disk I/O), each shown only when every running replica has the

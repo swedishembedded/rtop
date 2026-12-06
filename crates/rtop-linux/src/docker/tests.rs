@@ -46,6 +46,19 @@ fn requests_name_only_what_they_are_for() {
         ReadRequest::InspectContainer(id).path(),
         format!("/containers/{ID}/json")
     );
+    let events = ReadRequest::Events {
+        since: 10,
+        until: 12,
+    }
+    .path();
+    assert!(
+        events.starts_with("/events?since=10&until=12&filters="),
+        "{events}"
+    );
+    assert!(
+        !events.contains(['"', '{', ' ']),
+        "query values are encoded: {events}"
+    );
     // An id is the full hexadecimal id: nothing else reaches a path.
     for bad in [
         "",

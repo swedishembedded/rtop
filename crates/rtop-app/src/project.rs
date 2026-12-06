@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use rtop_core::{EdgeKind, EntityId, EntityKind, Node, SystemGraph, workload};
+use rtop_core::{EdgeKind, EntityId, EntityKind, EventCategory, Node, SystemGraph, workload};
 
 use crate::filter::Filter;
 use crate::state::TableState;
@@ -264,22 +264,8 @@ pub fn project(g: &SystemGraph, t: &TableState, ctx: ProjectionContext<'_>) -> R
             v.extend(nodes(g, EntityKind::PowerSupply, f));
             Rows::flat(v)
         }
-        Panel::Events => {
-            let base = g.events_dropped();
-            let mut v: Vec<RowId> = g
-                .events()
-                .enumerate()
-                .filter(|(_, e)| {
-                    f.is_empty()
-                        || e.message
-                            .to_ascii_lowercase()
-                            .contains(&f.source().to_ascii_lowercase())
-                })
-                .map(|(i, _)| RowId::Seq(base + i as u64))
-                .collect();
-            v.reverse(); // newest first
-            Rows::flat(v)
-        }
+        Panel::Events => events(g, f, None),
+        Panel::WorkloadEvents => events(g, f, Some(EventCategory::Workload)),
         Panel::Collectors => Rows::flat(
             g.collectors()
                 .map(|(id, _)| RowId::Collector(id.as_str()))
@@ -341,6 +327,21 @@ pub fn label_of(g: &SystemGraph, id: &EntityId) -> String {
         },
         None => id.to_string(),
     }
+}
+
+/// The event log (of one category), newest first; a filter matches the text.
+fn events(g: &SystemGraph, f: &Filter, only: Option<EventCategory>) -> Rows {
+    let base = g.events_dropped();
+    let text = f.source().to_ascii_lowercase();
+    let mut v: Vec<RowId> = g
+        .events()
+        .enumerate()
+        .filter(|(_, e)| only.is_none_or(|c| e.category == c))
+        .filter(|(_, e)| f.is_empty() || e.message.to_ascii_lowercase().contains(&text))
+        .map(|(i, _)| RowId::Seq(base + i as u64))
+        .collect();
+    v.reverse();
+    Rows::flat(v)
 }
 
 /// Compose projects, each followed by the services it contains, both in the

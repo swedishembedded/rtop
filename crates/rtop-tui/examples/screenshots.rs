@@ -213,6 +213,7 @@ fn scripts() -> Vec<(&'static str, Script)> {
         ("containers-images", |s| s.keys("6lll")),
         ("containers-volumes", |s| s.keys("6llll")),
         ("containers-networks", |s| s.keys("6lllll")),
+        ("containers-events", |s| s.keys("6llllll")),
     ]
 }
 

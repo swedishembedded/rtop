@@ -97,6 +97,14 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- Docker lifecycle events in the event log (category `workload`) and in an
+  Events tab of view `6`: containers started, stopped, exited (with a
+  non-zero code as a warning), out of memory (critical), unhealthy,
+  removed; images pulled and deleted; networks connected; volumes created
+  and removed. Each sample asks for the window since the previous one, so
+  no stream is held open, logs each event once, counts any beyond 256 per
+  sample instead of dropping them silently, and re-inspects the containers
+  an event concerns at once.
 - Container management, off unless asked for with `--manage-containers`
   (`--read-only` overrides it): in view `6` the process keys act on the
   selected containers (`x` stop, `X` kill, `gp` pause, `gr` unpause) and

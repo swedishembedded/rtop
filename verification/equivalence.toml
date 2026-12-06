@@ -585,3 +585,19 @@ reason = "New screens: the Images, Volumes and Networks tabs of the workload vie
 [[difference]]
 observation = "help.txt"
 reason = "--read-only also disables container actions, and --manage-containers enables them (off by default)."
+
+[[difference]]
+observation = "shots/containers-events-120x36.html"
+reason = "New screen: the Events tab of the workload view (Docker lifecycle events), taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/containers-events-160x48.html"
+reason = "New screen: the Events tab of the workload view (Docker lifecycle events), taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/containers-events-50x16.html"
+reason = "New screen: the Events tab of the workload view (Docker lifecycle events), taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/containers-events-80x24.html"
+reason = "New screen: the Events tab of the workload view (Docker lifecycle events), taken after the baseline's screens."

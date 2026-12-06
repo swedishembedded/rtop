@@ -70,6 +70,11 @@ impl Inspections {
         self.cache.get(full_id)
     }
 
+    /// Makes the inspection of `full_id` due at once (an event concerned it).
+    pub fn forget(&mut self, full_id: &str) {
+        self.cache.remove(full_id);
+    }
+
     /// Inspects the `running` containers that are due, never-inspected ones
     /// first, then the oldest; forgets every other container.
     pub fn refresh(

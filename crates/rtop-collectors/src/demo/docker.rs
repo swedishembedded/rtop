@@ -89,6 +89,10 @@ pub struct DemoDocker;
 
 impl DockerRead for DemoDocker {
     fn read(&self, request: &ReadRequest) -> Result<Vec<u8>, DockerError> {
+        // The same events whatever the window: the collector logs each once.
+        if let ReadRequest::Events { .. } = request {
+            return Ok(events().into_bytes());
+        }
         answer(request)
             .map(|v| v.to_string().into_bytes())
             .ok_or(DockerError::Status {
@@ -100,6 +104,7 @@ impl DockerRead for DemoDocker {
 
 fn answer(request: &ReadRequest) -> Option<Value> {
     Some(match request {
+        ReadRequest::Events { .. } => return None,
         ReadRequest::Ping => json!("OK"),
         ReadRequest::Version => {
             json!({"Version": "27.3.1", "ApiVersion": "1.47", "Os": "linux", "Arch": "amd64"})
@@ -145,6 +150,21 @@ fn answer(request: &ReadRequest) -> Option<Value> {
             ),
         ]),
     })
+}
+
+/// The demo engine's recent history, as newline-separated JSON.
+fn events() -> String {
+    let at = |i: u64| 1_767_225_600_000_000_000u64 + i * 1_000_000_000;
+    let lines: Vec<String> = [
+        json!({"Type": "image", "Action": "pull", "Actor": {"ID": "example/api:1.4.2", "Attributes": {"name": "example/api:1.4.2"}}, "timeNano": at(0)}),
+        json!({"Type": "container", "Action": "die", "Actor": {"ID": DOCKER_API, "Attributes": {"name": "api", "exitCode": "137"}}, "timeNano": at(1)}),
+        json!({"Type": "container", "Action": "start", "Actor": {"ID": DOCKER_API, "Attributes": {"name": "api"}}, "timeNano": at(2)}),
+        json!({"Type": "container", "Action": "health_status: healthy", "Actor": {"ID": DOCKER_API, "Attributes": {"name": "api"}}, "timeNano": at(3)}),
+    ]
+    .iter()
+    .map(Value::to_string)
+    .collect();
+    lines.join("\n")
 }
 
 fn listed(c: &Container) -> Value {

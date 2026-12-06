@@ -525,7 +525,7 @@ pub fn for_panel<'g>(
         Panel::ClusterNodes => cluster_nodes(g),
         Panel::Sensors => sensors(g),
         Panel::Batteries => power(g),
-        Panel::Events => events(g),
+        Panel::Events | Panel::WorkloadEvents => events(g),
         Panel::Firewall => firewall(g),
         Panel::Collectors => collectors(g),
         Panel::Relations => relations(g, inspected),
@@ -545,6 +545,7 @@ pub fn empty_text(p: Panel) -> &'static str {
         Panel::Communication => "No process-to-process connections observed",
         Panel::Batteries => "No battery or power supply",
         Panel::Events => "No security-related events observed since start",
+        Panel::WorkloadEvents => "No container, image, network or volume event since start",
         Panel::Firewall => {
             "No nftables rules (or reading them needs CAP_NET_ADMIN; see Telemetry sources)"
         }

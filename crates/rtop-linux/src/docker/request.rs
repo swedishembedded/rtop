@@ -80,6 +80,13 @@ pub enum ReadRequest {
     /// Every volume, mounted or not.
     Volumes,
     Networks,
+    /// Lifecycle events of containers, images, networks and volumes in
+    /// `since..until` (Unix seconds); bounded at both ends, so the reply
+    /// ends instead of streaming.
+    Events {
+        since: i64,
+        until: i64,
+    },
 }
 
 impl ReadRequest {
@@ -94,6 +101,10 @@ impl ReadRequest {
             ReadRequest::Images => "/images/json".into(),
             ReadRequest::Volumes => "/volumes".into(),
             ReadRequest::Networks => "/networks".into(),
+            // filters={"type":["container","image","network","volume"]}
+            ReadRequest::Events { since, until } => format!(
+                "/events?since={since}&until={until}&filters=%7B%22type%22%3A%5B%22container%22%2C%22image%22%2C%22network%22%2C%22volume%22%5D%7D"
+            ),
         }
     }
 
@@ -106,7 +117,10 @@ impl ReadRequest {
             | ReadRequest::Volumes
             | ReadRequest::Networks => 32 << 20,
             ReadRequest::Ping => 4 << 10,
-            ReadRequest::Version | ReadRequest::Info | ReadRequest::InspectContainer(_) => 4 << 20,
+            ReadRequest::Version
+            | ReadRequest::Info
+            | ReadRequest::InspectContainer(_)
+            | ReadRequest::Events { .. } => 4 << 20,
         }
     }
 }

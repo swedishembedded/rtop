@@ -31,12 +31,13 @@ implements it.
 - Screenshots in `docs/screenshots/` refreshed with the new view (with the
   owner's confirmation).
 
-## WP06: logs and events
+## WP06: logs and events, remaining
 
-- Bounded session-owned log store (lines and bytes), follow, pause, search,
-  multi-container merge, stdout/stderr, dropped-line counts; never exported.
-- `/events` stream into `TelemetryEvent`s with a dedicated bounded ingress;
-  events trigger inventory refresh, gaps are recorded.
+- Container logs: a bounded session-owned store (lines and bytes),
+  follow, pause, search, multi-container merge, stdout/stderr, dropped-line
+  counts, never exported; needs the multiplexed stream decoder and a
+  streaming read with cancellation in rtop-linux.
+- Detect a daemon restart between event windows and record the gap.
 
 ## WP07: histories and insights
 

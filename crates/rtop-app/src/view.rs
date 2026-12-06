@@ -121,6 +121,7 @@ impl View {
                 Panel::Images,
                 Panel::Volumes,
                 Panel::Networks,
+                Panel::WorkloadEvents,
             ],
             View::Gpu => &[Panel::Gpus, Panel::GpuClients],
             View::Security => &[Panel::Events, Panel::Firewall, Panel::Collectors],
@@ -159,6 +160,8 @@ pub enum Panel {
     Images,
     Volumes,
     Networks,
+    /// Lifecycle events of containers, images, networks and volumes.
+    WorkloadEvents,
     Gpus,
     GpuClients,
     ClusterNodes,
@@ -187,6 +190,7 @@ impl Panel {
             Panel::Images => "Images",
             Panel::Volumes => "Volumes",
             Panel::Networks => "Networks",
+            Panel::WorkloadEvents => "Events",
             Panel::Gpus => "GPUs & accelerators",
             Panel::GpuClients => "Accelerator processes",
             Panel::ClusterNodes => "Slurm job nodes",
@@ -217,7 +221,11 @@ impl Panel {
             Panel::ClusterNodes => &[Name, Gpu, Cpu, Mem],
             Panel::Sensors => &[Name, Value],
             Panel::Firewall => &[Net, Name],
-            Panel::Batteries | Panel::Events | Panel::Collectors | Panel::Relations => &[Name],
+            Panel::Batteries
+            | Panel::Events
+            | Panel::WorkloadEvents
+            | Panel::Collectors
+            | Panel::Relations => &[Name],
         }
     }
 

@@ -6,7 +6,7 @@
 
 use super::*;
 
-use rtop_core::{Attr, SystemGraph, Timestamp};
+use rtop_core::{Attr, EventCategory, Severity, SystemGraph, Timestamp};
 use rtop_linux::MemoryKernelFs;
 use serde_json::json;
 use std::collections::HashMap;
@@ -18,6 +18,7 @@ const BROKEN: &str = "3333333333333333333333333333333333333333333333333333333333
 const NEVER_RESTARTED: &str = "4444444444444444444444444444444444444444444444444444444444444444";
 /// rtop's own network namespace.
 const HOST_NET: &str = "4026531840";
+const NET_ID: &str = "cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33";
 
 /// The Engine API: the container list, and inspections by id.
 #[derive(Debug, Default)]
@@ -25,6 +26,9 @@ struct FakeApi {
     list: Mutex<Value>,
     inspect: Mutex<HashMap<String, Value>>,
     inspections: Mutex<u32>,
+    /// Events by the `since` of the request that gets them, and the windows asked for.
+    events: Mutex<HashMap<i64, Vec<Value>>>,
+    windows: Mutex<Vec<(i64, i64)>>,
 }
 
 impl FakeApi {
@@ -51,6 +55,16 @@ impl DockerRead for FakeApi {
                 *self.inspections.lock().unwrap() += 1;
                 let found = self.inspect.lock().unwrap().get(id.as_str()).cloned();
                 found.ok_or_else(|| DockerError::PermissionDenied("inspect refused".into()))?
+            }
+            ReadRequest::Events { since, until } => {
+                self.windows.lock().unwrap().push((*since, *until));
+                let found = self.events.lock().unwrap().get(since).cloned();
+                let lines: Vec<String> = found
+                    .unwrap_or_default()
+                    .iter()
+                    .map(Value::to_string)
+                    .collect();
+                return Ok(lines.join("\n").into_bytes());
             }
             other => panic!("unexpected {other:?}"),
         };
@@ -591,4 +605,132 @@ fn a_container_without_ports_has_no_ports() {
     *api.list.lock().unwrap() = json!([container(EXITED, "exited", json!([]))]);
     let (g, _) = sample(&mut c, 1);
     assert_eq!(node(&g, EXITED).text("ports"), None);
+}
+
+fn event(kind: &str, action: &str, id: &str, attrs: Value, nano: u64) -> Value {
+    json!({"Type": kind, "Action": action, "Actor": {"ID": id, "Attributes": attrs},
+           "scope": "local", "time": nano / 1_000_000_000, "timeNano": nano})
+}
+
+#[test]
+fn lifecycle_events_join_the_event_log_once_and_refresh_what_they_concern() {
+    let (fs, api, mut c) = machine();
+    init(&fs, 100, 5, RUNNING, "4026532001", 0, 0);
+    api.answer(RUNNING, 100, Some("healthy"), 0);
+    api.running(&[RUNNING]);
+    let wall = Arc::new(Mutex::new(1_000i64));
+    let w = wall.clone();
+    c.wall = Box::new(move || *w.lock().unwrap());
+    let mut g = SystemGraph::default();
+    // The first sample starts the log now: nothing from before rtop started.
+    into(&mut g, &mut c, 1);
+    assert_eq!(api.windows.lock().unwrap().as_slice(), &[]);
+    let t = 1_002_000_000_000u64;
+    api.events.lock().unwrap().insert(
+        1_000,
+        vec![
+            event(
+                "container",
+                "die",
+                RUNNING,
+                json!({"name": "web", "exitCode": "137"}),
+                t,
+            ),
+            event("container", "oom", RUNNING, json!({"name": "web"}), t + 1),
+            event(
+                "container",
+                "health_status: unhealthy",
+                RUNNING,
+                json!({"name": "web"}),
+                t + 2,
+            ),
+            event(
+                "container",
+                "exec_start: sh",
+                RUNNING,
+                json!({"name": "web"}),
+                t + 3,
+            ),
+            event(
+                "image",
+                "pull",
+                "postgres:17",
+                json!({"name": "postgres:17"}),
+                t + 4,
+            ),
+            event(
+                "network",
+                "connect",
+                NET_ID,
+                json!({"name": "shop_default", "container": RUNNING}),
+                t + 5,
+            ),
+        ],
+    );
+    // The same window answered again: events already logged are not repeated.
+    let again = api.events.lock().unwrap()[&1_000].clone();
+    api.events.lock().unwrap().insert(1_003, again);
+    *wall.lock().unwrap() = 1_003;
+    let inspected = *api.inspections.lock().unwrap();
+    into(&mut g, &mut c, 3);
+    assert_eq!(api.windows.lock().unwrap().as_slice(), &[(1_000, 1_003)]);
+    let logged: Vec<(Severity, &str)> = g
+        .events()
+        .filter(|e| e.category == EventCategory::Workload)
+        .map(|e| (e.severity, e.message.as_str()))
+        .collect();
+    assert_eq!(
+        logged,
+        [
+            (Severity::Warning, "container web exited with code 137"),
+            (Severity::Critical, "container web ran out of memory"),
+            (Severity::Warning, "container web is unhealthy"),
+            (Severity::Info, "image postgres:17 pulled"),
+            (Severity::Info, "network shop_default: web connected"),
+        ]
+    );
+    let first = g
+        .events()
+        .find(|e| e.category == EventCategory::Workload)
+        .unwrap();
+    assert_eq!(first.subjects, [container_id(RUNNING).unwrap()]);
+    assert_eq!(first.wall_time, Some(1_002.0));
+    // An event is a hint: the container it concerns is inspected again at once.
+    assert_eq!(*api.inspections.lock().unwrap(), inspected + 1);
+    *wall.lock().unwrap() = 1_005;
+    into(&mut g, &mut c, 5);
+    assert_eq!(
+        g.events()
+            .filter(|e| e.category == EventCategory::Workload)
+            .count(),
+        5
+    );
+}
+
+#[test]
+fn more_events_than_a_sample_holds_are_counted_not_lost_silently() {
+    let (_, api, mut c) = machine();
+    api.running(&[]);
+    c.wall = Box::new(|| 1_000);
+    into(&mut SystemGraph::default(), &mut c, 1);
+    let many = (0..MAX_EVENTS as u64 + 7)
+        .map(|i| {
+            event(
+                "container",
+                "start",
+                RUNNING,
+                json!({"name": "web"}),
+                1_000_000_000_000 + i,
+            )
+        })
+        .collect();
+    api.events.lock().unwrap().insert(1_000, many);
+    c.wall = Box::new(|| 1_002);
+    let mut g = SystemGraph::default();
+    let degraded = into(&mut g, &mut c, 3);
+    assert_eq!(g.events().count(), MAX_EVENTS);
+    assert_eq!(
+        degraded,
+        Some("7 Docker events beyond 256 in one sample were not logged".into())
+    );
 }
