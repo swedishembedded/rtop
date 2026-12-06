@@ -8,6 +8,8 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-06
+
 ### Fixed
 
 - Machine-check detail lines (`mce: [Hardware Error]: CPU 3: Machine Check:
