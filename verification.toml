@@ -55,7 +55,7 @@ panics = 0
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 2978
+lines = 2982
 decisions = 151
 conditions = 208
 cyclomatic = 683
