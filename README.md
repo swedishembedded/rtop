@@ -714,6 +714,13 @@ make shots       # render every view from the demo machine into target/shots/
   resets.
 - **`make check/audit`** needs `cargo-audit`; CI runs it on every push.
 
+
+`make test/docker` runs one test against the local Docker daemon: it
+starts a uniquely named container from an image already present
+(`RTOP_TEST_IMAGE`, default `alpine:3.24`; nothing is pulled), checks that
+rtop observes it, reads its stdout and stderr, pauses, unpauses, stops,
+starts, kills and removes it, and removes it however the test ends. No
+other container is touched.
 ## Releases
 
 rtop follows semantic versioning with one version shared by all crates.

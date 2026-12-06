@@ -42,7 +42,7 @@ RELEASE_TESTS ?= check test test/leak
 
 .DEFAULT_GOAL := build
 .PHONY: generate generate/roadmap check/roadmap all build build/debug build/release install uninstall run run/stats \
-	test test/unit test/e2e test/leak test/performance test/soak test/fuzz check check/arch check/arch/bless \
+	test test/unit test/e2e test/docker test/leak test/performance test/soak test/fuzz check check/arch check/arch/bless \
 	check/complexity verify verify/complexity verify/mcdc verify/mcdc/conformance verify/mutation verify/equivalence verify/baseline verify/bless hooks hooks/install check/fmt check/clippy check/doc check/privacy check/audit \
 	fmt shots package/dist build/static deb deb/install deb/test release release/patch release/minor release/major \
 	_release clean help
@@ -98,6 +98,10 @@ test/unit:
 ## test/e2e - CLI and PTY end-to-end tests (signals only test-owned child processes)
 test/e2e:
 	$(CARGO) test $(CARGO_FLAGS) --workspace --test '*'
+
+## test/docker - against the local Docker daemon: observe, read the log of and manage one disposable container it creates and removes (needs RTOP_TEST_IMAGE, default alpine:3.24, present locally; nothing is pulled)
+test/docker:
+	$(CARGO) test $(CARGO_FLAGS) -p rtop --test live_docker -- --ignored --nocapture
 
 ## test/leak - live heap stays flat over thousands of UI cycles (release build, ~20 s)
 test/leak:

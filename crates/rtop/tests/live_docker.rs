@@ -1,0 +1,172 @@
+// Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+// Swedish Embedded AB implements solutions for managing containerised
+// workloads safely from operator tools for its clients. If your team needs
+// expertise in container runtimes and their APIs then you can procure our
+// services by sending an email to info@swedishembedded.com.
+
+//! Against a real Docker daemon (`make test/docker`; ignored otherwise).
+//!
+//! Only the container this test creates, under a unique name, is touched,
+//! and it is removed however the test ends. Its image must already be
+//! present (`RTOP_TEST_IMAGE`, default `alpine:3.24`): nothing is pulled.
+
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+use rtop_actions::{
+    DockerWorkloads, WorkloadAction, WorkloadController, WorkloadOutcome, WorkloadTarget,
+};
+use rtop_core::{ContainerIdentity, ContainerRuntime, EngineScope};
+use rtop_linux::docker::{DockerClient, Endpoint, LogStream};
+use serde_json::Value;
+
+fn docker(args: &[&str]) -> Output {
+    Command::new("docker")
+        .args(args)
+        .output()
+        .expect("the docker command")
+}
+
+/// The test's own container, removed when dropped.
+struct Disposable {
+    name: String,
+    id: String,
+}
+
+impl Disposable {
+    fn start() -> Disposable {
+        let image = std::env::var("RTOP_TEST_IMAGE").unwrap_or_else(|_| "alpine:3.24".into());
+        let name = format!("rtop-live-test-{}", std::process::id());
+        let script = "echo hello from rtop; echo oops >&2; exec sleep 300";
+        let out = docker(&[
+            "run",
+            "-d",
+            "--pull=never",
+            "--name",
+            &name,
+            "--label",
+            "rtop.test=live",
+            &image,
+            "sh",
+            "-c",
+            script,
+        ]);
+        assert!(
+            out.status.success(),
+            "docker run: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let id = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        Disposable { name, id }
+    }
+
+    /// The daemon's own word on the container's state; `None` once it is gone.
+    fn state(&self) -> Option<String> {
+        let out = docker(&["inspect", "--format", "{{.State.Status}}", &self.id]);
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    }
+}
+
+impl Drop for Disposable {
+    fn drop(&mut self) {
+        let _ = docker(&["rm", "-f", &self.name]);
+    }
+}
+
+fn eventually(what: &str, mut ok: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !ok() {
+        assert!(Instant::now() < end, "{what} never happened");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+#[ignore = "needs a Docker daemon and a local image (make test/docker)"]
+fn a_real_container_is_observed_its_log_read_and_its_lifecycle_managed() {
+    let c = Disposable::start();
+    let identity =
+        ContainerIdentity::new(ContainerRuntime::Docker, EngineScope::Local, &c.id).unwrap();
+    let endpoint =
+        Endpoint::from_docker_host(std::env::var("DOCKER_HOST").ok().as_deref()).unwrap();
+    let client = std::sync::Arc::new(DockerClient::new(endpoint));
+
+    // Observed: rtop's document has it, running, with its image and init process.
+    let out = Command::new(env!("CARGO_BIN_EXE_rtop"))
+        .args(["--stats", "--json", "--no-cluster", "--interval", "1s"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("a JSON document");
+    let entity = identity.entity_id().to_string();
+    let node = doc["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == entity.as_str());
+    let node = node.unwrap_or_else(|| panic!("{entity} not in the document"));
+    assert_eq!(
+        (node["name"].as_str(), node["state"].as_str()),
+        (Some(c.name.as_str()), Some("running"))
+    );
+    let edges = doc["edges"].as_array().unwrap();
+    assert!(
+        edges
+            .iter()
+            .any(|e| e["kind"] == "instance_of" && e["source"] == entity.as_str())
+    );
+
+    // Its log, stdout and stderr apart.
+    let mut lines = Vec::new();
+    eventually("both log lines", || {
+        lines = rtop_collectors::docker::logs::logs(client.as_ref(), &identity).unwrap();
+        lines.len() >= 2
+    });
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.stream == LogStream::Stdout && l.text == "hello from rtop"),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.stream == LogStream::Stderr && l.text == "oops"),
+        "{lines:?}"
+    );
+
+    // Managed, by its full identity, each step confirmed by the daemon itself.
+    let w = DockerWorkloads::new(client.clone(), client.clone());
+    let target = WorkloadTarget {
+        entity: identity.entity_id(),
+        container: identity.clone(),
+        name: c.name.clone(),
+    };
+    let act = |a| w.act(&target, a);
+    assert!(
+        matches!(act(WorkloadAction::Remove), WorkloadOutcome::Refused(_)),
+        "a running container is not removed"
+    );
+    for (action, state) in [
+        (WorkloadAction::Pause, "paused"),
+        (WorkloadAction::Unpause, "running"),
+        (WorkloadAction::Stop, "exited"),
+        (WorkloadAction::Start, "running"),
+        (WorkloadAction::Kill, "exited"),
+    ] {
+        assert_eq!(act(action), WorkloadOutcome::Done, "{action:?}");
+        eventually(state, || c.state().as_deref() == Some(state));
+    }
+    assert_eq!(
+        act(WorkloadAction::Stop),
+        WorkloadOutcome::Unchanged,
+        "already stopped"
+    );
+    assert_eq!(act(WorkloadAction::Remove), WorkloadOutcome::Done);
+    assert_eq!(c.state(), None, "removed");
+    assert_eq!(act(WorkloadAction::Start), WorkloadOutcome::Gone);
+}

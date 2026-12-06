@@ -62,5 +62,5 @@ implements it.
 ## WP11: verification and release
 
 - Fuzz runs of the HTTP decoder (target exists; needs nightly) and a
-  stream decoder target; PTY tests; live tests against disposable
-  containers (rootful, rootless, no daemon, denied); performance budgets.
+  stream decoder target; PTY tests; live tests on a rootless daemon and with authorization
+  denied (rootful passes: `make test/docker`); performance budgets.
