@@ -61,7 +61,9 @@ pub(super) fn sync_logs(s: &mut AppState, fx: &mut Vec<Effect>) {
         s.logs = wanted.clone().map(|container| ContainerLogs {
             container,
             lines: None,
+            filter: String::new(),
         });
+        s.location.detail.offset = LOG_END;
         fx.push(Effect::FollowLogs(wanted));
     }
 }
@@ -75,6 +77,23 @@ pub(super) fn logs_read(
     if let Some(l) = s.logs.as_mut().filter(|l| l.container == container) {
         l.lines = Some(lines);
         s.dirty = true;
+    }
+}
+
+/// A log's first shown line starts past its end, so the newest lines show
+/// (the renderer clamps it); `K` scrolls back from there, `J` forward.
+const LOG_END: usize = u32::MAX as usize;
+
+/// `:logs <text>`: shows only the inspected container's log lines that
+/// contain `text` (any case); `:logs` alone shows them all.
+pub(super) fn log_filter(s: &mut AppState, text: &str) {
+    match s.logs.as_mut() {
+        Some(l) => {
+            l.filter = text.to_lowercase();
+            s.location.detail.offset = LOG_END;
+            s.dirty = true;
+        }
+        None => s.notice("Inspect a container to search its log", true),
     }
 }
 

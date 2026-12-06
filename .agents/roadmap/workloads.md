@@ -33,8 +33,7 @@ implements it.
 
 ## WP06: logs and events, remaining
 
-- Log viewer controls: pause, search, scroll back, merged logs of a Compose
-  service's containers, copying.
+- Merged logs of a Compose service's containers; copying log lines.
 - Detect a daemon restart between event windows and record the gap.
 
 ## WP07: histories and insights, remaining

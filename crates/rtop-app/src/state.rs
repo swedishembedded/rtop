@@ -249,6 +249,8 @@ pub struct Notice {
 pub struct ContainerLogs {
     pub container: rtop_core::ContainerIdentity,
     pub lines: Option<Result<Vec<rtop_linux::docker::LogLine>, String>>,
+    /// Only lines containing this (in lower case) are shown; empty for all.
+    pub filter: String,
 }
 
 /// Process detail (level 3) for the inspected process.

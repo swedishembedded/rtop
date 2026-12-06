@@ -621,6 +621,7 @@ fn command_line(s: &mut AppState, g: &SystemGraph, line: &str, fx: &mut Vec<Effe
         "back" => run(s, g, Cmd::Back, fx),
         "forward" => run(s, g, Cmd::Forward, fx),
         "tree" => run(s, g, Cmd::Tree, fx),
+        "logs" | "grep" => log_filter(s, arg),
         "emergency" => run(s, g, Cmd::Emergency, fx),
         "pause" | "resume" => run(s, g, Cmd::Pause, fx),
         "sort" => {

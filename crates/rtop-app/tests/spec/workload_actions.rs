@@ -360,3 +360,35 @@ fn a_compose_project_or_service_acts_on_the_containers_it_holds() {
     assert_eq!((sent[0].0.len(), sent[0].1), (2, WorkloadAction::Stop));
     assert_eq!(t.notice(), Some(("Stopping 2 containers…", false)));
 }
+
+#[test]
+fn the_log_is_searched_with_a_command_that_outlives_each_refresh() {
+    use rtop_linux::docker::{LogLine, LogStream};
+    let mut t = workloads(false);
+    t.code(KeyCode::Enter);
+    let line = |text: &str| LogLine {
+        stream: LogStream::Stdout,
+        text: text.into(),
+    };
+    t.ev(Event::Logs {
+        container: api(),
+        lines: Ok(vec![line("GET /a"), line("warn: slow")]),
+    });
+    t.command("logs WARN");
+    assert_eq!(t.s.logs.as_ref().map(|l| l.filter.as_str()), Some("warn"));
+    t.ev(Event::Logs {
+        container: api(),
+        lines: Ok(vec![line("warn: again")]),
+    });
+    assert_eq!(
+        t.s.logs.as_ref().map(|l| l.filter.as_str()),
+        Some("warn"),
+        "kept across a refresh"
+    );
+    t.command("logs");
+    assert_eq!(t.s.logs.as_ref().map(|l| l.filter.as_str()), Some(""));
+    // Without an inspected container there is no log to search.
+    t.code(KeyCode::Esc);
+    t.command("logs x");
+    assert!(t.notice().unwrap().1);
+}

@@ -356,7 +356,8 @@ fn answer(request: &ReadRequest, engine: &Engine) -> Option<Value> {
 fn log(c: &Container, t: f64) -> Vec<u8> {
     let mut body = Vec::new();
     let now = t as u64;
-    for s in now.saturating_sub(30)..=now {
+    // A minute of history before the demo began, and a line a second since.
+    for s in now.saturating_sub(30)..now + 60 {
         let (stream, text) = match s % 7 {
             0 => (
                 2u8,

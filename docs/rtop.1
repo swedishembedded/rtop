@@ -58,6 +58,12 @@ Inside a Slurm job, do not start agents on the job's other nodes.
 .BI \-\-cluster\-wrapper " WORDS"
 Run the agents on other nodes through a launcher, e.g.
 \fBapptainer exec \-\-nv\fR \fIimage.sif\fR.
+.SH COMMANDS
+.TP
+.B :logs \fItext\fR
+While a container is inspected, show only its log lines containing
+\fItext\fR (any case); \fB:logs\fR alone shows them all. \fBK\fR and
+\fBJ\fR scroll the log back and forward.
 .SH KEYS
 \fB0\fR\-\fB9\fR views, \fBc\fR Slurm job nodes, \fBhjkl\fR move, \fBgg\fR/\fBG\fR first/last, \fB/\fR \fB?\fR search,
 \fBF\fR filter, \fBEnter\fR inspect, \fBEsc\fR back, \fBs\fR\fIx\fR sort, \fBx\fR terminate,

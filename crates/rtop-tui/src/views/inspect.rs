@@ -189,41 +189,62 @@ pub fn render(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
 /// marked; its text is sanitised, so it can never drive the terminal.
 fn logs(f: &mut Frame, area: Rect, c: &Ctx<'_>) {
     use rtop_linux::docker::LogStream;
-    let title = format!(
-        " Log (last {} lines, read every 2 s) ",
-        rtop_collectors::docker::logs::TAIL
-    );
+    let height = area.height.saturating_sub(2) as usize;
+    let status = |text: String, style: Style| vec![Line::from(Span::styled(text, style))];
+    let mut note = String::new();
+    let lines: Vec<Line<'static>> = match c.s.logs.as_ref().and_then(|l| l.lines.as_ref()) {
+        None => status("Reading the log…".into(), theme::dim()),
+        Some(Err(e)) => status(
+            format!("Log unavailable: {e}"),
+            Style::default().fg(theme::WARN),
+        ),
+        Some(Ok(all)) => {
+            let filter = c.s.logs.as_ref().map_or("", |l| l.filter.as_str());
+            let shown: Vec<_> = all
+                .iter()
+                .filter(|l| filter.is_empty() || l.text.to_lowercase().contains(filter))
+                .collect();
+            // The first line shown: the newest page unless scrolled back (K, J).
+            let last_page = shown.len().saturating_sub(height);
+            c.s.location.detail.max.set(last_page);
+            let first = c.s.location.detail.offset.min(last_page);
+            note = match (filter.is_empty(), first < last_page) {
+                (true, false) => String::new(),
+                (true, true) => format!("scrolled back {} lines", last_page - first),
+                (false, _) => format!("{} of {} lines with \"{filter}\"", shown.len(), all.len()),
+            };
+            if shown.is_empty() {
+                status("No line to show.".into(), theme::dim())
+            } else {
+                shown
+                    .into_iter()
+                    .skip(first)
+                    .take(height)
+                    .map(|line| {
+                        let text = rtop_core::text::sanitize(&line.text).into_owned();
+                        match line.stream {
+                            LogStream::Stderr => {
+                                Line::from(Span::styled(text, Style::default().fg(theme::WARN)))
+                            }
+                            LogStream::Stdout => Line::from(Span::raw(text)),
+                        }
+                    })
+                    .collect()
+            }
+        }
+    };
+    let title = match note.as_str() {
+        "" => format!(
+            " Log (last {} lines; K back, J forward, :logs <text> searches) ",
+            rtop_collectors::docker::logs::TAIL
+        ),
+        n => format!(" Log: {n} "),
+    };
     let inner = framed(
         f,
         area,
         panel(Line::from(Span::styled(title, theme::title())), false),
     );
-    let lines: Vec<Line<'static>> = match c.s.logs.as_ref().and_then(|l| l.lines.as_ref()) {
-        None => vec![Line::from(Span::styled("Reading the log…", theme::dim()))],
-        Some(Err(e)) => vec![Line::from(Span::styled(
-            format!("Log unavailable: {e}"),
-            Style::default().fg(theme::WARN),
-        ))],
-        Some(Ok(l)) if l.is_empty() => vec![Line::from(Span::styled(
-            "The container has written nothing yet.",
-            theme::dim(),
-        ))],
-        Some(Ok(l)) => {
-            let shown = l.len().saturating_sub(inner.height as usize);
-            l.iter()
-                .skip(shown)
-                .map(|line| {
-                    let text = rtop_core::text::sanitize(&line.text).into_owned();
-                    match line.stream {
-                        LogStream::Stderr => {
-                            Line::from(Span::styled(text, Style::default().fg(theme::WARN)))
-                        }
-                        LogStream::Stdout => Line::from(Span::raw(text)),
-                    }
-                })
-                .collect()
-        }
-    };
     f.render_widget(Paragraph::new(lines), inner);
 }
 

@@ -322,6 +322,16 @@ fn ux_an_inspected_container_shows_its_log() {
     t.send("Fname:api\rgg\r");
     t.expect("Log (last 200 lines");
     t.expect("api handled request");
+    // Searched: only the warnings stay, and the title says how many.
+    t.send(":logs WARN\r");
+    t.expect("lines with \"warn\"");
+    t.expect("warn: api slow request");
+    assert!(!t.text().contains("api handled request"), "{}", t.text());
+    // All lines again, scrolled back from the newest.
+    t.send(":logs\r");
+    t.expect("api handled request");
+    t.send("KKK");
+    t.expect("scrolled back");
     t.send(":q\r");
     assert!(t.wait_exit(Duration::from_secs(5)).is_some());
 }

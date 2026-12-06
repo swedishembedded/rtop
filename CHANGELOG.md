@@ -132,7 +132,9 @@ interfaces covered by semantic versioning are the command-line options, the
   it exits.
 - An inspected container shows its recent log: the last 200 lines of
   stdout and stderr (stderr marked), read every two seconds on a thread of
-  their own while it is inspected and never followed as a stream, decoded
+  their own while it is inspected and never followed as a stream,
+  searched with `:logs <text>` (kept across refreshes; `:logs` clears it)
+  and scrolled back with `K` and forward with `J`, decoded
   from Docker's multiplexed frames (or raw for a container with a
   terminal), each line cut at 4 KiB and sanitised. Logs stay in the session:
   they are never exported or kept.
