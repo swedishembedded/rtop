@@ -73,7 +73,11 @@ fn every_view_has_its_panels_and_its_default_sort() {
         (View::Overview, vec![Panel::Processes], SortKey::Cpu),
         (View::Processes, vec![Panel::Processes], SortKey::Cpu),
         (View::Cpu, vec![Panel::Cpus, Panel::Processes], SortKey::Cpu),
-        (View::Memory, vec![Panel::Processes], SortKey::Mem),
+        (
+            View::Memory,
+            vec![Panel::Processes, Panel::MemoryModules],
+            SortKey::Mem,
+        ),
         (
             View::Storage,
             vec![Panel::BlockDevices, Panel::Mounts],

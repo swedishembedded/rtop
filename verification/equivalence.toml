@@ -657,3 +657,19 @@ reason = "New screen: the PCI devices tab of the GPU view, taken after the basel
 [[difference]]
 observation = "shots/gpu-pci-80x24.html"
 reason = "New screen: the PCI devices tab of the GPU view, taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/memory-modules-120x36.html"
+reason = "New screen: the memory modules tab of the memory view (EDAC controllers, modules and their errors), taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/memory-modules-160x48.html"
+reason = "New screen: the memory modules tab of the memory view (EDAC controllers, modules and their errors), taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/memory-modules-50x16.html"
+reason = "New screen: the memory modules tab of the memory view (EDAC controllers, modules and their errors), taken after the baseline's screens."
+
+[[difference]]
+observation = "shots/memory-modules-80x24.html"
+reason = "New screen: the memory modules tab of the memory view (EDAC controllers, modules and their errors), taken after the baseline's screens."

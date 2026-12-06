@@ -66,7 +66,7 @@ Memory:
   per-process and per-cgroup placement).
 - Remaining meminfo and vmstat (reclaim, refaults, compaction, migration),
   buddyinfo, zoneinfo, slabinfo, KSM, huge pages, THP, zram, zswap.
-- EDAC, resctrl occupancy and bandwidth, CXL and persistent memory.
+- resctrl occupancy and bandwidth, CXL and persistent memory.
 
 Networking and fabrics:
 - RDMA: `/sys/class/infiniband` port counters (data counters count 4-byte
@@ -79,7 +79,7 @@ Networking and fabrics:
 Power, thermal, reliability:
 - Powercap limits, time windows and energy totals.
 - hwmon average power, energy, PWM, emergency and fault attributes; IIO, IPMI, Redfish, PMBus, UPS, USB-C.
-- RAS view: machine checks, EDAC, AER, GPU resets, watchdog, PSU and fan
+- RAS view: machine checks, AER, GPU resets, watchdog, PSU and fan
   failures, intrusion.
 
 Processes and scheduler:

@@ -347,3 +347,46 @@ pub fn pci_devices(g: &SystemGraph) -> Vec<Column<'_>> {
             .prio(1),
     ]
 }
+
+/// Memory controllers and their modules, with the errors they counted.
+pub fn memory_modules(g: &SystemGraph) -> Vec<Column<'_>> {
+    let errors = move |key: &'static str, bad: ratatui::style::Color| {
+        move |r: &RowId, _: usize, _: usize| match node(g, r).and_then(|n| n.f64(key)) {
+            Some(v) if v > 0.0 => (format!("{v:.0}"), Style::default().fg(bad)),
+            Some(_) => ("0".into(), theme::dim()),
+            None => ("—".into(), theme::faint()),
+        }
+    };
+    vec![
+        Column::new("CONTROLLER / MODULE", 22, move |r, depth, _| {
+            let name = node(g, r).map_or("", |n| n.label());
+            match depth {
+                0 => (
+                    name.to_owned(),
+                    Style::default().add_modifier(Modifier::BOLD),
+                ),
+                _ => (format!("└ {name}"), Style::default()),
+            }
+        })
+        .flex()
+        .sort(SortKey::Name),
+        Column::new("TYPE", 18, text(g, "memory_type")).prio(3),
+        num(g, "SIZE", 9, "memory_size_bytes", Fmt::Bytes).prio(4),
+        Column::new(
+            "CORRECTED",
+            9,
+            errors("memory_corrected_errors_total", theme::WARN),
+        )
+        .right()
+        .prio(5),
+        Column::new(
+            "LOST",
+            6,
+            errors("memory_uncorrected_errors_total", theme::BAD),
+        )
+        .right()
+        .prio(5),
+        Column::new("ECC", 7, text(g, "ecc")).prio(2),
+        Column::new("LOCATION", 16, text(g, "location")).prio(1),
+    ]
+}

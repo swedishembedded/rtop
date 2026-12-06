@@ -591,3 +591,23 @@ fn a_cooling_device_that_throttles_is_named_with_what_it_throttles() {
         )]
     );
 }
+
+#[test]
+fn memory_errors_are_named_by_the_module_that_had_them() {
+    let m = |key: &str, ce: u64, ue: u64| {
+        node(EntityKind::MemoryModule, key, key)
+            .metric("memory_corrected_errors_total", Metric::u64(ce))
+            .metric("memory_uncorrected_errors_total", Metric::u64(ue))
+    };
+    let g = graph(
+        &[],
+        vec![m("DIMM_A", 0, 2), m("DIMM_B", 7, 0), m("DIMM_C", 0, 0)],
+    );
+    assert_eq!(
+        texts(&insights(&g)),
+        [
+            (Severity::Critical, "memory module DIMM_A lost data: 2 errors ECC could not correct".to_string()),
+            (Severity::Warning, "memory module DIMM_B had 7 corrected errors; a growing count predicts a failing module".to_string()),
+        ]
+    );
+}

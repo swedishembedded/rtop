@@ -479,7 +479,20 @@ pub fn memory(f: &mut Frame, area: Rect, c: &Ctx<'_>, hits: &mut HitMap) {
             ),
         ],
     );
-    panel_table(f, r[1], c, 0, hits);
+    // Processes above; memory modules below, as a tab, where there is room.
+    if r[1].height < 14 {
+        return panel_table(f, r[1], c, 0, hits);
+    }
+    let t = resizable(
+        Axis::Vertical,
+        r[1],
+        [Constraint::Percentage(70), Constraint::Min(4)],
+        &[SplitId("memory.tables")],
+        c.s,
+        hits,
+    );
+    panel_table(f, t[0], c, 0, hits);
+    tabs::tabbed(f, t[1], c, hits);
 }
 
 /// A summary block above two tables: title, text lines, graphs.

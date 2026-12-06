@@ -249,7 +249,10 @@ pub fn project(g: &SystemGraph, t: &TableState, ctx: ProjectionContext<'_>) -> R
         Panel::Sockets => Rows::flat(sorted_nodes(g, EntityKind::Socket, t)),
         Panel::Communication => Rows::flat(sorted(g, edges(g, EdgeKind::CommunicatesWith, f), t)),
         Panel::Containers => Rows::flat(sorted_nodes(g, EntityKind::Container, t)),
-        Panel::Compose => compose(g, t),
+        Panel::Compose => grouped(g, t, EntityKind::ComposeProject, EntityKind::ComposeService),
+        Panel::MemoryModules => {
+            grouped(g, t, EntityKind::MemoryController, EntityKind::MemoryModule)
+        }
         Panel::Services => Rows::flat(sorted_nodes(g, EntityKind::Service, t)),
         Panel::Images => Rows::flat(sorted_nodes(g, EntityKind::ContainerImage, t)),
         Panel::PciDevices => Rows::flat(sorted_nodes(g, EntityKind::PciDevice, t)),
@@ -345,10 +348,11 @@ fn events(g: &SystemGraph, f: &Filter, only: Option<EventCategory>) -> Rows {
     Rows::flat(v)
 }
 
-/// Compose projects, each followed by the services it contains, both in the
-/// table's order. A filter keeps a matching project with all its services,
-/// and a matching service with its project.
-fn compose(g: &SystemGraph, t: &TableState) -> Rows {
+/// Entities of `parent` kind (Compose projects, memory controllers), each
+/// followed by the `child` entities it contains (services, modules), both in
+/// the table's order. A filter keeps a matching parent with all its
+/// children, and a matching child with its parent.
+fn grouped(g: &SystemGraph, t: &TableState, parent: EntityKind, child: EntityKind) -> Rows {
     let f = &t.filter;
     let matches = |r: &RowId| {
         r.entity()
@@ -357,11 +361,11 @@ fn compose(g: &SystemGraph, t: &TableState) -> Rows {
     };
     let all = Filter::default();
     let (mut ids, mut depth, mut kids) = (Vec::new(), Vec::new(), Vec::new());
-    for project in sorted(g, nodes(g, EntityKind::ComposeProject, &all), t) {
+    for project in sorted(g, nodes(g, parent, &all), t) {
         let services = project.entity().map_or_else(Vec::new, |id| {
             g.outgoing(id)
                 .filter(|e| e.key.kind == EdgeKind::Contains)
-                .filter(|e| e.key.target.kind() == Some(EntityKind::ComposeService))
+                .filter(|e| e.key.target.kind() == Some(child))
                 .map(|e| RowId::Node(e.key.target.clone()))
                 .collect()
         });

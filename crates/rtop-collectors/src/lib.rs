@@ -34,6 +34,7 @@ pub mod cluster;
 pub mod cpu;
 pub mod demo;
 pub mod docker;
+pub mod edac;
 pub mod filesystems;
 pub mod firewall;
 pub mod gpu;
@@ -270,6 +271,7 @@ pub fn all(env: &Env) -> Vec<Box<dyn Collector>> {
         Box::new(sensors::SensorCollector::new(env.clone())),
         Box::new(gpu::GpuCollector::new(env.clone())),
         Box::new(pci::PciCollector::new(env.clone())),
+        Box::new(edac::EdacCollector::new(env.clone())),
         Box::new(security::SecurityCollector::new(env.clone())),
         Box::new(firewall::FirewallCollector::new(env.clone())),
         Box::new(cluster::ClusterCollector::new(env.clone())),

@@ -632,6 +632,7 @@ impl DemoMachine {
         fixed::network(fs);
         fixed::platform(fs);
         fixed::pci(fs);
+        fixed::edac(fs);
     }
 
     fn write_dynamic(&self) {

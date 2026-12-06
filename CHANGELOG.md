@@ -97,6 +97,11 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- Memory controllers and their modules (an `edac` collector, every 30 s):
+  each module's label, slot, type, ECC mode and size, and the errors ECC
+  corrected and could not correct, for controllers and modules alike. The
+  memory view (`3`) lists them under the processes when there is room, and
+  insights name a module that lost data or keeps having corrected errors.
 - Thermal zones carry their trip points (critical, hot, passive), so the
   near-critical insight covers them; every cooling device is a sensor whose
   value is how hard it throttles now against the most it can, and one that

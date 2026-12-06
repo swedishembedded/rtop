@@ -111,7 +111,7 @@ impl View {
             View::Overview => &[Panel::Processes],
             View::Processes => &[Panel::Processes],
             View::Cpu => &[Panel::Cpus, Panel::Processes],
-            View::Memory => &[Panel::Processes],
+            View::Memory => &[Panel::Processes, Panel::MemoryModules],
             View::Storage => &[Panel::BlockDevices, Panel::Mounts],
             View::Network => &[Panel::Communication, Panel::Sockets, Panel::Interfaces],
             View::Containers => &[
@@ -166,6 +166,8 @@ pub enum Panel {
     GpuClients,
     /// Every PCI function, with its link and its errors.
     PciDevices,
+    /// Memory controllers, each followed by its modules, with their errors.
+    MemoryModules,
     ClusterNodes,
     Sensors,
     Batteries,
@@ -196,6 +198,7 @@ impl Panel {
             Panel::Gpus => "GPUs & accelerators",
             Panel::GpuClients => "Accelerator processes",
             Panel::PciDevices => "PCI devices",
+            Panel::MemoryModules => "Memory modules",
             Panel::ClusterNodes => "Slurm job nodes",
             Panel::Sensors => "Sensors",
             Panel::Batteries => "Power",
@@ -228,6 +231,7 @@ impl Panel {
             | Panel::Events
             | Panel::WorkloadEvents
             | Panel::PciDevices
+            | Panel::MemoryModules
             | Panel::Collectors
             | Panel::Relations => &[Name],
         }

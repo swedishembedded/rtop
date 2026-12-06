@@ -9,6 +9,22 @@ use rtop_core::{EntityKind, Severity, SystemGraph};
 use super::{Insight, push};
 
 pub(super) fn insights(g: &SystemGraph, out: &mut Vec<Insight>) {
+    for m in g.nodes_of(EntityKind::MemoryModule) {
+        let at = |k| m.f64(k).filter(|v| *v > 0.0);
+        if let Some(n) = at("memory_uncorrected_errors_total") {
+            let text = format!(
+                "memory module {} lost data: {n:.0} errors ECC could not correct",
+                m.label()
+            );
+            push(out, Severity::Critical, text, Some(m.id.clone()));
+        } else if let Some(n) = at("memory_corrected_errors_total") {
+            let text = format!(
+                "memory module {} had {n:.0} corrected errors; a growing count predicts a failing module",
+                m.label()
+            );
+            push(out, Severity::Warning, text, Some(m.id.clone()));
+        }
+    }
     // A cooling device above 0 is throttling what it cools, named by what it
     // is observed on when the kernel says (a PCIe link), else by its type.
     for c in g

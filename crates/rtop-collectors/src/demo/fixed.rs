@@ -349,3 +349,33 @@ pub(super) fn pci(fs: &MemoryKernelFs) {
         "RxErr 2\nTOTAL_ERR_COR 2\n",
     );
 }
+
+/// Two memory controllers with two modules each; one module has corrected
+/// errors, as a module about to fail does.
+pub(super) fn edac(fs: &MemoryKernelFs) {
+    for mc in 0..2 {
+        let dir = format!("/sys/devices/system/edac/mc/mc{mc}");
+        fs.file(&format!("{dir}/mc_name"), format!("Demo SoC MC#{mc}\n"));
+        fs.file(&format!("{dir}/size_mb"), "16384\n");
+        fs.file(&format!("{dir}/ue_count"), "0\n");
+        fs.file(
+            &format!("{dir}/ce_count"),
+            if mc == 1 { "3\n" } else { "0\n" },
+        );
+        for d in 0..2 {
+            let dimm = format!("{dir}/dimm{d}");
+            let ce = if mc == 1 && d == 0 { "3" } else { "0" };
+            for (f, v) in [
+                ("dimm_label", format!("MC#{mc}_DIMM#{d}")),
+                ("dimm_location", format!("channel {d} slot 0 ")),
+                ("dimm_mem_type", "DDR5".to_owned()),
+                ("dimm_edac_mode", "SECDED".to_owned()),
+                ("size", "8192".to_owned()),
+                ("dimm_ce_count", ce.to_owned()),
+                ("dimm_ue_count", "0".to_owned()),
+            ] {
+                fs.file(&format!("{dimm}/{f}"), format!("{v}\n"));
+            }
+        }
+    }
+}

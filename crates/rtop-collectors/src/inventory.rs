@@ -10,7 +10,7 @@ use rtop_linux::fs::KernelFs;
 
 /// Class and bus directories whose entries are resources rtop does not
 /// measure. An interface leaves this list when a collector reads it.
-const UNCOLLECTED: [&str; 13] = [
+const UNCOLLECTED: [&str; 12] = [
     "/sys/class/infiniband",
     "/sys/class/fpga_manager",
     "/sys/class/fpga_region",
@@ -21,7 +21,6 @@ const UNCOLLECTED: [&str; 13] = [
     "/sys/class/video4linux",
     "/sys/class/dma",
     "/sys/class/uio",
-    "/sys/devices/system/edac/mc",
     "/sys/class/watchdog",
     "/sys/bus/iio/devices",
 ];

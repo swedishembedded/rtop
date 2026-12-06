@@ -55,27 +55,27 @@ panics = 6
 unsafe_blocks = 0
 
 [totals.rtop-app]
-lines = 3509
-decisions = 177
-conditions = 240
-cyclomatic = 788
-cognitive = 450
+lines = 3531
+decisions = 179
+conditions = 242
+cyclomatic = 793
+cognitive = 454
 duplicate_tokens = 346
 panics = 22
 unsafe_blocks = 0
 
 [totals.rtop-collectors]
-lines = 10570
-decisions = 407
-conditions = 492
-cyclomatic = 1477
-cognitive = 1186
+lines = 10704
+decisions = 413
+conditions = 500
+cyclomatic = 1497
+cognitive = 1215
 duplicate_tokens = 873
 panics = 101
 unsafe_blocks = 0
 
 [totals.rtop-core]
-lines = 1771
+lines = 1773
 decisions = 48
 conditions = 59
 cyclomatic = 346
@@ -115,13 +115,13 @@ panics = 1
 unsafe_blocks = 0
 
 [totals.rtop-tui]
-lines = 6139
-decisions = 231
-conditions = 279
-cyclomatic = 866
-cognitive = 688
-duplicate_tokens = 2761
-panics = 112
+lines = 6194
+decisions = 233
+conditions = 281
+cyclomatic = 874
+cognitive = 694
+duplicate_tokens = 2945
+panics = 116
 unsafe_blocks = 2
 
 [totals.xtask]
@@ -153,6 +153,15 @@ conditions = 5
 params = 2
 
 [[allow.function]]
+id = "rtop_app::insight::hardware::insights"
+cyclomatic = 14
+cognitive = 17
+nesting = 3
+statements = 21
+conditions = 3
+params = 2
+
+[[allow.function]]
 id = "rtop_app::insight::insights"
 cyclomatic = 32
 cognitive = 30
@@ -172,10 +181,10 @@ params = 1
 
 [[allow.function]]
 id = "rtop_app::project::project"
-cyclomatic = 31
+cyclomatic = 32
 cognitive = 11
 nesting = 5
-statements = 19
+statements = 20
 conditions = 2
 params = 3
 
@@ -244,7 +253,7 @@ params = 4
 
 [[allow.function]]
 id = "rtop_app::view::Panel::title"
-cyclomatic = 24
+cyclomatic = 25
 cognitive = 1
 nesting = 1
 statements = 1
@@ -523,7 +532,7 @@ params = 2
 
 [[allow.function]]
 id = "rtop_tui::views::columns::for_panel"
-cyclomatic = 22
+cyclomatic = 23
 cognitive = 1
 nesting = 1
 statements = 1

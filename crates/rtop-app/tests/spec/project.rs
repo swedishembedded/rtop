@@ -806,3 +806,24 @@ fn the_workload_events_tab_lists_only_workload_events_newest_first() {
     let t = table(Panel::WorkloadEvents, SortKey::Name, false, "unhealthy");
     assert_eq!(rows_of(&g, &t), [RowId::Seq(2)]);
 }
+
+#[test]
+fn memory_lists_each_controller_followed_by_its_modules() {
+    let mc = |k: &str| EntityId::new(EntityKind::MemoryController, k);
+    let dimm = |k: &str| EntityId::new(EntityKind::MemoryModule, k);
+    let mut g = graph(vec![
+        node(EntityKind::MemoryController, "mc0", "MC#0"),
+        node(EntityKind::MemoryController, "mc1", "MC#1"),
+        node(EntityKind::MemoryModule, "mc0/dimm0", "DIMM A"),
+        node(EntityKind::MemoryModule, "mc1/dimm0", "DIMM B"),
+    ]);
+    patched(&mut g, 2, |patch| {
+        patch.edge(edge(EdgeKind::Contains, mc("mc0"), dimm("mc0/dimm0")));
+        patch.edge(edge(EdgeKind::Contains, mc("mc1"), dimm("mc1/dimm0")));
+    });
+    let t = table(Panel::MemoryModules, SortKey::Name, false, "");
+    assert_eq!(
+        rows_of(&g, &t),
+        [mc("mc0"), dimm("mc0/dimm0"), mc("mc1"), dimm("mc1/dimm0")].map(RowId::Node)
+    );
+}
