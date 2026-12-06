@@ -44,12 +44,12 @@ implements it.
   restarting, near memory limit, throttled, OOM, unhealthy, unreferenced
   image, volume on a nearly full filesystem, daemon inaccessible.
 
-## WP08: management (opt-in)
+## WP08: management, remaining
 
-- `--manage-containers` enables, `--read-only` overrides; start, stop,
-  restart, pause, unpause, kill, remove stopped; full-identity targets with
-  engine and start-time preflight; separate action thread; confirmations;
-  requested/accepted/observed outcomes. AGENTS.md security rule revised.
+- Report the observed result after the daemon's answer (requested,
+  accepted, running, healthy) instead of the daemon's answer alone.
+- The demo machine's containers respond to actions (with WP11's stateful
+  demo daemon); they are refused today.
 
 ## WP09: exec and maintenance
 

@@ -7,7 +7,8 @@
 //! One thread owns the application state and the graph. Everything slow or
 //! blocking happens elsewhere: collectors on runtime workers, deep
 //! inspection on an inspector thread, process signals on an action thread,
-//! terminal output on a writer thread. The loop drains keyboard input before
+//! container actions on a thread of their own (a slow daemon never delays a
+//! signal), terminal output on a writer thread. The loop drains keyboard input before
 //! telemetry and executes the effects of a key (e.g. a SIGKILL request)
 //! before it renders anything.
 
@@ -16,7 +17,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, bounded, select};
-use rtop_actions::{Outcome, ProcessController};
+use rtop_actions::{
+    Outcome, ProcessController, WorkloadAction, WorkloadController, WorkloadOutcome, WorkloadTarget,
+};
 use rtop_app::state::Target;
 use rtop_app::{AppState, Effect, Event, reduce};
 use rtop_collectors::Subscriptions;
@@ -34,6 +37,9 @@ pub struct Session {
     pub clock_ticks: u64,
     pub controller: Box<dyn ProcessController>,
     pub actions_enabled: bool,
+    /// Container actions, and whether the operator asked for them.
+    pub workloads: Box<dyn WorkloadController>,
+    pub manage_containers: bool,
     pub mouse: bool,
     /// Simulated machine to advance in real time (demo mode).
     pub tick: Option<Box<dyn Fn() + Send>>,
@@ -42,6 +48,29 @@ pub struct Session {
 type ActionRequest = (Vec<Target>, i32, &'static str);
 type ActionResult = (Target, &'static str, Outcome);
 type DetailResult = Result<Box<ProcessDetail>, (ProcessIdentity, String)>;
+type WorkloadRequest = (Vec<WorkloadTarget>, WorkloadAction);
+type WorkloadResult = (WorkloadTarget, WorkloadAction, WorkloadOutcome);
+
+/// Carries out container actions one at a time on a thread of their own.
+fn spawn_workloads(
+    controller: Box<dyn WorkloadController>,
+) -> (Sender<WorkloadRequest>, Receiver<WorkloadResult>) {
+    let (tx, rx) = bounded::<WorkloadRequest>(16);
+    let (done_tx, done_rx) = bounded::<WorkloadResult>(64);
+    let _ = std::thread::Builder::new()
+        .name("rtop-workloads".into())
+        .spawn(move || {
+            for (targets, action) in rx {
+                for t in targets {
+                    let outcome = controller.act(&t, action);
+                    if done_tx.send((t, action, outcome)).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+    (tx, done_rx)
+}
 
 fn spawn_actions(
     controller: Box<dyn ProcessController>,
@@ -141,6 +170,7 @@ fn sleep_for(deadline: Duration, waiting: bool, since_frame: Duration) -> Durati
 struct Inbox {
     input: Receiver<Input>,
     actions: Receiver<ActionResult>,
+    workloads: Receiver<WorkloadResult>,
     details: Receiver<DetailResult>,
     signals: Receiver<i32>,
     /// The demo machine advanced; the next sample shows it.
@@ -159,6 +189,7 @@ struct Loop {
     mouse: MouseTracker,
     effects: Vec<Effect>,
     actions: Sender<ActionRequest>,
+    workloads: Sender<WorkloadRequest>,
     inspect: Sender<ProcessIdentity>,
     subscriptions: Arc<Subscriptions>,
     last_frame: Instant,
@@ -235,6 +266,10 @@ impl Loop {
                 self.urgent = true;
                 events.push(Event::ActionDone { target, signal_name, outcome });
             },
+            recv(inbox.workloads) -> r => if let Ok((target, action, outcome)) = r {
+                self.urgent = true;
+                events.push(Event::WorkloadDone { target, action, outcome });
+            },
             recv(inbox.details) -> d => if let Ok(d) = d {
                 events.push(Event::Detail(d));
             },
@@ -289,6 +324,14 @@ impl Loop {
                     );
                 }
             }
+            Effect::Workload { targets, action } => {
+                if self.workloads.try_send((targets, action)).is_err() {
+                    self.state.notice(
+                        "Too many pending container actions; wait for earlier ones to finish",
+                        true,
+                    );
+                }
+            }
             Effect::Inspect(Some(id)) => {
                 let _ = self.inspect.try_send(id);
             }
@@ -337,6 +380,7 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
     let clock: Arc<dyn Clock> = Arc::new(MonotonicClock::new());
     let rt = Runtime::start(std::mem::take(&mut session.collectors), clock.clone());
     let (actions, action_rx) = spawn_actions(session.controller);
+    let (workloads, workload_rx) = spawn_workloads(session.workloads);
     let (inspect, details) = spawn_inspector(session.fs.clone(), session.clock_ticks);
     let signals = spawn_signals();
     let stop = Arc::new(AtomicBool::new(false));
@@ -345,6 +389,7 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
         signals,
         input: spawn_input(stop.clone()),
         actions: action_rx,
+        workloads: workload_rx,
         details,
         ticks: match session.tick.take() {
             Some(tick) => spawn_ticks(tick, stop.clone()),
@@ -353,7 +398,10 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
     };
     let (width, height) = term.size();
     let mut l = Loop {
-        state: AppState::new(session.actions_enabled),
+        state: AppState {
+            manage_containers: session.manage_containers,
+            ..AppState::new(session.actions_enabled)
+        },
         graph: SystemGraph::default(),
         rt,
         term,
@@ -362,6 +410,7 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
         mouse: MouseTracker::default(),
         effects: Vec::new(),
         actions,
+        workloads,
         inspect,
         subscriptions: session.subscriptions,
         last_frame: Instant::now() - FRAME,

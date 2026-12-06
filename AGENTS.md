@@ -14,6 +14,7 @@ locations, not status.
 - Never commit or print secrets, keys, tokens, customer data, dumps or logs; a secret found in a diff, output or history is reported, never repeated.
 - Kernel data is untrusted: process names, command lines, paths and log lines go through `rtop_core::text::sanitize` before display or export.
 - rtop observes; it never changes firewall, audit, logging, sysctl or container configuration, never invokes sudo, never uses real-time scheduling and never touches the Docker socket's permissions.
+- The one exception is a container's lifecycle (start, stop, restart, pause, unpause, kill, remove a stopped one): only with `--manage-containers`, never with `--read-only`, by full identity re-checked before acting, confirmed when it interrupts a workload, sent once (`crates/rtop-actions/src/workload.rs`). No other container, image, volume or network change without the same review.
 - Process actions target `ProcessIdentity` (PID + start time) through a verified pidfd (`crates/rtop-actions`); never signal a bare PID.
 - Nothing committed may describe a real machine: fixtures, screenshots and examples come from the invented demo machine (`crates/rtop-collectors/src/demo.rs`). `make check/privacy` enforces it.
 - Tests signal only child processes they started.

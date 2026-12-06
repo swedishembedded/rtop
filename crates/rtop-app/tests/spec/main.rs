@@ -20,3 +20,4 @@ mod mouse;
 mod navigation;
 mod project;
 mod support;
+mod workload_actions;

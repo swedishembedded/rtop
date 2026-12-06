@@ -174,6 +174,8 @@ pub enum MenuAction {
     SignalMenu,
     Yank,
     ShowRelations,
+    /// A container action.
+    Workload(rtop_actions::WorkloadAction),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -195,8 +197,14 @@ pub enum Modal {
         signal: i32,
         signal_name: &'static str,
     },
+    /// Confirm a container action.
+    ConfirmWorkload {
+        targets: Vec<rtop_actions::WorkloadTarget>,
+        action: rtop_actions::WorkloadAction,
+    },
     Context {
         targets: Vec<Target>,
+        containers: Vec<rtop_actions::WorkloadTarget>,
         title: String,
         items: Vec<MenuItem>,
         cursor: usize,
@@ -254,6 +262,9 @@ pub struct AppState {
     pub interval_scale: f64,
     /// Whether process actions are possible (live system with pidfd).
     pub actions_enabled: bool,
+    /// Whether container actions are possible: only when asked for with
+    /// `--manage-containers`, never with `--read-only`. Off by default.
+    pub manage_containers: bool,
     pub quit: bool,
     pub dirty: bool,
     pub width: u16,
@@ -297,6 +308,7 @@ impl AppState {
             paused: false,
             interval_scale: 1.0,
             actions_enabled,
+            manage_containers: false,
             quit: false,
             dirty: true,
             width: 120,

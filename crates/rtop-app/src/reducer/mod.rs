@@ -6,13 +6,17 @@
 
 mod act;
 mod mouse;
+mod workload;
 
 pub use act::filtered_signals;
 use act::*;
 use mouse::mouse;
+use workload::*;
 
-use rtop_actions::Outcome;
-use rtop_collectors::inspect::ProcessDetail;
+mod events;
+pub use events::{Effect, Event};
+
+use rtop_actions::WorkloadAction;
 use rtop_core::{EdgeKind, EntityId, EntityKind, ProcessIdentity, SystemGraph, Timestamp};
 
 use crate::filter::Filter;
@@ -23,52 +27,6 @@ use crate::state::{
     AppState, Detail, Location, MenuAction, MenuItem, Modal, Mode, SECTIONS, Target,
 };
 use crate::view::{Panel, RowId, SortKey, View};
-
-#[derive(Debug, Clone)]
-pub enum Event {
-    Key(Key),
-    Mouse(MouseAction),
-    Resize {
-        width: u16,
-        height: u16,
-    },
-    /// The graph changed (patches applied by the owner).
-    GraphChanged,
-    /// Periodic wake-up (expiring notices).
-    Tick,
-    ActionDone {
-        target: Target,
-        signal_name: &'static str,
-        outcome: Outcome,
-    },
-    Detail(Result<Box<ProcessDetail>, (ProcessIdentity, String)>),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Effect {
-    /// Deliver `signal` to each target, validating identity first.
-    Signal {
-        targets: Vec<Target>,
-        signal: i32,
-        signal_name: &'static str,
-    },
-    /// Start (or stop with `None`) deep inspection of a process.
-    Inspect(Option<ProcessIdentity>),
-    /// Expensive collection the current view needs.
-    Subscribe {
-        process_io: bool,
-        socket_owners: bool,
-        gpu_clients: bool,
-    },
-    Emergency(bool),
-    Pause(bool),
-    IntervalScale(f64),
-    /// Put text on the clipboard (OSC 52).
-    Copy(String),
-    /// Stop rtop with SIGTSTP (Ctrl+Z).
-    SuspendSelf,
-    Quit,
-}
 
 /// Applies one event. `now` is when it happened.
 pub fn reduce(s: &mut AppState, g: &SystemGraph, ev: Event, now: Timestamp, fx: &mut Vec<Effect>) {
@@ -120,6 +78,11 @@ pub fn reduce(s: &mut AppState, g: &SystemGraph, ev: Event, now: Timestamp, fx: 
             );
             s.notice(text, !outcome.is_success());
         }
+        Event::WorkloadDone {
+            target,
+            action,
+            outcome,
+        } => done(s, &target, action, &outcome),
         Event::Detail(r) => {
             let current = current_process(s);
             match r {
@@ -568,10 +531,10 @@ pub fn run(s: &mut AppState, g: &SystemGraph, cmd: Cmd, fx: &mut Vec<Effect>) {
             refresh(s, g);
         }
         Cmd::SortMenu => s.modal = Some(Modal::SortMenu { cursor: 0 }),
-        Cmd::Terminate => request(s, targets(s, g), "SIGTERM", true, fx),
-        Cmd::ForceKill => request(s, targets(s, g), "SIGKILL", false, fx),
-        Cmd::Suspend => request(s, targets(s, g), "SIGSTOP", false, fx),
-        Cmd::Resume => request(s, targets(s, g), "SIGCONT", false, fx),
+        Cmd::Terminate => act(s, g, "SIGTERM", WorkloadAction::Stop, fx),
+        Cmd::ForceKill => act(s, g, "SIGKILL", WorkloadAction::Kill, fx),
+        Cmd::Suspend => act(s, g, "SIGSTOP", WorkloadAction::Pause, fx),
+        Cmd::Resume => act(s, g, "SIGCONT", WorkloadAction::Unpause, fx),
         Cmd::SignalMenu => {
             let t = targets(s, g);
             if t.is_empty() {
@@ -873,8 +836,8 @@ fn modal_key(s: &mut AppState, g: &SystemGraph, modal: Modal, k: Key, fx: &mut V
     // Choosing an entry: the cursor's on Enter; y and n are the confirm
     // dialog's two buttons.
     let entry = match (&modal, k.code) {
-        (Modal::Confirm { .. }, Char('y' | 'Y') | Enter) => Some(0),
-        (Modal::Confirm { .. }, Char('n' | 'q') | Esc) => Some(1),
+        (Modal::Confirm { .. } | Modal::ConfirmWorkload { .. }, Char('y' | 'Y') | Enter) => Some(0),
+        (Modal::Confirm { .. } | Modal::ConfirmWorkload { .. }, Char('n' | 'q') | Esc) => Some(1),
         (
             Modal::Signals { cursor, .. }
             | Modal::Context { cursor, .. }
@@ -947,12 +910,19 @@ pub(super) fn activate(
             signal_name,
         } if i == 0 => send(s, targets, signal, signal_name, fx),
         Modal::Confirm { signal_name, .. } => cancelled(s, signal_name),
+        Modal::ConfirmWorkload { targets, action } if i == 0 => {
+            send_workload(s, targets, action, fx)
+        }
+        Modal::ConfirmWorkload { action, .. } => cancelled(s, action.verb()),
         Modal::Signals { targets, query, .. } if i < filtered_signals(&query).len() => {
             choose(s, targets, filtered_signals(&query)[i], fx)
         }
-        Modal::Context { targets, items, .. } if i < items.len() => {
-            run_menu(s, g, items[i].action.clone(), targets, fx)
-        }
+        Modal::Context {
+            targets,
+            containers,
+            items,
+            ..
+        } if i < items.len() => run_menu(s, g, items[i].action.clone(), (targets, containers), fx),
         Modal::SortMenu { .. } if i < sort_keys.len() => {
             sort(s, g, sort_keys[i], true);
         }

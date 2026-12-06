@@ -172,7 +172,10 @@ pub(super) fn context_menu(s: &mut AppState, g: &SystemGraph, x: u16, y: u16) {
             action: MenuAction::Yank,
         },
     ];
-    if !t.is_empty() {
+    let containers = container_targets(s, g);
+    if !containers.is_empty() {
+        items.extend(menu_items());
+    } else if !t.is_empty() {
         items.extend([
             MenuItem {
                 label: "Suspend (SIGSTOP)".into(),
@@ -203,6 +206,7 @@ pub(super) fn context_menu(s: &mut AppState, g: &SystemGraph, x: u16, y: u16) {
     }
     s.modal = Some(Modal::Context {
         targets: t,
+        containers,
         title,
         items,
         cursor: 0,
@@ -226,7 +230,7 @@ pub(super) fn run_menu(
     s: &mut AppState,
     g: &SystemGraph,
     action: MenuAction,
-    targets: Vec<Target>,
+    (targets, containers): (Vec<Target>, Vec<rtop_actions::WorkloadTarget>),
     fx: &mut Vec<Effect>,
 ) {
     s.modal = None;
@@ -241,6 +245,7 @@ pub(super) fn run_menu(
             })
         }
         MenuAction::Signal(name) => request(s, targets, name, name == "SIGTERM", fx),
+        MenuAction::Workload(action) => request_workload(s, containers, action, fx),
     }
 }
 

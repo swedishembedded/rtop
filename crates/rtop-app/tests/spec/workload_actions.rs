@@ -1,0 +1,191 @@
+// Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+// Swedish Embedded AB implements solutions for managing containerised
+// workloads safely from operator tools for its clients. If your team needs
+// expertise in container lifecycle management then you can procure our
+// services by sending an email to info@swedishembedded.com.
+
+//! Container actions: opt-in, captured by full identity, confirmed when they
+//! interrupt a workload, and the same keys as for processes.
+
+use crate::support::{Session, busy};
+use rtop_actions::{WorkloadAction, WorkloadOutcome, WorkloadTarget};
+use rtop_app::state::{MenuAction, Modal};
+use rtop_app::{Effect, Event, KeyCode, Panel, View};
+use rtop_core::{ContainerIdentity, ContainerRuntime, EngineScope, EntityKind, NodeUpdate};
+
+const ID: &str = "4c1d9e8f2a7b3c6d5e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d";
+
+fn api() -> ContainerIdentity {
+    ContainerIdentity::new(ContainerRuntime::Docker, EngineScope::Local, ID).unwrap()
+}
+
+/// View 6 with one container, `api`, under the cursor.
+fn workloads(managed: bool) -> Session {
+    let mut t = Session::new();
+    t.s.manage_containers = managed;
+    t.patch(|p| {
+        p.node(
+            NodeUpdate::new(EntityKind::Container, api().entity_id())
+                .text("name", "api")
+                .attr("state", "running"),
+        );
+        p.node(busy(11, "alpha", 30.0));
+    });
+    t.keys("6gg");
+    t
+}
+
+fn sent(t: &mut Session) -> Vec<(Vec<String>, WorkloadAction)> {
+    t.take_fx()
+        .into_iter()
+        .filter_map(|e| match e {
+            Effect::Workload { targets, action } => {
+                Some((targets.into_iter().map(|x| x.name).collect(), action))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn confirming(t: &Session) -> Option<(Vec<String>, WorkloadAction)> {
+    match &t.s.modal {
+        Some(Modal::ConfirmWorkload { targets, action }) => {
+            Some((targets.iter().map(|x| x.name.clone()).collect(), *action))
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn container_management_is_off_unless_asked_for() {
+    let mut t = workloads(false);
+    t.keys("x");
+    assert_eq!((t.s.modal.is_none(), sent(&mut t)), (true, vec![]));
+    let (text, error) = t.notice().unwrap();
+    assert!(error && text.contains("--manage-containers"), "{text}");
+}
+
+#[test]
+fn the_process_keys_act_on_a_selected_container() {
+    let mut t = workloads(true);
+    // Stop and kill interrupt the workload: confirmed first.
+    for (keys, action) in [("x", WorkloadAction::Stop), ("X", WorkloadAction::Kill)] {
+        t.keys(keys);
+        assert_eq!(confirming(&t), Some((vec!["api".into()], action)), "{keys}");
+        t.code(KeyCode::Esc);
+        assert_eq!(sent(&mut t), vec![], "{keys} cancelled");
+    }
+    t.keys("x");
+    t.code(KeyCode::Enter);
+    assert_eq!(
+        sent(&mut t),
+        vec![(vec!["api".into()], WorkloadAction::Stop)]
+    );
+    assert_eq!(t.notice(), Some(("Stopping api…", false)));
+    // Pause and unpause change nothing lasting: at once.
+    t.keys("gp");
+    assert_eq!(
+        sent(&mut t),
+        vec![(vec!["api".into()], WorkloadAction::Pause)]
+    );
+    t.keys("gr");
+    assert_eq!(
+        sent(&mut t),
+        vec![(vec!["api".into()], WorkloadAction::Unpause)]
+    );
+    // The target is the full identity captured when it was chosen.
+    t.keys("gp");
+    let fx = t.take_fx();
+    let Some(Effect::Workload { targets, .. }) =
+        fx.iter().find(|e| matches!(e, Effect::Workload { .. }))
+    else {
+        panic!("no effect in {fx:?}");
+    };
+    assert_eq!(targets[0].container, api());
+    // A process row still gets signals.
+    t.keys("1gg");
+    t.keys("x");
+    assert!(matches!(t.s.modal, Some(Modal::Confirm { .. })));
+}
+
+#[test]
+fn the_context_menu_of_a_container_offers_every_action() {
+    let mut t = workloads(true);
+    t.keys("m");
+    let Some(Modal::Context { items, .. }) = &t.s.modal else {
+        panic!("no menu");
+    };
+    let offered: Vec<WorkloadAction> = items
+        .iter()
+        .filter_map(|i| match i.action {
+            MenuAction::Workload(a) => Some(a),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(offered, WorkloadAction::ALL);
+    let remove = items
+        .iter()
+        .position(|i| i.action == MenuAction::Workload(WorkloadAction::Remove));
+    for _ in 0..remove.unwrap() {
+        t.keys("j");
+    }
+    t.code(KeyCode::Enter);
+    assert_eq!(
+        confirming(&t),
+        Some((vec!["api".into()], WorkloadAction::Remove))
+    );
+    // Start is not confirmed.
+    t.code(KeyCode::Esc);
+    t.keys("m");
+    let start = match &t.s.modal {
+        Some(Modal::Context { items, .. }) => items
+            .iter()
+            .position(|i| i.action == MenuAction::Workload(WorkloadAction::Start)),
+        _ => None,
+    };
+    for _ in 0..start.unwrap() {
+        t.keys("j");
+    }
+    t.code(KeyCode::Enter);
+    assert_eq!(
+        sent(&mut t),
+        vec![(vec!["api".into()], WorkloadAction::Start)]
+    );
+}
+
+#[test]
+fn an_outcome_is_announced_with_its_container() {
+    let mut t = workloads(true);
+    let target = WorkloadTarget {
+        entity: api().entity_id(),
+        container: api(),
+        name: "api".into(),
+    };
+    t.ev(Event::WorkloadDone {
+        target: target.clone(),
+        action: WorkloadAction::Restart,
+        outcome: WorkloadOutcome::Done,
+    });
+    assert_eq!(
+        t.notice(),
+        Some(("restart api (4c1d9e8f2a7b): done", false))
+    );
+    t.ev(Event::WorkloadDone {
+        target,
+        action: WorkloadAction::Remove,
+        outcome: WorkloadOutcome::Refused("the container is running".into()),
+    });
+    let (text, error) = t.notice().unwrap();
+    assert!(
+        error && text.ends_with("not sent: the container is running"),
+        "{text}"
+    );
+    // Still in the workload view, on the containers.
+    assert_eq!(
+        (t.s.location.view, t.s.location.table().panel),
+        (View::Containers, Panel::Containers)
+    );
+}

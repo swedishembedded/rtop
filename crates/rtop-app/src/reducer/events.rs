@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+//
+// SPDX-License-Identifier: Apache-2.0
+
+//! What the reducer takes in and what it asks the event loop to do.
+
+use rtop_actions::{Outcome, WorkloadAction};
+use rtop_collectors::inspect::ProcessDetail;
+use rtop_core::ProcessIdentity;
+
+use crate::input::{Key, MouseAction};
+use crate::state::Target;
+
+#[derive(Debug, Clone)]
+pub enum Event {
+    Key(Key),
+    Mouse(MouseAction),
+    Resize {
+        width: u16,
+        height: u16,
+    },
+    /// The graph changed (patches applied by the owner).
+    GraphChanged,
+    /// Periodic wake-up (expiring notices).
+    Tick,
+    ActionDone {
+        target: Target,
+        signal_name: &'static str,
+        outcome: Outcome,
+    },
+    Detail(Result<Box<ProcessDetail>, (ProcessIdentity, String)>),
+    WorkloadDone {
+        target: rtop_actions::WorkloadTarget,
+        action: WorkloadAction,
+        outcome: rtop_actions::WorkloadOutcome,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    /// Deliver `signal` to each target, validating identity first.
+    Signal {
+        targets: Vec<Target>,
+        signal: i32,
+        signal_name: &'static str,
+    },
+    /// Carry out `action` on each container, checking its identity first.
+    Workload {
+        targets: Vec<rtop_actions::WorkloadTarget>,
+        action: WorkloadAction,
+    },
+    /// Start (or stop with `None`) deep inspection of a process.
+    Inspect(Option<ProcessIdentity>),
+    /// Expensive collection the current view needs.
+    Subscribe {
+        process_io: bool,
+        socket_owners: bool,
+        gpu_clients: bool,
+    },
+    Emergency(bool),
+    Pause(bool),
+    IntervalScale(f64),
+    /// Put text on the clipboard (OSC 52).
+    Copy(String),
+    /// Stop rtop with SIGTSTP (Ctrl+Z).
+    SuspendSelf,
+    Quit,
+}

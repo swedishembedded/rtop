@@ -347,3 +347,26 @@ fn capabilities_say_what_each_resource_measures_and_why_not() {
     assert_eq!(doc["unimplemented"][0]["entries"][0], "demo_ib0");
     assert!(doc["collectors"]["gpu"]["status"].is_string());
 }
+
+#[test]
+fn container_management_is_asked_for_only_where_something_could_act() {
+    let help = rtop().arg("--help").output().unwrap();
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--manage-containers"));
+    for other in [
+        ["--stats"].as_slice(),
+        &["--capabilities"],
+        &["--sysroot", "/"],
+    ] {
+        let out = rtop()
+            .arg("--manage-containers")
+            .args(other)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{other:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("cannot be used with"),
+            "{other:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

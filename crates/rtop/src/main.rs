@@ -53,9 +53,14 @@ struct Cli {
     /// Do not capture the mouse (keyboard only; lets the terminal select text).
     #[arg(long)]
     no_mouse: bool,
-    /// Monitoring only: disable every process action.
+    /// Monitoring only: disable every process and container action
+    /// (overrides --manage-containers).
     #[arg(long)]
     read_only: bool,
+    /// Allow starting, stopping, restarting, pausing, killing and removing
+    /// this host's Docker containers from the interface (off by default).
+    #[arg(long, conflicts_with_all = ["stats", "capabilities", "sysroot", "agent"])]
+    manage_containers: bool,
     /// Inside a Slurm job, do not start agents on the job's other nodes.
     #[arg(long)]
     no_cluster: bool,
@@ -166,6 +171,8 @@ fn interactive(cli: &Cli) -> ExitCode {
         },
         controller,
         actions_enabled: enabled,
+        workloads: workloads(cli, t.demo.is_some()),
+        manage_containers: cli.manage_containers && !cli.read_only,
         mouse: !cli.no_mouse,
         tick,
     };
@@ -175,6 +182,27 @@ fn interactive(cli: &Cli) -> ExitCode {
             eprintln!("rtop: terminal error: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Who carries out container actions: nobody unless asked for with
+/// --manage-containers on the live system; the daemon DOCKER_HOST names.
+fn workloads(cli: &Cli, demo: bool) -> Box<dyn rtop_actions::WorkloadController> {
+    use rtop_actions::{DisabledWorkloads, DockerWorkloads};
+    use rtop_linux::docker::{DockerClient, Endpoint};
+    let refuse = |why: &str| Box::new(DisabledWorkloads(why.into())) as Box<_>;
+    if !cli.manage_containers || cli.read_only {
+        return refuse("container management is off (start rtop with --manage-containers)");
+    }
+    if demo {
+        return refuse("the demo machine's containers are not real");
+    }
+    match Endpoint::from_docker_host(std::env::var("DOCKER_HOST").ok().as_deref()) {
+        Ok(e) => {
+            let client = Arc::new(DockerClient::new(e));
+            Box::new(DockerWorkloads::new(client.clone(), client))
+        }
+        Err(why) => refuse(&why),
     }
 }
 

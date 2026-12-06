@@ -19,6 +19,9 @@ pub(super) fn mouse(s: &mut AppState, g: &SystemGraph, m: MouseAction, fx: &mut 
                 })
             }
             (Modal::Confirm { signal_name, .. }, MouseAction::Dismiss) => cancelled(s, signal_name),
+            (Modal::ConfirmWorkload { action, .. }, MouseAction::Dismiss) => {
+                cancelled(s, action.verb())
+            }
             (_, MouseAction::Dismiss | MouseAction::Click(_) | MouseAction::RightClick { .. }) => {}
             (modal, _) => s.modal = Some(modal),
         }

@@ -97,6 +97,15 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- Container management, off unless asked for with `--manage-containers`
+  (`--read-only` overrides it): in view `6` the process keys act on the
+  selected containers (`x` stop, `X` kill, `gp` pause, `gr` unpause) and
+  the context menu offers start, stop, restart, pause, unpause, kill and
+  remove. Stop, restart, kill and remove are confirmed; the container is
+  re-checked by its full id before anything is sent, a running one is
+  never removed, a request is sent once, and an unanswered one is reported
+  as of unknown effect. Container actions run on a thread of their own, so
+  a slow daemon never delays a process signal.
 - The workload view (`6`): containers above, and below them Compose,
   services, images, volumes or networks, chosen by a row of tabs (the one
   that had focus last stays shown). Compose projects list their services

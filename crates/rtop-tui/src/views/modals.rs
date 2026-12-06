@@ -9,6 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
+use rtop_app::WorkloadAction;
 use rtop_app::keymap::{BINDINGS, Binding, describe};
 use rtop_app::reducer::filtered_signals;
 use rtop_app::state::Modal;
@@ -105,82 +106,51 @@ pub fn render(f: &mut Frame, area: Rect, s: &AppState, hits: &mut HitMap) {
                 "SIGCONT" => "Resume",
                 other => other,
             };
-            let h = (targets.len().min(8) as u16) + 6;
-            let r = centered(area, 60, h);
-            let inner = popup(
-                f,
-                r,
-                Line::from(Span::styled(
-                    format!(
-                        " {verb} {}? ",
-                        if targets.len() == 1 {
-                            "process"
-                        } else {
-                            "processes"
-                        }
-                    ),
-                    Style::default()
-                        .fg(theme::WARN)
-                        .add_modifier(Modifier::BOLD),
-                )),
-                hits,
-            );
-            let mut lines: Vec<Line<'static>> = targets
+            let noun = if targets.len() == 1 {
+                "process"
+            } else {
+                "processes"
+            };
+            let listed = targets
                 .iter()
-                .take(8)
-                .map(|t| {
-                    Line::from(vec![
-                        Span::styled(format!("  {:>7}  ", t.identity.pid), theme::dim()),
-                        Span::raw(t.name.clone()),
-                    ])
-                })
-                .collect();
-            if targets.len() > 8 {
-                lines.push(Line::from(Span::styled(
-                    format!("  … and {} more", targets.len() - 8),
-                    theme::dim(),
-                )));
-            }
-            lines.push(Line::from(Span::styled(format!("  {signal_name} is sent through a pidfd only if each process is still the one listed."), theme::faint())));
-            f.render_widget(
-                Paragraph::new(lines).wrap(Wrap { trim: false }),
-                Rect {
-                    height: inner.height.saturating_sub(1),
-                    ..inner
-                },
+                .map(|t| (t.identity.pid.to_string(), t.name.clone()));
+            let note = format!(
+                "{signal_name} is sent through a pidfd only if each process is still the one listed."
             );
-            let by = inner.y + inner.height.saturating_sub(1);
-            let yes = Rect {
-                x: inner.x + 2,
-                y: by,
-                width: 20,
-                height: 1,
+            confirm(f, area, hits, (verb, noun), listed.collect(), vec![note]);
+        }
+        Modal::ConfirmWorkload { targets, action } => {
+            let verb = action.verb();
+            let verb = verb[..1].to_ascii_uppercase() + &verb[1..];
+            let noun = if targets.len() == 1 {
+                "container"
+            } else {
+                "containers"
             };
-            let no = Rect {
-                x: inner.x + 24,
-                y: by,
-                width: 14,
-                height: 1,
+            let listed = targets
+                .iter()
+                .map(|t| (t.container.short_id().to_owned(), t.name.clone()));
+            let effect = match action {
+                WorkloadAction::Stop => {
+                    "Its main process is asked to stop, and killed after 10 s; what it serves is unavailable meanwhile."
+                }
+                WorkloadAction::Restart => {
+                    "It is stopped (killed after 10 s) and started again; what it serves is unavailable meanwhile."
+                }
+                WorkloadAction::Kill => {
+                    "Its main process is killed at once, without a chance to shut down."
+                }
+                WorkloadAction::Remove => {
+                    "The container and its writable layer are deleted; its volumes are kept. Only a stopped container is removed."
+                }
+                _ => "",
             };
-            f.render_widget(
-                Paragraph::new(Line::from(vec![
-                    Span::styled(" y ", theme::key()),
-                    Span::styled(
-                        format!(" {verb} "),
-                        Style::default().fg(theme::BAD).add_modifier(Modifier::BOLD),
-                    ),
-                ])),
-                yes,
-            );
-            f.render_widget(
-                Paragraph::new(Line::from(vec![
-                    Span::styled(" n ", theme::key()),
-                    Span::raw(" Cancel "),
-                ])),
-                no,
-            );
-            hits.push(yes, Hit::MenuItem(0));
-            hits.push(no, Hit::MenuItem(1));
+            let notes = vec![
+                effect.to_owned(),
+                "Docker · local. Each container is checked by its full id before anything is sent."
+                    .to_owned(),
+            ];
+            confirm(f, area, hits, (&verb, noun), listed.collect(), notes);
         }
         Modal::Signals {
             targets,
@@ -346,4 +316,86 @@ fn help(f: &mut Frame, area: Rect, scroll: usize, hits: &mut HitMap) {
         Paragraph::new(lines).scroll((scroll.min(max_scroll) as u16, 0)),
         inner,
     );
+}
+
+/// A confirmation: what is about to happen to whom, with `y` and `n` buttons
+/// (menu entries 0 and 1).
+fn confirm(
+    f: &mut Frame,
+    area: Rect,
+    hits: &mut HitMap,
+    (verb, noun): (&str, &str),
+    targets: Vec<(String, String)>,
+    notes: Vec<String>,
+) {
+    let h = (targets.len().min(8) as u16) + 4 + 2 * notes.len() as u16;
+    let r = centered(area, 60, h);
+    let title = Span::styled(
+        format!(" {verb} {noun}? "),
+        Style::default()
+            .fg(theme::WARN)
+            .add_modifier(Modifier::BOLD),
+    );
+    let inner = popup(f, r, Line::from(title), hits);
+    let mut lines: Vec<Line<'static>> = targets
+        .iter()
+        .take(8)
+        .map(|(id, name)| {
+            Line::from(vec![
+                Span::styled(format!("  {id:>7}  "), theme::dim()),
+                Span::raw(name.clone()),
+            ])
+        })
+        .collect();
+    if targets.len() > 8 {
+        lines.push(Line::from(Span::styled(
+            format!("  … and {} more", targets.len() - 8),
+            theme::dim(),
+        )));
+    }
+    for note in notes.into_iter().filter(|n| !n.is_empty()) {
+        lines.push(Line::from(Span::styled(
+            format!("  {note}"),
+            theme::faint(),
+        )));
+    }
+    f.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: false }),
+        Rect {
+            height: inner.height.saturating_sub(1),
+            ..inner
+        },
+    );
+    let by = inner.y + inner.height.saturating_sub(1);
+    let yes = Rect {
+        x: inner.x + 2,
+        y: by,
+        width: 20,
+        height: 1,
+    };
+    let no = Rect {
+        x: inner.x + 24,
+        y: by,
+        width: 14,
+        height: 1,
+    };
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(" y ", theme::key()),
+            Span::styled(
+                format!(" {verb} "),
+                Style::default().fg(theme::BAD).add_modifier(Modifier::BOLD),
+            ),
+        ])),
+        yes,
+    );
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(" n ", theme::key()),
+            Span::raw(" Cancel "),
+        ])),
+        no,
+    );
+    hits.push(yes, Hit::MenuItem(0));
+    hits.push(no, Hit::MenuItem(1));
 }

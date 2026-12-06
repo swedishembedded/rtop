@@ -581,3 +581,7 @@ reason = "New screens: the Images, Volumes and Networks tabs of the workload vie
 [[difference]]
 observation = "shots/index.txt"
 reason = "New screens: the Images, Volumes and Networks tabs of the workload view, taken after the baseline's screens."
+
+[[difference]]
+observation = "help.txt"
+reason = "--read-only also disables container actions, and --manage-containers enables them (off by default)."

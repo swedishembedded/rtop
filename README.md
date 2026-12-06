@@ -96,6 +96,18 @@ whether the process exited, and reports a process stuck in uninterruptible
 sleep (state `D`) as still present, not as killed. On kernels without pidfd,
 actions are disabled; there is no racy fallback.
 
+Containers are managed only when you ask for it: `rtop --manage-containers`
+lets the same keys act on the containers selected in view `6` (`x` stop,
+`X` kill, `gp` pause, `gr` unpause; start, restart and remove from the
+context menu `m`). Stop, restart, kill and remove are confirmed first, the
+target is the container's full id captured when you chose it, and the
+daemon is asked about that id again before anything is sent: a container
+that is gone is reported as gone, and a running one is never removed.
+Docker cannot bind a request to one incarnation of a container as a pidfd
+does for a process, so this narrows the race without closing it. A request
+that gets no answer is reported as of unknown effect, never retried.
+`--read-only` turns all of it off.
+
 ## It stays usable when the system is not
 
 - Every collector runs on its own worker thread with its own deadline. A slow
@@ -623,6 +635,7 @@ rtop runs as an ordinary user and never asks for more.
 | Per-rule firewall counters | `CAP_NET_ADMIN` to dump the nftables ruleset | The firewall source reports permission denied |
 | Docker names, images, volumes | Read access to the Docker socket (`/var/run/docker.sock`, or a `unix://` socket named by `DOCKER_HOST`; any other `DOCKER_HOST` is refused, never replaced by the local socket) | Containers still appear, from cgroups alone, and the Docker collector says why |
 | Signalling a process | The usual kernel permission to signal it | "permission denied" is reported |
+| Managing containers | `--manage-containers`, and write access to the Docker socket (which, for a rootful daemon, is root-equivalent; rtop's own switch is a policy, not a security boundary) | The action is refused with the daemon's reason |
 
 rtop asks the kernel for a better nice value for its event loop and action
 thread, and runs expensive collectors at a lower priority. If the request is

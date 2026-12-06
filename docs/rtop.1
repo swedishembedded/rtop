@@ -38,7 +38,15 @@ Observe the built-in simulated machine.
 Observe a captured procfs/sysfs tree; process actions are disabled.
 .TP
 .B \-\-read\-only
-Disable every process action.
+Disable every process and container action.
+.TP
+.B \-\-manage\-containers
+Allow starting, stopping, restarting, pausing, unpausing, killing and
+removing (stopped) Docker containers of this host from the interface, with
+the keys that act on processes (x stop, X kill, gp pause, gr unpause) and
+the context menu (m). Off by default;
+.B \-\-read\-only
+overrides it. Stop, restart, kill and remove are confirmed first.
 .TP
 .B \-\-no\-mouse
 Do not capture the mouse.

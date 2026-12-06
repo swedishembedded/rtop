@@ -259,6 +259,7 @@ fn a_context_menu_opens_at_the_pointer_and_stays_on_screen() {
     let open = |w: &mut World, x, y| {
         w.s.modal = Some(Modal::Context {
             targets: targets(1),
+            containers: vec![],
             title: "job1 · PID 1".into(),
             items: items.clone(),
             cursor: 1,
@@ -299,6 +300,7 @@ fn a_context_menu_opens_at_the_pointer_and_stays_on_screen() {
     // A long title widens it.
     w.s.modal = Some(Modal::Context {
         targets: targets(1),
+        containers: vec![],
         title: "a-rather-long-process-name - PID 4242".into(),
         items: items.clone(),
         cursor: 0,
@@ -309,6 +311,7 @@ fn a_context_menu_opens_at_the_pointer_and_stays_on_screen() {
     // Width is in cells: a title of 37 cells with non-ASCII ones too.
     w.s.modal = Some(Modal::Context {
         targets: targets(1),
+        containers: vec![],
         title: "a-rather-long-process-name · PID 4242".into(),
         items: items.clone(),
         cursor: 0,
@@ -319,6 +322,7 @@ fn a_context_menu_opens_at_the_pointer_and_stays_on_screen() {
     // An empty menu is just a frame and a terminal narrower than the menu clips it.
     w.s.modal = Some(Modal::Context {
         targets: vec![],
+        containers: vec![],
         title: "t".into(),
         items: vec![],
         cursor: 0,
@@ -450,6 +454,7 @@ fn context_menu_hints_are_flush_with_the_right_edge() {
     let mut w = world_with_processes();
     w.s.modal = Some(Modal::Context {
         targets: targets(1),
+        containers: vec![],
         title: "job1 - PID 1".into(),
         items: vec![menu_item("Inspect", "Enter"), menu_item("Copy", "y")],
         cursor: 0,
@@ -467,4 +472,40 @@ fn context_menu_hints_are_flush_with_the_right_edge() {
     };
     assert_eq!(line(0), "│ Inspect  Enter │");
     assert_eq!(line(1), "│ Copy         y │");
+}
+
+#[test]
+fn confirming_a_container_action_names_it_the_container_and_what_follows() {
+    use rtop_app::{WorkloadAction, WorkloadTarget};
+    use rtop_core::{ContainerIdentity, ContainerRuntime, EngineScope};
+    let mut w = world_with_processes();
+    let id = "4c1d9e8f2a7b3c6d5e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d";
+    let container =
+        ContainerIdentity::new(ContainerRuntime::Docker, EngineScope::Local, id).unwrap();
+    let target = WorkloadTarget {
+        entity: container.entity_id(),
+        container,
+        name: "api".into(),
+    };
+    for (action, title, effect) in [
+        (WorkloadAction::Stop, " Stop container? ", "asked to stop"),
+        (
+            WorkloadAction::Remove,
+            " Remove container? ",
+            "writable layer are deleted",
+        ),
+    ] {
+        w.s.modal = Some(Modal::ConfirmWorkload {
+            targets: vec![target.clone()],
+            action,
+        });
+        let shot = w.draw(100, 30);
+        assert!(shot.has(title), "{title}\n{}", shot.text());
+        let flat = norm(&shot.text());
+        assert!(flat.contains("4c1d9e8f2a7b api"), "{flat}");
+        assert!(flat.contains(effect), "{effect}\n{flat}");
+        assert!(flat.contains("checked by its full id"), "{flat}");
+        let verb = title.trim().split(' ').next().unwrap();
+        assert!(flat.contains(&format!("y {verb} n Cancel")), "{flat}");
+    }
 }
