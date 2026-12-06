@@ -99,7 +99,8 @@ actions are disabled; there is no racy fallback.
 Containers are managed only when you ask for it: `rtop --manage-containers`
 lets the same keys act on the containers selected in view `6` (`x` stop,
 `X` kill, `gp` pause, `gr` unpause; start, restart and remove from the
-context menu `m`). Stop, restart, kill and remove are confirmed first, the
+context menu `m`; `e` opens a shell in the container with `docker exec`,
+handing it the terminal until it exits). Stop, restart, kill and remove are confirmed first, the
 target is the container's full id captured when you chose it, and the
 daemon is asked about that id again before anything is sent: a container
 that is gone is reported as gone, and a running one is never removed.

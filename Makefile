@@ -99,9 +99,10 @@ test/unit:
 test/e2e:
 	$(CARGO) test $(CARGO_FLAGS) --workspace --test '*'
 
-## test/docker - against the local Docker daemon: observe, read the log of and manage one disposable container it creates and removes (needs RTOP_TEST_IMAGE, default alpine:3.24, present locally; nothing is pulled)
+## test/docker - against the local Docker daemon: observe, read the log of, manage and open a shell in disposable containers it creates and removes (needs RTOP_TEST_IMAGE, default alpine:3.24, present locally; nothing is pulled)
 test/docker:
 	$(CARGO) test $(CARGO_FLAGS) -p rtop --test live_docker -- --ignored --nocapture
+	$(CARGO) test $(CARGO_FLAGS) -p rtop --test pty -- --ignored --nocapture docker
 
 ## test/leak - live heap stays flat over thousands of UI cycles (release build, ~20 s)
 test/leak:

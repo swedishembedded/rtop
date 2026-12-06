@@ -59,6 +59,8 @@ pub enum Cmd {
     SignalMenu,
     Suspend,
     Resume,
+    /// A shell in the selected container.
+    Shell,
     ContextMenu,
     Tree,
     Emergency,
@@ -188,6 +190,8 @@ bindings! {
     [(F 1)] => Cmd::Help, "General", "Help";
     [(F 9)] => Cmd::Terminate, "General", "Terminate (SIGTERM)";
     [(^'z')] => Cmd::SuspendRtop, "General", "Suspend rtop to the shell";
+    // Added after the baseline release's bindings, so their order is kept.
+    ['e'] => Cmd::Shell, "Act", "Shell in the selected container (docker exec; with --manage-containers)";
 }
 
 /// Result of feeding one key to the resolver.

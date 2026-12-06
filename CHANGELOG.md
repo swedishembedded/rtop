@@ -97,6 +97,11 @@ interfaces covered by semantic versioning are the command-line options, the
 
 ### Added
 
+- `e` opens a shell in the selected container (with `--manage-containers`
+  on the live system): rtop hands the terminal to `docker --host <the
+  observed endpoint> exec -it <full id> sh`, an argument vector never built
+  by a shell, reads no key while it runs, and takes the terminal back when
+  it exits.
 - An inspected container shows its recent log: the last 200 lines of
   stdout and stderr (stderr marked), read every two seconds on a thread of
   their own while it is inspected and never followed as a stream, decoded

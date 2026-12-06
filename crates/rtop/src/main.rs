@@ -173,6 +173,7 @@ fn interactive(cli: &Cli) -> ExitCode {
         actions_enabled: enabled,
         workloads: workloads(cli, t.demo.as_ref()),
         docker: t.docker.clone(),
+        shell: shell_endpoint(cli, t.demo.is_some()),
         manage_containers: cli.manage_containers && !cli.read_only,
         mouse: !cli.no_mouse,
         tick,
@@ -208,6 +209,14 @@ fn workloads(cli: &Cli, demo: Option<&DemoMachine>) -> Box<dyn rtop_actions::Wor
         }
         Err(why) => refuse(&why),
     }
+}
+
+/// Where shells in containers open: the daemon DOCKER_HOST names, only on
+/// the live system and with --manage-containers.
+fn shell_endpoint(cli: &Cli, demo: bool) -> Option<rtop_linux::docker::Endpoint> {
+    let allowed = cli.manage_containers && !cli.read_only && !demo;
+    let host = std::env::var("DOCKER_HOST").ok();
+    allowed.then(|| rtop_linux::docker::Endpoint::from_docker_host(host.as_deref()).ok())?
 }
 
 fn parse_duration(s: &str) -> Result<Duration, String> {

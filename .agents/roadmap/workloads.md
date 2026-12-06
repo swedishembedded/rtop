@@ -49,10 +49,10 @@ implements it.
 - Report the observed result after the daemon's answer (requested,
   accepted, running, healthy) instead of the daemon's answer alone.
 
-## WP09: exec and maintenance
+## WP09: maintenance
 
-- `docker exec -it` terminal hand-off with an explicit argument vector;
-  remove selected unused images and volumes after a fresh reference check.
+- Remove selected unused images and volumes after a fresh reference
+  check (strong confirmation for volumes); no global prune.
 
 ## WP10: Compose operations
 

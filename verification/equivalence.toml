@@ -336,7 +336,7 @@ reason = "The overview GPU card headline is the busiest of this machine's accele
 
 [[difference]]
 observation = "sessions/binding-081-overview.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The insights name the image and the volume no container uses. The help lists e, a shell in the selected container."
 
 [[difference]]
 observation = "sessions/binding-082-overview.txt"
@@ -352,15 +352,15 @@ reason = "The overview GPU card headline is the busiest of this machine's accele
 
 [[difference]]
 observation = "sessions/help.txt"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The help lists e, a shell in the selected container."
 
 [[difference]]
 observation = "shots/help-120x36.html"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The help lists e, a shell in the selected container."
 
 [[difference]]
 observation = "shots/help-160x48.html"
-reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster."
+reason = "The overview GPU card headline is the busiest of this machine's accelerators, no longer an accelerator of another node of the demo cluster. The help lists e, a shell in the selected container."
 
 [[difference]]
 observation = "shots/overview-120x36.html"
@@ -520,15 +520,15 @@ reason = "The workload view (6) shows the containers above a row of tabs (Compos
 
 [[difference]]
 observation = "sessions/binding-081-rows.txt"
-reason = "The help names view 6 Workloads: containers, Compose, services, images, volumes, networks."
+reason = "The help names view 6 Workloads: containers, Compose, services, images, volumes, networks. The help lists e, a shell in the selected container."
 
 [[difference]]
 observation = "shots/help-50x16.html"
-reason = "The help names view 6 Workloads: containers, Compose, services, images, volumes, networks."
+reason = "The help names view 6 Workloads: containers, Compose, services, images, volumes, networks. The help lists e, a shell in the selected container."
 
 [[difference]]
 observation = "shots/help-80x24.html"
-reason = "The help names view 6 Workloads: containers, Compose, services, images, volumes, networks."
+reason = "The help names view 6 Workloads: containers, Compose, services, images, volumes, networks. The help lists e, a shell in the selected container."
 
 [[difference]]
 observation = "shots/containers-images-120x36.html"
@@ -584,7 +584,7 @@ reason = "New screens: the Images, Volumes and Networks tabs of the workload vie
 
 [[difference]]
 observation = "help.txt"
-reason = "--read-only also disables container actions, and --manage-containers enables them (off by default)."
+reason = "--read-only also disables container actions, and --manage-containers enables them (off by default). The help lists e, a shell in the selected container."
 
 [[difference]]
 observation = "shots/containers-events-120x36.html"
@@ -605,3 +605,11 @@ reason = "New screen: the Events tab of the workload view (Docker lifecycle even
 [[difference]]
 observation = "shots/inspect-process-80x24.html"
 reason = "A container process is inside its container: the container contains the processes of its cgroup (kernel confirmed), one more relationship."
+
+[[difference]]
+observation = "sessions/binding-084-overview.txt"
+reason = "A new binding, e (a shell in the selected container), added after the baseline's bindings."
+
+[[difference]]
+observation = "sessions/binding-084-rows.txt"
+reason = "A new binding, e (a shell in the selected container), added after the baseline's bindings."

@@ -326,6 +326,55 @@ fn ux_an_inspected_container_shows_its_log() {
     assert!(t.wait_exit(Duration::from_secs(5)).is_some());
 }
 
+/// A container of this test's own, removed when dropped.
+struct DockerScratch(String);
+
+impl Drop for DockerScratch {
+    fn drop(&mut self) {
+        let _ = Command::new("docker").args(["rm", "-f", &self.0]).output();
+    }
+}
+
+#[test]
+#[ignore = "needs a Docker daemon and a local image (make test/docker)"]
+fn ux_docker_shell_in_a_real_container_and_back() {
+    let image = std::env::var("RTOP_TEST_IMAGE").unwrap_or_else(|_| "alpine:3.24".into());
+    let name = format!("rtop-pty-shell-{}", std::process::id());
+    let run = Command::new("docker")
+        .args([
+            "run",
+            "-d",
+            "--pull=never",
+            "--name",
+            &name,
+            &image,
+            "sleep",
+            "300",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let _scratch = DockerScratch(name.clone());
+    let mut t = Tui::launch(&["--manage-containers", "--no-cluster"], 160, 48);
+    t.expect("Memory");
+    t.send("6");
+    t.expect(&name);
+    t.send(&format!("Fname:{name}\rgge"));
+    // The shell has the terminal; rtop reads none of its keys meanwhile.
+    t.expect("/ #");
+    t.send("echo rtop-$((6*7))\r");
+    t.expect("rtop-42");
+    t.send("exit\r");
+    t.expect(&format!("Shell in {name} ended"));
+    t.expect("Containers");
+    t.send(":q\r");
+    assert!(t.wait_exit(Duration::from_secs(5)).is_some());
+}
+
 /// Row of the first screen line containing `needle`.
 fn line_of(t: &Tui, needle: &str) -> Option<u16> {
     t.text()

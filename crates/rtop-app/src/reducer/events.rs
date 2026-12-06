@@ -54,6 +54,8 @@ pub enum Effect {
         targets: Vec<rtop_actions::WorkloadTarget>,
         action: WorkloadAction,
     },
+    /// Hand the terminal to a shell in the container until it exits.
+    Shell(rtop_actions::WorkloadTarget),
     /// Keep reading the recent log of a container (or stop with `None`).
     FollowLogs(Option<rtop_core::ContainerIdentity>),
     /// Start (or stop with `None`) deep inspection of a process.

@@ -38,6 +38,24 @@ fn only_a_local_unix_socket_is_an_endpoint() {
 }
 
 #[test]
+fn a_shell_is_an_argument_vector_for_the_observed_endpoint_and_the_full_id() {
+    let e = Endpoint::from_docker_host(Some("unix:///run/user/1000/docker.sock")).unwrap();
+    let id = ContainerId::new(ID).unwrap();
+    assert_eq!(
+        shell_command(&e, &id),
+        [
+            "docker",
+            "--host",
+            "unix:///run/user/1000/docker.sock",
+            "exec",
+            "-it",
+            ID,
+            "sh"
+        ]
+    );
+}
+
+#[test]
 fn requests_name_only_what_they_are_for() {
     let id = ContainerId::new(ID).unwrap();
     assert_eq!(ReadRequest::Ping.path(), "/_ping");

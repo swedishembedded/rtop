@@ -26,10 +26,10 @@ use rtop_collectors::Subscriptions;
 use rtop_collectors::inspect::{self, ProcessDetail};
 use rtop_core::{Clock, ContainerIdentity, MonotonicClock, ProcessIdentity, SystemGraph};
 use rtop_linux::KernelFs;
-use rtop_linux::docker::{DockerRead, LogLine};
+use rtop_linux::docker::{ContainerId, DockerRead, Endpoint, LogLine, exec_shell};
 use rtop_runtime::Runtime;
 use rtop_tui::HitMap;
-use rtop_tui::terminal::{Input, MouseTracker, Term, spawn_input};
+use rtop_tui::terminal::{Input, MouseTracker, Term, spawn_held_input};
 
 pub struct Session {
     pub collectors: Vec<Box<dyn rtop_collectors::Collector>>,
@@ -43,6 +43,9 @@ pub struct Session {
     pub manage_containers: bool,
     /// The Docker daemon whose container logs are read, if any.
     pub docker: Option<Arc<dyn DockerRead>>,
+    /// Where shells in containers are opened: only on the live system with
+    /// --manage-containers.
+    pub shell: Option<Endpoint>,
     pub mouse: bool,
     /// Simulated machine to advance in real time (demo mode).
     pub tick: Option<Box<dyn Fn() + Send>>,
@@ -232,6 +235,9 @@ struct Loop {
     actions: Sender<ActionRequest>,
     workloads: Sender<WorkloadRequest>,
     follow: Sender<Option<ContainerIdentity>>,
+    /// Set while a shell has the terminal: the input thread reads nothing.
+    held: Arc<AtomicBool>,
+    shell: Option<Endpoint>,
     inspect: Sender<ProcessIdentity>,
     subscriptions: Arc<Subscriptions>,
     last_frame: Instant,
@@ -350,6 +356,34 @@ impl Loop {
         end
     }
 
+    /// Hands the terminal to a shell in `t` until it exits.
+    fn shell(&mut self, t: &WorkloadTarget) -> std::io::Result<()> {
+        let id = ContainerId::new(t.container.native_id());
+        let (Some(endpoint), Some(id)) = (self.shell.clone(), id) else {
+            self.state.notice(
+                "Shells are opened only in this host's Docker containers",
+                true,
+            );
+            return Ok(());
+        };
+        self.held.store(true, Ordering::Relaxed);
+        // The input thread notices the hold within its poll interval.
+        std::thread::sleep(Duration::from_millis(150));
+        let status = self.term.hand_over(|| exec_shell(&endpoint, &id));
+        self.held.store(false, Ordering::Relaxed);
+        let text = match status? {
+            Ok(s) => format!("Shell in {} ended ({s})", t.name),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                "No shell: the docker command is not installed".to_owned()
+            }
+            Err(e) => format!("No shell: {e}"),
+        };
+        self.state.notice(text, false);
+        self.state.dirty = true;
+        self.urgent = true;
+        Ok(())
+    }
+
     /// Performs one effect; `true` asks to quit.
     fn perform(&mut self, fx: Effect) -> std::io::Result<bool> {
         match fx {
@@ -377,6 +411,7 @@ impl Loop {
                     );
                 }
             }
+            Effect::Shell(t) => self.shell(&t)?,
             Effect::FollowLogs(c) => {
                 let _ = self.follow.try_send(c);
             }
@@ -434,9 +469,10 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
     let signals = spawn_signals();
     let stop = Arc::new(AtomicBool::new(false));
     let term = Term::start(session.mouse)?;
+    let held = Arc::new(AtomicBool::new(false));
     let inbox = Inbox {
         signals,
-        input: spawn_input(stop.clone()),
+        input: spawn_held_input(stop.clone(), held.clone()),
         actions: action_rx,
         workloads: workload_rx,
         logs,
@@ -462,6 +498,8 @@ pub fn run(mut session: Session) -> std::io::Result<()> {
         actions,
         workloads,
         follow,
+        held,
+        shell: session.shell,
         inspect,
         subscriptions: session.subscriptions,
         last_frame: Instant::now() - FRAME,

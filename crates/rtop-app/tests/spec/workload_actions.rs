@@ -239,3 +239,30 @@ fn an_inspected_containers_log_is_followed_and_kept_for_it_alone() {
     assert_eq!(follows(&mut t), [None]);
     assert!(t.s.logs.is_none());
 }
+
+#[test]
+fn e_opens_a_shell_in_the_selected_container_when_management_is_on() {
+    let shells = |t: &mut Session| {
+        t.take_fx()
+            .into_iter()
+            .filter_map(|e| match e {
+                Effect::Shell(target) => Some(target.container),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut t = workloads(false);
+    t.keys("e");
+    assert_eq!(shells(&mut t), []);
+    assert!(t.notice().unwrap().0.contains("--manage-containers"));
+    let mut t = workloads(true);
+    t.keys("e");
+    assert_eq!(shells(&mut t), [api()]);
+    // Only a container has a shell to open.
+    t.keys("1gge");
+    assert_eq!(shells(&mut t), []);
+    assert_eq!(
+        t.notice(),
+        Some(("Select a container to open a shell in", true))
+    );
+}

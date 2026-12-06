@@ -18,7 +18,6 @@ use workload::*;
 mod events;
 pub use events::{Effect, Event};
 
-use rtop_actions::WorkloadAction;
 use rtop_core::{EdgeKind, EntityId, EntityKind, ProcessIdentity, SystemGraph, Timestamp};
 
 use crate::filter::Filter;
@@ -502,10 +501,9 @@ pub fn run(s: &mut AppState, g: &SystemGraph, cmd: Cmd, fx: &mut Vec<Effect>) {
             refresh(s, g);
         }
         Cmd::SortMenu => s.modal = Some(Modal::SortMenu { cursor: 0 }),
-        Cmd::Terminate => act(s, g, "SIGTERM", WorkloadAction::Stop, fx),
-        Cmd::ForceKill => act(s, g, "SIGKILL", WorkloadAction::Kill, fx),
-        Cmd::Suspend => act(s, g, "SIGSTOP", WorkloadAction::Pause, fx),
-        Cmd::Resume => act(s, g, "SIGCONT", WorkloadAction::Unpause, fx),
+        c @ (Cmd::Terminate | Cmd::ForceKill | Cmd::Suspend | Cmd::Resume | Cmd::Shell) => {
+            act_cmd(s, g, c, fx)
+        }
         Cmd::SignalMenu => {
             let t = targets(s, g);
             if t.is_empty() {

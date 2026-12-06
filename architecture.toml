@@ -81,7 +81,7 @@ why = "Kernel data is read through KernelFs, so every reader runs against a simu
 [[restricted]]
 pattern = "Command::new"
 only = ["rtop-linux", "rtop-collectors", "xtask"]
-why = "rtop observes: it starts only the Slurm commands of the cluster collector."
+why = "rtop observes: it starts only the Slurm commands of the cluster collector, and the Docker CLI for a shell the operator asked for (rtop-linux docker::exec_shell)."
 
 [[restricted]]
 pattern = "env::var"
@@ -99,4 +99,4 @@ only = ["rtop-core", "rtop-linux", "rtop-collectors", "rtop-runtime", "rtop-tui"
 why = "The reducer reads no clock: time arrives in events, so sessions replay."
 [[allow.large_file]]
 path = "crates/rtop-app/src/reducer/mod.rs"
-lines = 1038
+lines = 1036

@@ -69,16 +69,26 @@ pub fn convert_key(k: event::KeyEvent) -> Option<Key> {
 
 /// Starts the input thread.
 pub fn spawn_input(stop: Arc<AtomicBool>) -> Receiver<Input> {
+    spawn_held_input(stop, Arc::new(AtomicBool::new(false)))
+}
+
+/// [`spawn_input`] that reads nothing while `held` is set, so a program
+/// handed the terminal gets every key.
+pub fn spawn_held_input(stop: Arc<AtomicBool>, held: Arc<AtomicBool>) -> Receiver<Input> {
     let (tx, rx) = bounded::<Input>(512);
     let _ = std::thread::Builder::new()
         .name("rtop-input".into())
         .spawn(move || {
             rtop_linux::sys::set_thread_nice(-10);
             while !stop.load(Ordering::Relaxed) {
-                // Poll so the thread can notice shutdown and suspension.
+                if held.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+                // Poll so the thread can notice shutdown, suspension and a hold.
                 match event::poll(Duration::from_millis(100)) {
-                    Ok(true) => {}
-                    Ok(false) => continue,
+                    Ok(true) if !held.load(Ordering::Relaxed) => {}
+                    Ok(_) => continue,
                     Err(_) => break,
                 }
                 let input = match event::read() {
@@ -424,6 +434,20 @@ impl Term {
     pub fn copy(&mut self, text: &str) {
         let seq = format!("\x1b]52;c;{}\x07", base64(text.as_bytes()));
         let _ = self.tx.try_send(seq.into_bytes());
+    }
+
+    /// Hands the terminal to `run` (a shell, say): what was queued is written
+    /// first, the terminal is restored for it, and taken back after.
+    pub fn hand_over<R>(&mut self, run: impl FnOnce() -> R) -> io::Result<R> {
+        let until = std::time::Instant::now() + Duration::from_millis(500);
+        while !self.tx.is_empty() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        restore();
+        let r = run();
+        enter(self.mouse)?;
+        self.terminal.clear()?;
+        Ok(r)
     }
 
     /// Ctrl+Z: restore the terminal, stop, and take it back on resume.

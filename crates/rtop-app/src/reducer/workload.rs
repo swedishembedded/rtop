@@ -49,6 +49,33 @@ pub(super) fn container_targets(s: &AppState, g: &SystemGraph) -> Vec<WorkloadTa
     out
 }
 
+/// The commands that act on what is selected, containers or processes.
+pub(super) fn act_cmd(s: &mut AppState, g: &SystemGraph, c: Cmd, fx: &mut Vec<Effect>) {
+    match c {
+        Cmd::Terminate => act(s, g, "SIGTERM", WorkloadAction::Stop, fx),
+        Cmd::ForceKill => act(s, g, "SIGKILL", WorkloadAction::Kill, fx),
+        Cmd::Suspend => act(s, g, "SIGSTOP", WorkloadAction::Pause, fx),
+        Cmd::Resume => act(s, g, "SIGCONT", WorkloadAction::Unpause, fx),
+        _ => shell(s, g, fx),
+    }
+}
+
+/// A shell in the one selected container.
+fn shell(s: &mut AppState, g: &SystemGraph, fx: &mut Vec<Effect>) {
+    let mut targets = container_targets(s, g);
+    if !s.manage_containers {
+        return s.notice(
+            "Container management is off: start rtop with --manage-containers (and without --read-only)",
+            true,
+        );
+    }
+    match (targets.pop(), targets.is_empty()) {
+        (Some(t), true) => fx.push(Effect::Shell(t)),
+        (Some(_), false) => s.notice("Select one container to open a shell in", true),
+        (None, _) => s.notice("Select a container to open a shell in", true),
+    }
+}
+
 /// A process command: `action` on the selected containers if there are
 /// any, else `signal` to the selected processes.
 pub(super) fn act(
